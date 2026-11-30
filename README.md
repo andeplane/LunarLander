@@ -150,9 +150,13 @@ The original articulated model uses Apollo wheelbase, track and tire dimensions.
 
 ### Lunar Treasure Hunt
 
-Leave the sample vault with three minutes of oxygen and room for three specimens. Follow a numbered signal on the north-up relief map. Click the map or press **M** to enlarge it. Park within 14 m of the signal, brake, and use **E** or the on-screen action button to step out.
+Leave the field station with three minutes of oxygen and room for three specimens. Follow a numbered signal on the north-up relief map. Click the map or press **M** to enlarge it. Park within 14 m of the signal, brake, and use **E** or the on-screen action button to step out.
 
 Walk with **W/S** and turn with **A/D**. Approach the survey stake, dig until you uncover a sample, then pick it up and carry it to the rover. Board after loading and drive to **B** to refill oxygen and archive your cargo. The vault tracks monazite, xenotime, native gold, and diamonds across visits in the same browser. Running out of oxygen triggers a rescue and leaves unsecured samples at their sites.
+
+The rover receiver picks up an older expedition’s radio. Record a bearing with **F** or the receiver button, drive sideways across the line, and take a second reading. Search their intersection for physical clues. The map, excavation cuts, shelter repairs, and archived samples persist in this browser. Resuming a session puts you at home with unsecured finds back at their dig sites.
+
+Inside the survey shelter, **E** exits and **G** operates the oxygen rack. A replacement bottle packed at the field station occupies one cargo slot. Bring the rover within 14 m of the hatch to install it. Follow the former crew’s skyline sketch and bring any unusual soil home to the geology bench.
 
 ### Lander Game
 

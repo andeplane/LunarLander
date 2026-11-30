@@ -19,6 +19,7 @@ export class FieldModels {
   readonly boots = new Group();
   readonly lander = new LanderVisuals();
   readonly habitat = new Group();
+  private readonly cargoBottle = new Group();
   private readonly shovelArm = new Group();
   private readonly legs = [new Group(), new Group()];
   private readonly resources = new Set<{ dispose(): void }>();
@@ -29,6 +30,7 @@ export class FieldModels {
     xenotime: new CylinderGeometry(0.07, 0.15, 0.32, 4).rotateZ(0.22),
     gold: new IcosahedronGeometry(0.2, 0).scale(1.22, 0.72, 0.85),
     diamond: new OctahedronGeometry(0.21),
+    glass: new IcosahedronGeometry(0.18, 1).scale(1.23, 0.64, 0.85),
   };
   private readonly displaySamples = new Map<Mineral, Mesh>();
   private readonly signals = new Group();
@@ -98,6 +100,19 @@ export class FieldModels {
     this.box(this.shell, dark, 2.4, 0.9, 0, 0.45, 1.9, 1.2);
     this.box(this.shell, 0xe2aa5a, 2.64, 1.1, 0, 0.06, 1.3, 0.86);
     this.buildVault();
+    this.part(this.cargoBottle, new CylinderGeometry(0.11, 0.11, 0.38, 16), 0xe2e7df, 0, 0.2, 0);
+    this.oval(this.cargoBottle, 0xb1d6d1, 0, 0.39, 0, 0.11, 0.075, 0.11);
+    this.part(
+      this.cargoBottle,
+      new CylinderGeometry(0.045, 0.045, 0.065, 12),
+      0x437665,
+      0,
+      0.48,
+      0
+    );
+    this.cargoBottle.position.set(-0.33, 0.68, 0.94);
+    this.cargoBottle.rotation.z = Math.PI / 2;
+
     // A standing pressure suit with a gold visor, life-support pack and articulated spade.
     this.oval(this.boots, white, 0, 1.06, 0, 0.28, 0.43, 0.2);
     this.box(this.boots, 0xb4ad98, 0, 1.14, 0.22, 0.4, 0.54, 0.25);
@@ -150,8 +165,8 @@ export class FieldModels {
     for (const x of [0.21, 0.98, 1.75])
       this.box(this.interior, trim, x, 1.44, -1.19, 0.05, 1.39, 0.46);
     (Object.keys(minerals) as Mineral[]).forEach((key, i) => {
-      const x = 0.59 + (i % 2) * 0.77,
-        y = 1.46 - Math.floor(i / 2) * 0.68;
+      const x = key === 'glass' ? -0.55 : 0.59 + (i % 2) * 0.77,
+        y = key === 'glass' ? 0.925 : 1.46 - Math.floor(i / 2) * 0.68;
       this.part(
         this.interior,
         new CylinderGeometry(0.205, 0.23, 0.055, 20),
@@ -198,10 +213,12 @@ export class FieldModels {
     this.buriedY[index] = surface - 0.73;
   }
   syncSamples(mission: Expedition, rover: Group) {
-    let slot = 0;
+    if (this.cargoBottle.parent !== rover) rover.add(this.cargoBottle);
+    this.cargoBottle.visible = mission.bottlePacked;
+    let slot = mission.bottlePacked ? 1 : 0;
     mission.sites.forEach((site, i) => {
       const mesh = this.samples[i];
-      this.poles[i].visible = site.location === 'ground';
+      this.poles[i].visible = site.location === 'ground' && site.mineral !== 'glass';
       mesh.visible =
         site.location === 'cargo' ||
         site.location === 'hand' ||
@@ -226,6 +243,7 @@ export class FieldModels {
     this.shovelArm.rotation.x = -0.2 + Math.sin(swing * Math.PI * 2) * 0.86;
   }
   dispose() {
+    this.cargoBottle.removeFromParent();
     for (const sample of this.samples) sample.removeFromParent();
     this.root.removeFromParent();
     this.lander.dispose();

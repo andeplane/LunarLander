@@ -232,6 +232,7 @@ const landerMode = new LanderMode({
 });
 
 const roverOptions = {
+  audio,
   camera: engine.getCamera(),
   canvas,
   scene: engine.getScene(),
@@ -249,7 +250,10 @@ const huntMode = new RoverMode(roverOptions, rockGeneration);
 const menuMode = new MenuMode(engine.getCamera(), {
   onSettings: () => gameMenu.showSettings(),
   onSelectExplore: () => modeManager.switchTo(exploreMode),
-  onSelectHunt: () => modeManager.switchTo(huntMode),
+  onSelectHunt: () => {
+    audio.unlock();
+    modeManager.switchTo(huntMode);
+  },
   onSelectRover: () => modeManager.switchTo(roverMode),
   onSelectLander: () => modeManager.switchTo(landerMode),
   getSurfaceLabHref: debugEnabled

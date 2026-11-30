@@ -3,6 +3,7 @@ import { type PerspectiveCamera, type Scene, Vector3 } from 'three';
 import type { InputManager } from '../core/InputManager';
 import { findLandingPad } from '../lander/padSearch';
 import { rocksInArea } from '../lander/rockQuery';
+import type { LanderAudio } from '../lander/LanderAudio';
 import type { SunShadows } from '../rendering/SunShadows';
 import { castEnvironmentRay, type RoverBody } from '../rover/RoverBody';
 import type { RoverHUD } from '../rover/RoverHUD';
@@ -19,11 +20,14 @@ import {
   uncoverStrokes,
 } from './Expedition';
 import { FieldModels } from './FieldModels';
+import { ShelterModels } from './ShelterModels';
+import { valleyBase, valleyLandmarks } from './valleyLayout';
 import { HuntHUD } from './HuntHUD';
 
 interface HuntOptions {
   chunks: ChunkManager;
   shadows: SunShadows;
+  audio: LanderAudio;
   input: InputManager;
   scene: Scene;
   camera: PerspectiveCamera;
@@ -33,6 +37,10 @@ export class TreasureHunt {
   private readonly mission: Expedition;
   private readonly field: FieldModels;
   private readonly hud: HuntHUD;
+  private readonly shelter: ShelterModels;
+  private insideShelter = false;
+  private pulseIn = 2;
+  private receiverStatus = '';
   private readonly home: Vector3;
   private readonly ground = new Float32Array(4);
   private readonly look = new Vector3();
@@ -57,12 +65,44 @@ export class TreasureHunt {
     this.home = rover.position.clone();
     const args = o.chunks.getBaseTerrainArgs();
     this.sampler = createHeightSampler(args);
-    const { x, z } = this.home;
-    this.rocks = rocksInArea(args, config, 0, x - 130, x + 130, z - 130, z + 130);
-    this.mission = new Expedition({ x, z }, survey(this.home, this.findSite));
+    const { x, z } = valleyBase;
+    this.rocks = rocksInArea(args, config, 0, x - 215, x + 215, z - 215, z + 215);
+    const landmarks = valleyLandmarks(this.sampler, this.rocks);
+    this.mission = Expedition.open(
+      valleyBase,
+      () => [
+        ...this.ordinarySurvey(),
+        { ...landmarks.destination, mineral: 'glass', strokes: 0, location: 'ground' },
+      ],
+      () => landmarks
+    );
+    this.receiverStatus = [
+      'Three repeating clicks. Record their bearing, then cross the signal from another ridge.',
+      'First bearing saved. Drive across that line and take a second reading.',
+      'Both bearings are saved. Search where the dashed lines cross.',
+    ][this.mission.story.bearings.length];
     this.field = new FieldModels(x, z, this.surface);
-    this.field.setSites(this.mission, this.surface);
-    o.scene.add(this.field.root);
+    // Lay out specimens and the hatch against untouched ground before restoring pits.
+    this.field.setSites(this.mission, this.sampler.heightAt);
+    this.shelter = new ShelterModels(this.mission.landmarks, this.sampler.heightAt);
+    for (const site of this.mission.sites)
+      if (site.strokes) o.chunks.setExcavationDepth(site, site.strokes * 0.32);
+    for (const part of ['cable', 'hatch'] as const) {
+      const strokes = this.mission.story[`${part}Strokes`];
+      if (strokes) o.chunks.setExcavationDepth(this.mission.landmarks[part], strokes * 0.32);
+    }
+    o.scene.add(this.field.root, this.shelter.root);
+    for (const spire of this.shelter.spires) {
+      this.stationColliders.push(
+        world.createCollider(
+          RAPIER.ColliderDesc.cylinder(spire.halfHeight, spire.radius).setTranslation(
+            spire.x,
+            spire.y,
+            spire.z
+          )
+        )
+      );
+    }
     for (const [position, radius, halfHeight] of [
       [this.field.habitat.position, 2.5, 1.4],
       [this.field.lander.group.position, 2.3, 1.8],
@@ -100,6 +140,24 @@ export class TreasureHunt {
     return pad ?? { x, z };
   };
 
+  private ordinarySurvey(rotation = 0) {
+    const sites = survey(valleyBase, this.findSite, rotation);
+    sites[0].mineral = 'xenotime';
+    return sites;
+  }
+
+  private syncShelter() {
+    this.model.root.visible = !this.insideShelter;
+    this.shelter.sync({
+      ...this.mission.story,
+      inside: this.insideShelter,
+      glassCollected: this.mission.sites.some(
+        (site) => site.mineral === 'glass' && site.location !== 'ground'
+      ),
+    });
+    this.dashboard.root.classList.toggle('hunt-shelter', this.insideShelter);
+  }
+
   get driving() {
     return this.mission.phase === 'drive';
   }
@@ -116,6 +174,8 @@ export class TreasureHunt {
     this.rover.chassis.lockRotations(locked, true);
   }
   private enterBase() {
+    this.insideShelter = false;
+    this.syncShelter();
     this.park(true);
     this.field.boots.visible = false;
     this.model.setOccupied(false);
@@ -129,6 +189,7 @@ export class TreasureHunt {
   private board() {
     this.mission.launch();
     this.field.showVault(this.mission);
+    this.field.syncSamples(this.mission, this.model.root);
     this.park(false);
     this.field.boots.visible = false;
     this.model.setOccupied(true);
@@ -185,37 +246,136 @@ export class TreasureHunt {
     const { mission, rover, hud } = this;
     const used = this.o.input.isKeyJustPressed('e') || hud.requested;
     hud.requested = false;
-    if (mission.tick(dt)) {
+    const cacheAction = hud.cacheRequested || this.o.input.isKeyJustPressed('g');
+    const takeBearing = hud.bearingRequested || this.o.input.isKeyJustPressed('f');
+    const assay = hud.assayRequested;
+    const bottle = hud.bottleRequested;
+    hud.cacheRequested = hud.bearingRequested = hud.assayRequested = hud.bottleRequested = false;
+    if (!(this.insideShelter && mission.story.cacheInstalled) && mission.tick(dt)) {
       rover.reset(this.home);
       this.enterBase();
       return;
     }
     if (mission.phase === 'base') {
+      if (assay || bottle) {
+        if (assay) mission.assayGlass();
+        if (bottle) mission.toggleBottle();
+        this.field.syncSamples(mission, this.model.root);
+        this.hud.showBase(mission);
+        return;
+      }
       if (
         used &&
         this.o.chunks.sampleVisibleGround(rover.position.x, rover.position.z, this.ground, 0)
       ) {
-        if (mission.sites.every((site) => site.location === 'base')) {
-          this.clearPits();
-          mission.sites = survey(this.home, this.findSite, Math.random() * 2 * Math.PI);
-          this.field.setSites(mission, this.surface);
-          this.field.syncSamples(mission, this.model.root);
+        if (mission.sites.every((site) => site.mineral === 'glass' || site.location === 'base')) {
+          for (const site of mission.sites)
+            if (site.mineral !== 'glass' && site.strokes) this.o.chunks.setExcavationDepth(site, 0);
+          mission.refreshSurvey(this.ordinarySurvey(Math.random() * 2 * Math.PI));
+          this.field.setSites(mission, (x, z) => this.sampler.heightAt(x, z));
         }
         this.board();
       }
       return;
     }
-    if (this.o.input.isKeyJustPressed('m')) hud.toggleMap();
-    const walking = mission.phase === 'eva';
-    if (walking) this.walk(dt, turn, forward);
-    this.refresh -= dt;
-    if (this.refresh <= 0 || used) {
-      this.refresh = 0.1;
-      const outputs = this.interaction(used, bearing);
-      const player = walking ? this.field.boots.position : rover.position;
-      hud.update(mission, outputs.guidance, outputs.action);
-      hud.map.draw(mission, player, rover.position, walking ? this.yaw : bearing);
+
+    if (mission.phase === 'drive' && !mission.story.visited) {
+      this.pulseIn -= dt;
+      if (takeBearing) this.receiverStatus = mission.recordBearing(rover.position);
+      if (this.pulseIn <= 0 || takeBearing) {
+        const strength = Math.max(0, 1 - distance(rover.position, mission.landmarks.cable) / 180);
+        const source = mission.landmarks.cable;
+        const direction = Math.atan2(source.x - rover.position.x, rover.position.z - source.z);
+        const alignment = (1 + Math.cos(direction - bearing)) / 2;
+        if (strength > 0) this.o.audio.surveySignal(strength * (0.3 + 0.7 * alignment));
+        this.pulseIn = 5 + (1 - strength) * 6;
+      }
     }
+    if (this.o.input.isKeyJustPressed('m') && !this.insideShelter) hud.toggleMap();
+    if (mission.phase === 'eva' && !this.insideShelter) this.walk(dt, turn, forward);
+    this.refresh -= dt;
+    if (this.refresh > 0 && !used && !takeBearing && !cacheAction) return;
+    this.refresh = 0.1;
+    const outputs = this.insideShelter
+      ? this.roomInteraction(used, cacheAction)
+      : this.interaction(used, bearing);
+    hud.update(mission, outputs.guidance, outputs.action, this.receiverStatus, this.insideShelter);
+    if (!this.insideShelter)
+      hud.map.draw(
+        mission,
+        this.surfacePosition,
+        rover.position,
+        this.driving ? bearing : this.yaw
+      );
+  }
+
+  private roomInteraction(exit: boolean, service: boolean) {
+    const mission = this.mission;
+    const boots = this.field.boots.position;
+    const canUnload = distance(this.rover.position, mission.landmarks.hatch) <= 14;
+    let guidance =
+      'The crew sketched the notch between the twin spires. Look for orange soil at their feet.';
+    if (!mission.story.cacheInstalled) {
+      if (!mission.bottlePacked)
+        guidance += ' The oxygen rack needs a bottle from the field station.';
+      else if (!canUnload)
+        guidance = 'Park the rover within 14 m of the hatch to unload its oxygen bottle.';
+    }
+    if (service && !exit) {
+      if (mission.story.cacheInstalled) mission.refillCache(boots);
+      else if (canUnload) mission.installCache(boots);
+      this.field.syncSamples(mission, this.model.root);
+    }
+    if (exit) {
+      this.insideShelter = false;
+      this.field.boots.visible = true;
+      const target = mission.landmarks.destination;
+      this.yaw = Math.atan2(target.x - boots.x, boots.z - target.z);
+      this.field.boots.rotation.y = -this.yaw;
+    }
+    this.syncShelter();
+    return { action: 'Exit shelter', guidance };
+  }
+
+  private shelterInteraction(used: boolean) {
+    const m = this.mission,
+      boots = this.field.boots.position;
+    const hatch = distance(boots, m.landmarks.hatch) <= 2.8;
+    const cable = distance(boots, m.landmarks.cable) <= 2.8;
+    if (hatch && m.story.hatchStrokes >= uncoverStrokes) {
+      if (used) {
+        m.visitShelter(boots);
+        this.insideShelter = true;
+        this.field.boots.visible = false;
+        this.syncShelter();
+      }
+      return { action: 'Enter shelter', guidance: 'A handwheel is set into the hatch.' };
+    }
+    if (m.hand) return;
+    const part =
+      cable && m.story.cableStrokes < uncoverStrokes
+        ? 'cable'
+        : hatch && m.story.cableStrokes >= uncoverStrokes
+          ? 'hatch'
+          : undefined;
+    if (part) {
+      if (used && !this.swing && m.digStory(part, boots)) {
+        const point = m.landmarks[part];
+        this.yaw = Math.atan2(point.x - boots.x, boots.z - point.z);
+        this.o.chunks.setExcavationDepth(point, m.story[`${part}Strokes`] * 0.32);
+        this.swing = 1;
+        this.syncShelter();
+      }
+      return {
+        action: part === 'cable' ? 'Uncover cable' : 'Clear hatch',
+        guidance:
+          part === 'cable'
+            ? 'A strip of foil protrudes through the dust.'
+            : 'The buried conduit ends at a metal plate.',
+      };
+    }
+    if (cable && distance(boots, this.rover.position) > 3.6)
+      return { action: '', guidance: 'Follow the exposed cable to its far end.' };
   }
 
   private interaction(used: boolean, bearing: number) {
@@ -227,10 +387,15 @@ export class TreasureHunt {
       guidance = '';
     if (mission.phase === 'drive') {
       const homeDistance = distance(car, mission.base);
-      const sites = mission.sites.filter((site) => site.location === 'ground');
+      const sites = mission.sites.filter(
+        (site) => site.location === 'ground' && site.mineral !== 'glass'
+      );
       const nearest = sites.sort((a, b) => distance(car, a) - distance(car, b))[0];
-      const goHome = !nearest || mission.cargo.length >= cargoCapacity || mission.oxygen < 45;
-      if (goHome) guidance = `Return to base B · ${Math.round(homeDistance)} m`;
+      const goHome = !nearest || mission.cargoUsed >= cargoCapacity || mission.oxygen < 45;
+      const cacheDistance = distance(car, mission.landmarks.hatch);
+      if (mission.oxygen < 45 && mission.story.cacheInstalled && cacheDistance < homeDistance)
+        guidance = `Low oxygen. Shelter O₂ · ${Math.round(cacheDistance)} m. Refill at the rack.`;
+      else if (goHome) guidance = `Return to base B · ${Math.round(homeDistance)} m`;
       else
         guidance = `Signal ${mission.sites.indexOf(nearest) + 1} · ${Math.round(distance(car, nearest))} m. Park nearby to dig.`;
       if (Math.abs(rover.speed) > 0.65 || rover.grounded < 2)
@@ -246,6 +411,8 @@ export class TreasureHunt {
         if (used) this.leaveRover(bearing);
       }
     } else {
+      const shelterAction = this.shelterInteraction(used);
+      if (shelterAction) return shelterAction;
       const site = mission.nearbySite(boots);
       if (mission.hand) {
         guidance = `Carry ${minerals[mission.hand.mineral].name} to the rover · ${Math.round(distance(car, boots))} m`;
@@ -253,11 +420,13 @@ export class TreasureHunt {
           action = 'Load sample';
           if (used) mission.load(car, boots);
         }
-      } else if (site && mission.cargo.length < cargoCapacity && distance(car, site) <= 14) {
+      } else if (site && mission.cargoUsed < cargoCapacity && distance(car, site) <= 14) {
         const exposed = site.strokes >= uncoverStrokes;
         guidance = exposed
           ? `${minerals[site.mineral].name} exposed`
-          : `Excavating signal ${mission.sites.indexOf(site) + 1} · ${site.strokes}/${uncoverStrokes}`;
+          : site.mineral === 'glass'
+            ? `Orange grains in the soil · ${site.strokes}/${uncoverStrokes}`
+            : `Excavating signal ${mission.sites.indexOf(site) + 1} · ${site.strokes}/${uncoverStrokes}`;
         action = exposed ? 'Pick up sample' : 'Dig';
         if (used && !this.swing) {
           this.yaw = Math.atan2(site.x - boots.x, boots.z - site.z);
@@ -272,7 +441,7 @@ export class TreasureHunt {
         }
       } else {
         guidance =
-          mission.cargo.length >= cargoCapacity
+          mission.cargoUsed >= cargoCapacity
             ? 'Cargo full. Drive back to base B.'
             : site
               ? 'Park the rover within 14 m of this signal.'
@@ -282,14 +451,19 @@ export class TreasureHunt {
           if (used) this.board();
         }
       }
-      if (used) this.field.syncSamples(mission, this.model.root);
+      if (used) {
+        this.field.syncSamples(mission, this.model.root);
+        this.syncShelter();
+      }
     }
     return { action, guidance };
   }
 
   updateCamera(dt: number) {
     const cam = this.o.camera;
-    if (this.mission.phase === 'base') {
+    if (this.insideShelter) {
+      this.shelter.setInteriorCamera(cam);
+    } else if (this.mission.phase === 'base') {
       const { x, y, z } = this.field.habitat.position;
       cam.position.set(x + 0.05, y + 1.58, z + 1.45);
       cam.lookAt(x + 0.05, y + 1.45, z - 1.3);
@@ -310,7 +484,12 @@ export class TreasureHunt {
       if (site.strokes) this.o.chunks.setExcavationDepth(site, 0);
   }
   dispose() {
+    this.model.root.visible = true;
     this.clearPits();
+    for (const part of ['cable', 'hatch'] as const)
+      if (this.mission.story[`${part}Strokes`])
+        this.o.chunks.setExcavationDepth(this.mission.landmarks[part], 0);
+    this.shelter.dispose();
     this.hud.dispose();
     this.field.dispose();
     for (const c of this.stationColliders) this.world.removeCollider(c, true);

@@ -1,35 +1,32 @@
 import type { DigSite } from '../terrain/Excavations';
+import {
+  type Deposit,
+  type Landmarks,
+  loadCollection,
+  loadValley,
+  minerals,
+  newStory,
+  saveCollection,
+  saveValley,
+  uncoverStrokes,
+  type ValleyStory,
+} from './valleySave';
 
-export const minerals = {
-  monazite: { name: 'Monazite', color: '#e2a267' },
-  xenotime: { name: 'Xenotime', color: '#aebb88' },
-  gold: { name: 'Native gold', color: '#ffce48' },
-  diamond: { name: 'Diamond', color: '#99e5f4' },
-} as const;
-export type Mineral = keyof typeof minerals;
-export type Collection = Record<Mineral, number>;
-export interface Deposit extends DigSite {
-  mineral: Mineral;
-  strokes: number;
-  location: 'ground' | 'hand' | 'cargo' | 'base';
-}
+export {
+  type Bearing,
+  type Collection,
+  type Deposit,
+  type Landmarks,
+  loadCollection,
+  type Mineral,
+  minerals,
+  uncoverStrokes,
+  type ValleyStory,
+} from './valleySave';
+
 export const oxygenCapacity = 180;
 export const cargoCapacity = 3;
-export const uncoverStrokes = 3;
 export const distance = (a: DigSite, b: DigSite) => Math.hypot(a.x - b.x, a.z - b.z);
-const archiveKey = 'rover.mineral-collection.v1';
-export function loadCollection(): Collection {
-  const counts: Collection = { monazite: 0, xenotime: 0, gold: 0, diamond: 0 };
-  try {
-    const saved = JSON.parse(localStorage.getItem(archiveKey) ?? '{}');
-    for (const key of Object.keys(counts) as Mineral[]) {
-      if (Number.isSafeInteger(saved?.[key]) && saved[key] > 0) counts[key] = saved[key];
-    }
-  } catch {
-    /* A session collection also works without browser storage. */
-  }
-  return counts;
-}
 
 export function survey(
   base: DigSite,
@@ -50,11 +47,183 @@ export class Expedition {
   phase: 'base' | 'drive' | 'eva' = 'base';
   oxygen = oxygenCapacity;
   report = 'Drive to a survey signal. Step out, dig, and bring the sample back in your rover.';
+  bottlePacked = false;
   constructor(
     readonly base: DigSite,
     public sites: Deposit[],
-    readonly collection = loadCollection()
+    readonly collection = loadCollection(),
+    readonly landmarks: Landmarks = { cable: base, hatch: base, destination: base },
+    readonly story: ValleyStory = newStory(),
+    private readonly persistent = false
   ) {}
+
+  static open(base: DigSite, makeSites: () => Deposit[], makeLandmarks: () => Landmarks) {
+    const saved = loadValley();
+    if (saved)
+      return new Expedition(
+        saved.base,
+        saved.sites,
+        saved.collection,
+        saved.landmarks,
+        saved.story,
+        true
+      );
+    const landmarks = makeLandmarks();
+    const mission = new Expedition(
+      base,
+      makeSites(),
+      loadCollection(),
+      landmarks,
+      newStory(),
+      true
+    );
+    mission.save();
+    return mission;
+  }
+
+  private save() {
+    if (this.persistent)
+      saveValley({
+        base: this.base,
+        sites: this.sites,
+        collection: this.collection,
+        landmarks: this.landmarks,
+        story: this.story,
+      });
+  }
+
+  get cargoUsed() {
+    return this.cargo.length + Number(this.bottlePacked);
+  }
+  get glassArchived() {
+    return this.sites.some((site) => site.mineral === 'glass' && site.location === 'base');
+  }
+
+  /** This identified deposit is the practical payoff for analyzing the orange glass. */
+  get assaySite(): Deposit | undefined {
+    return this.sites.find((site) => site.rich);
+  }
+
+  private identifyVein() {
+    const remaining = this.sites.filter(
+      (site) => site.mineral !== 'glass' && site.location !== 'base'
+    );
+    const rich =
+      remaining.find((site) => site.mineral === 'xenotime') ??
+      remaining.find((site) => site.mineral === 'monazite') ??
+      remaining[0];
+    if (rich) rich.rich = true;
+  }
+
+  refreshSurvey(ordinarySites: Deposit[]) {
+    if (
+      this.phase !== 'base' ||
+      !this.sites.every((site) => site.mineral === 'glass' || site.location === 'base')
+    )
+      return false;
+    const glass = this.sites.find((site) => site.mineral === 'glass');
+    this.sites = glass ? [...ordinarySites, glass] : ordinarySites;
+    if (this.story.assayed) this.identifyVein();
+    this.save();
+    return true;
+  }
+
+  recordBearing(rover: DigSite): string {
+    if (this.phase !== 'drive') return 'Take readings from the rover.';
+    const bearings = this.story.bearings;
+    if (bearings.length >= 2) return 'Both bearings are plotted. Search where the lines meet.';
+    const cable = this.landmarks.cable;
+    const range = distance(rover, cable);
+    if (range < 3) return 'Signal overhead. Step out to search the regolith.';
+    const angle = Math.atan2(cable.x - rover.x, rover.z - cable.z);
+    const first = bearings[0];
+    if (first && (distance(first, rover) < 15 || Math.abs(Math.sin(angle - first.angle)) < 0.25))
+      return 'Drive at least 15 m across the first bearing for a second reading.';
+    const increment = Math.PI / 180;
+    bearings.push({ x: rover.x, z: rover.z, angle: Math.round(angle / increment) * increment });
+    this.save();
+    return first
+      ? 'Two bearings plotted. Search where they cross.'
+      : 'Bearing plotted. Take the second reading from another ridge.';
+  }
+
+  digStory(part: 'cable' | 'hatch', boots: DigSite) {
+    const key = part === 'cable' ? 'cableStrokes' : 'hatchStrokes';
+    if (
+      this.phase !== 'eva' ||
+      this.hand ||
+      distance(boots, this.landmarks[part]) > 4.5 ||
+      this.story[key] >= uncoverStrokes ||
+      (part === 'hatch' && this.story.cableStrokes < uncoverStrokes)
+    )
+      return false;
+    this.story[key]++;
+    this.save();
+    return true;
+  }
+
+  visitShelter(boots: DigSite) {
+    if (
+      this.phase !== 'eva' ||
+      this.story.hatchStrokes < uncoverStrokes ||
+      distance(boots, this.landmarks.hatch) > 6
+    )
+      return false;
+    if (!this.story.visited) {
+      this.story.visited = true;
+      this.save();
+    }
+    return true;
+  }
+
+  toggleBottle() {
+    if (
+      this.phase !== 'base' ||
+      !this.story.visited ||
+      this.story.cacheInstalled ||
+      (!this.bottlePacked && this.cargoUsed >= cargoCapacity)
+    )
+      return false;
+    this.bottlePacked = !this.bottlePacked;
+    return true;
+  }
+  installCache(boots: DigSite) {
+    if (
+      this.phase !== 'eva' ||
+      !this.story.visited ||
+      this.story.cacheInstalled ||
+      !this.bottlePacked ||
+      distance(boots, this.landmarks.hatch) > 6
+    )
+      return false;
+    this.story.cacheInstalled = true;
+    this.bottlePacked = false;
+    this.oxygen = oxygenCapacity;
+    this.save();
+    return true;
+  }
+  refillCache(boots: DigSite) {
+    if (
+      this.phase !== 'eva' ||
+      !this.story.cacheInstalled ||
+      distance(boots, this.landmarks.hatch) > 6
+    )
+      return false;
+    this.oxygen = oxygenCapacity;
+    return true;
+  }
+  assayGlass() {
+    if (this.phase !== 'base' || !this.glassArchived || this.story.assayed) return false;
+    this.story.assayed = true;
+    this.identifyVein();
+    const site = this.assaySite;
+    this.report = site
+      ? `The orange grains are volcanic glass. The matching signature identifies a rich ${minerals[site.mineral].name.toLowerCase()} deposit at signal ${this.sites.indexOf(site) + 1}. One cargo slot yields two specimens.`
+      : 'The orange soil contains beads of ancient volcanic glass. This survey is complete. The next survey will mark a rich deposit.';
+    this.save();
+    return true;
+  }
+
   get cargo() {
     return this.sites.filter((site) => site.location === 'cargo');
   }
@@ -75,6 +244,8 @@ export class Expedition {
     }
     this.phase = 'base';
     this.oxygen = oxygenCapacity;
+    this.bottlePacked = false;
+    this.save();
     this.report =
       'Oxygen depleted. Rescue returned you to base. Unsecured samples remain at their dig sites.';
     return true;
@@ -83,20 +254,18 @@ export class Expedition {
   dock(rover: DigSite) {
     if (this.phase !== 'drive' || distance(rover, this.base) > 9) return;
     const cargo = this.cargo;
+    const rich = this.story.assayed ? this.assaySite : undefined;
     for (const site of cargo) {
-      this.collection[site.mineral]++;
+      this.collection[site.mineral] += site === rich ? 2 : 1;
       site.location = 'base';
     }
     this.phase = 'base';
     this.oxygen = oxygenCapacity;
     this.report = cargo.length
-      ? `Archived ${cargo.map((site) => minerals[site.mineral].name).join(', ')}. Oxygen refilled.`
+      ? `Archived ${cargo.map((site) => (site === rich ? `2 × ${minerals[site.mineral].name}` : minerals[site.mineral].name)).join(', ')}. Oxygen refilled.`
       : 'Oxygen refilled. The rover is ready.';
-    try {
-      localStorage.setItem(archiveKey, JSON.stringify(this.collection));
-    } catch {
-      /* Keep session totals. */
-    }
+    if (this.persistent) this.save();
+    else saveCollection(this.collection);
   }
 
   nearbySite(boots: DigSite) {
@@ -105,9 +274,17 @@ export class Expedition {
 
   workSite(boots: DigSite, rover: DigSite) {
     const site = this.nearbySite(boots);
-    if (this.phase !== 'eva' || !site || this.hand || distance(site, rover) > 14) return;
+    if (
+      this.phase !== 'eva' ||
+      !site ||
+      this.hand ||
+      this.cargoUsed >= cargoCapacity ||
+      distance(site, rover) > 14
+    )
+      return;
     if (site.strokes < uncoverStrokes) {
       site.strokes++;
+      this.save();
       return site;
     }
     site.location = 'hand';
@@ -119,7 +296,7 @@ export class Expedition {
       this.phase === 'eva' &&
       sample &&
       distance(rover, boots) <= 3.6 &&
-      this.cargo.length < cargoCapacity
+      this.cargoUsed < cargoCapacity
     )
       sample.location = 'cargo';
   }
