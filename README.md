@@ -1,12 +1,13 @@
 # Lunar Explorer
 
-A browser-based Moon experience built with TypeScript and Three.js, featuring procedural terrain generation with LOD-based chunk streaming. Four modes are available from the main menu.
+A browser-based Moon experience built with TypeScript and Three.js, featuring procedural terrain generation with LOD-based chunk streaming. Five modes are available from the main menu.
 
 
 - **Lunar Treasure Hunt** sends you out from a lunar field station to excavate mineral samples and build a collection.
 - **Drive the Rover** lets you take an Apollo Lunar Roving Vehicle across the terrain in chase or driver view.
 - **Explore** — free flight over the lunar surface.
 - **Fly the Lander** — a 3D lunar-lander game played from inside the cockpit: real Rapier physics, drone-style assisted attitude control (tilt-to-translate, auto-level on release), fuel management, seeded missions with landing pads, Apollo-derived landing grades (Perfect / Good / Hard / Crash), and scoring with local best tracking. Design decisions are documented in [docs/adr/](docs/adr/).
+- **Orbital descent** starts in a circular lunar orbit with a live trajectory map and a lunar module you can fly all the way to touchdown.
 
 **🎮 [Live Demo](https://andeplane.github.io/LunarLander/)** | **📦 [GitHub Repository](https://github.com/andeplane/LunarLander)**
 
@@ -147,6 +148,14 @@ Open **Settings** from the main menu or press **Esc** during play. General contr
 Use **W/S** to drive forward or reverse, **A/D** to steer and **Space** to brake. The arrow keys also work. Press **C** to switch between chase and driver views. Drag to orbit in chase view. In driver view, move the mouse to look up to 15° left, right, up or down. Move it back to the center to look ahead. Press **R** to recover upright nearby and **Esc** to pause. Touch devices have separate steering and pedal buttons.
 
 The original articulated model uses Apollo wheelbase, track and tire dimensions. Four driven wheels, counter-steering axles and independent spring-damper suspension act on a loaded rigid chassis in lunar gravity. The model includes a suited driver, wire wheels, thermal blankets and a working instrument panel. ImageGen supplied the cloth, foil, fender and alloy surface textures. [NASA Apollo 17 press kit](https://www.nasa.gov/wp-content/uploads/static/apollo50th/pdf/A17_PressKit.pdf)
+
+### Orbital descent
+
+Choose **Orbital descent** in the main menu, or open [the orbital flight console](./orbit.html). The lunar module begins in an 18 km circular equatorial orbit. The map plots the trajectory the craft would follow if its engine were cut now. A retrograde burn lowers periapsis. An orange intersection shows the first point where that path reaches the Moon. Switch between the globe and a close-up flight camera with **C**.
+
+Select **Retrograde**, **Prograde**, or **Upright** with **1–3**, and use the throttle slider or **↑/↓** to adjust thrust. Trim manual pitch with **A/D** or the pitch slider to blend lift and horizontal braking. **F** gives full thrust and **X** cuts the engine. **Landing assist** (**4**) manages attitude and throttle from orbit through touchdown using the same engine and fuel supply. Select a manual attitude to take over. Time warp slows near the surface. **Esc** pauses. Touch down within 12° of upright, at or below 3 m/s vertical and 1.5 m/s horizontal.
+
+Orbital lunar albedo comes from NASA’s Scientific Visualization Studio, Ernie Wright (USRA), Noah Petro (NASA/GSFC), and the LRO/LROC and LOLA teams. [CGI Moon Kit](https://svs.gsfc.nasa.gov/4720/)
 
 ### Lunar Treasure Hunt
 

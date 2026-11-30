@@ -109,6 +109,11 @@ export class MenuMode implements GameMode {
 
     buttons.appendChild(exploreBtn);
     buttons.appendChild(landerBtn);
+    const orbitLink = document.createElement('a');
+    orbitLink.className = 'menu-button';
+    orbitLink.href = './orbit.html';
+    orbitLink.innerHTML = '<span class="menu-button-name">Orbital descent</span><span class="menu-button-desc">Deorbit the lunar module and fly it to touchdown</span>';
+    buttons.appendChild(orbitLink);
     buttons.appendChild(roverBtn);
     buttons.appendChild(huntBtn);
     overlay.appendChild(title);

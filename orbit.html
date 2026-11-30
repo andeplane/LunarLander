@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#080c10">
+    <link rel="icon" href="./favicon.svg"><title>Orbital descent · Lunar Explorer</title>
+  </head>
+  <body>
+    <main class="console">
+      <header><a class="home" href="./" aria-label="Return to Lunar Explorer">‹ Lunar Explorer</a>
+        <h1>Orbital descent</h1><div class="clock"><span>Mission time</span><output id="time">00:00:00</output></div>
+      </header>
+      <section class="viewport" aria-label="Orbital flight display">
+        <canvas id="orbit-canvas" aria-label="Three-dimensional lunar module and its orbital trajectory"></canvas>
+        <div class="view-switch" role="group" aria-label="View">
+          <button data-view="map" aria-pressed="true">Orbit map</button><button data-view="flight" aria-pressed="false">Lander view</button>
+        </div>
+        <div id="legend"><i class="track"></i> Engines-off path <i class="apse"></i> Apsis <i class="impact"></i> Impact</div>
+        <section id="overlay" hidden aria-live="polite">
+          <div><h2 id="overlay-title"></h2><p id="overlay-body"></p><button id="resume" type="button">Resume flight</button> <button id="retry" type="button">Restart from orbit</button></div>
+        </section>
+      </section>
+      <aside aria-label="Flight instruments">
+        <section class="readings"><h2>Flight instruments</h2><dl>
+          <div><dt>Altitude</dt><dd id="height"></dd></div><div><dt>Orbital speed</dt><dd id="speed"></dd></div>
+          <div><dt>Vertical speed</dt><dd id="vertical"></dd></div><div><dt>Horizontal speed</dt><dd id="horizontal"></dd></div>
+          <div><dt>Apoapsis</dt><dd id="ap"></dd></div><div><dt>Periapsis</dt><dd id="pe"></dd></div>
+        </dl></section>
+        <section class="propulsion"><h2>Descent engine</h2>
+          <div class="fuel-label"><label for="fuel">Propellant</label><output id="fuel-value"></output></div>
+          <meter id="fuel" min="0" max="1" optimum="1"></meter>
+          <div class="lever-label"><label for="lever">Throttle</label><output for="lever" id="power">0%</output></div>
+          <input type="range" id="lever" min="0" max="100" value="0" step="1">
+          <div class="pair"><button id="cut">Cut engine</button><button id="full">Full thrust</button></div>
+        </section>
+        <section class="attitude"><h2>Attitude</h2>
+          <div class="attitudes"><button data-attitude="retrograde" aria-pressed="true">Retrograde</button><button data-attitude="prograde" aria-pressed="false">Prograde</button>
+          <button data-attitude="upright" aria-pressed="false">Upright</button><button data-attitude="guided" aria-pressed="false">Landing assist</button></div>
+          <div class="lever-label pitch-label"><label for="pitch">Manual pitch</label><output id="pitch-value" for="pitch">−90°</output></div>
+          <input id="pitch" type="range" min="-180" max="180" step="1" value="-90" aria-label="Manual pitch from local upright">
+        </section>
+      </aside>
+      <footer><div class="guidance"><strong id="phase">Parking orbit</strong><span id="guidance"></span></div>
+        <div class="timing"><label for="warp">Time warp</label><select id="warp" aria-label="Time warp"><option value="1">1×</option><option value="8">8×</option><option value="32" selected>32×</option><option value="96">96×</option></select>
+        <output id="warp-limit"></output><button id="pause">Pause</button></div>
+      </footer>
+    </main>
+    <script type="module" src="/src/orbit/main.ts"></script>
+  </body>
+</html>

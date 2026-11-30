@@ -32,6 +32,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, 'index.html'),
+        orbit: resolve(__dirname, 'orbit.html'),
         benchmark: resolve(__dirname, 'benchmark.html'),
         surfaceLab: resolve(__dirname, 'surface-lab.html'),
       },
