@@ -44,6 +44,7 @@
 }
 .hunt-field.expanded {
   width: min(330px, 46vh, 90vw);
+  max-height: calc(100dvh - 32px);
 }
 .hunt-field.expanded .hunt-chart {
   cursor: zoom-out;
@@ -271,7 +272,8 @@
 }
 @media (max-height: 480px) {
   .hunt-field {
-    width: min(350px, 65vw);
+    width: min(390px, 67vw);
+    max-height: calc(100dvh - 96px);
     display: flex;
     align-items: center;
   }
