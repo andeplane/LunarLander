@@ -1,21 +1,15 @@
 import {
   AmbientLight,
   CanvasTexture,
-  ConeGeometry,
   DirectionalLight,
-  DoubleSide,
   Group,
   type InterleavedBufferAttribute,
   MathUtils,
   Matrix3,
   Matrix4,
-  Mesh,
-  MeshBasicMaterial,
   PerspectiveCamera,
   Quaternion,
-  RingGeometry,
   Scene,
-  SphereGeometry,
   Sprite,
   SpriteMaterial,
   SRGBColorSpace,
@@ -27,15 +21,18 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { MAX_PIXEL_RATIO } from '../core/EngineSettings';
 import { LANDER_CONFIG } from '../lander/config';
-import { LanderVisuals } from '../lander/LanderVisuals';
+import { DESCENT_NOZZLE_RADIUS, LanderVisuals } from '../lander/LanderVisuals';
+import { DescentPlume } from './DescentPlume';
+import { FlightTerrain } from './FlightTerrain';
 import {
-  altitude,
   type FlightPath,
   type FlightState,
+  groundClearance,
   MOON_RADIUS,
   type OrbitPoint,
 } from './flight';
 import { LunarBackdrop, SUN_DIRECTION } from './LunarBackdrop';
+import { RCSJets } from './RCSJets';
 
 type ViewMode = 'map' | 'flight';
 const radians = Math.PI / 180;
@@ -74,35 +71,14 @@ function marker(label: string, color: string) {
 export class OrbitView {
   private readonly renderer: WebGLRenderer;
   private readonly sky = new LunarBackdrop();
+  private readonly terrain = new FlightTerrain();
   private readonly camera = new PerspectiveCamera();
   private readonly chart = new Scene();
   private readonly local = new Scene();
   private readonly craft = new LanderVisuals(undefined, false);
-  private readonly exhaust = new Mesh(
-    new ConeGeometry(0.55, 1, 16, 1, true),
-    new MeshBasicMaterial({
-      color: 0xe8ae70,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-      side: DoubleSide,
-    })
-  );
-  private readonly shadow = new Mesh(
-    new RingGeometry(0.02, 1, 32),
-    new MeshBasicMaterial({
-      color: 0x11121a,
-      transparent: true,
-      opacity: 0.3,
-      depthWrite: false,
-      side: DoubleSide,
-    })
-  );
+  private readonly rcsJets = new RCSJets();
+  private readonly exhaust = new DescentPlume(DESCENT_NOZZLE_RADIUS);
   private readonly sun = new DirectionalLight(0xfff4dd, 2.15);
-  private readonly occluder = new Mesh(
-    new SphereGeometry(1, 128, 80),
-    new MeshBasicMaterial({ colorWrite: false })
-  );
   private readonly trajectory = new LineSegmentsGeometry();
   private readonly coast = new LineSegments2(
     this.trajectory,
@@ -142,12 +118,21 @@ export class OrbitView {
   private mode: ViewMode = 'map';
   private mapYaw = 0.34;
   private mapPitch = 0.52;
+  // Distance relative to the opening globe view. Zoom transfers focus to the LM.
   private mapRange = 1;
+  private readonly mapFocus = new Vector3();
+  private readonly mapDirection = new Vector3();
+  private readonly mapSwing = new Quaternion();
+  private readonly mapRotation = new Quaternion();
+  private readonly vehicleCamera = new PerspectiveCamera();
   private flightYaw = 2.26;
   private flightPitch = 0.19;
   private flightRange = 17;
-  private drag: { id: number; x: number; y: number } | null = null;
+  private readonly pointers = new Map<number, { x: number; y: number }>();
   private lastPath: FlightPath | null = null;
+  private readonly maxPixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+  private sampleStart = 0;
+  private sampleFrames = 0;
   private width = 0;
   private height = 0;
 
@@ -158,20 +143,21 @@ export class OrbitView {
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+    this.renderer.setPixelRatio(this.maxPixelRatio);
     this.renderer.autoClear = false;
-    this.chart.add(this.occluder, this.coast, this.occulted, ...Object.values(this.labels));
+    this.chart.add(this.coast, this.occulted, ...Object.values(this.labels));
     this.occulted.renderOrder = 1;
     this.coast.renderOrder = 2;
     // Render both passes after the depth-only globe (including Three's transparent queue).
     this.coast.material.transparent = true;
     this.coast.material.depthWrite = false;
     this.coast.frustumCulled = this.occulted.frustumCulled = false;
-    this.vehicle.add(this.craft.group, this.exhaust);
+    this.vehicle.add(this.craft.group);
+    this.craft.descentNozzle.add(this.exhaust.mesh);
+    this.vehicle.add(this.rcsJets.group);
     this.craft.setExteriorVisible(true);
     this.vehicle.position.y = LANDER_CONFIG.gearHeight;
-    this.shadow.rotation.x = -Math.PI / 2;
-    this.local.add(this.vehicle, this.shadow, this.sun, new AmbientLight(0xb9c6d7, 1.1));
+    this.local.add(this.vehicle, this.sun, new AmbientLight(0xb9c6d7, 1.1));
     canvas.style.touchAction = 'none';
     canvas.addEventListener('pointerdown', this.pointerDown);
     canvas.addEventListener('pointermove', this.pointerMove);
@@ -181,16 +167,24 @@ export class OrbitView {
   }
 
   private readonly pointerDown = (event: PointerEvent) => {
-    if (this.drag || event.button !== 0) return;
+    if (event.button !== 0 || this.pointers.size >= 2) return;
     this.canvas.setPointerCapture(event.pointerId);
-    this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   };
   private readonly pointerMove = (event: PointerEvent) => {
-    if (!this.drag || event.pointerId !== this.drag.id) return;
-    const dx = event.clientX - this.drag.x,
-      dy = event.clientY - this.drag.y;
-    this.drag.x = event.clientX;
-    this.drag.y = event.clientY;
+    const pointer = this.pointers.get(event.pointerId);
+    if (!pointer) return;
+    const dx = event.clientX - pointer.x,
+      dy = event.clientY - pointer.y;
+    const other = Array.from(this.pointers.values()).find((p) => p !== pointer);
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+    if (other) {
+      const previous = Math.hypot(pointer.x - dx - other.x, pointer.y - dy - other.y);
+      const distance = Math.hypot(pointer.x - other.x, pointer.y - other.y);
+      if (previous > 2 && distance > 2) this.zoomBy(previous / distance);
+      return;
+    }
     if (this.mode === 'map') {
       this.mapYaw += dx * 0.006;
       this.mapPitch = MathUtils.clamp(this.mapPitch + dy * 0.006, -1.48, 1.48);
@@ -200,23 +194,65 @@ export class OrbitView {
     }
   };
   private readonly pointerUp = (event: PointerEvent) => {
-    if (event.pointerId !== this.drag?.id) return;
-    this.drag = null;
+    this.pointers.delete(event.pointerId);
     if (this.canvas.hasPointerCapture(event.pointerId))
       this.canvas.releasePointerCapture(event.pointerId);
   };
+  focusMoon() {
+    this.mapRange = 1;
+  }
+  focusVessel() {
+    this.mapRange = this.vesselScale(13);
+  }
+
+  private vesselScale(metres: number) {
+    const halfFov = Math.atan(Math.tan(20 * radians) * Math.min(1, this.camera.aspect));
+    return (metres * Math.sin(halfFov * 0.78)) / MOON_RADIUS;
+  }
+
   private readonly zoom = (event: WheelEvent) => {
     event.preventDefault();
-    const ratio = Math.exp(MathUtils.clamp(event.deltaY, -150, 150) * 0.0015);
-    if (this.mode === 'map') this.mapRange = MathUtils.clamp(this.mapRange * ratio, 0.82, 3.5);
-    else this.flightRange = MathUtils.clamp(this.flightRange * ratio, 9, 36);
+    const pixels =
+      event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.height : 1);
+    const ratio = Math.exp(
+      MathUtils.clamp(pixels, -500, 500) * (this.mode === 'map' ? 0.005 : 0.002)
+    );
+    this.zoomBy(ratio);
   };
+
+  private zoomBy(ratio: number) {
+    if (this.mode === 'map')
+      this.mapRange = MathUtils.clamp(this.mapRange * ratio, this.vesselScale(6), 4);
+    else this.flightRange = MathUtils.clamp(this.flightRange * ratio, 6, 240);
+  }
+
+  // Only scale the WebGL framebuffer. HUD text and the flight instrument keep
+  // their native resolution. A long sample window ignores individual slow frames.
+  private updateResolution(now: number) {
+    if (!this.sampleStart || now - this.sampleStart > 4000) {
+      this.sampleStart = now;
+      this.sampleFrames = 0;
+      return;
+    }
+    this.sampleFrames++;
+    const elapsed = now - this.sampleStart;
+    if (elapsed < 1200) return;
+    const interval = elapsed / this.sampleFrames;
+    const current = this.renderer.getPixelRatio();
+    let next = current;
+    if (interval > 42) next = Math.max(Math.min(this.maxPixelRatio, 0.65), current * 0.8);
+    else if (interval < 19) next = Math.min(this.maxPixelRatio, current + 0.1);
+    if (next !== current) this.renderer.setPixelRatio(next);
+    this.sampleStart = now;
+    this.sampleFrames = 0;
+  }
 
   draw(state: FlightState, path: FlightPath, mode: ViewMode) {
     this.mode = mode;
     const width = this.canvas.clientWidth,
       height = this.canvas.clientHeight;
     if (!width || !height) return;
+    this.updateResolution(performance.now());
     if (this.width !== width || this.height !== height) {
       this.renderer.setSize(width, height, false);
       this.width = width;
@@ -224,6 +260,11 @@ export class OrbitView {
     }
     this.camera.aspect = width / height;
     this.updateLocalFrame(state);
+    this.terrain.craftPosition.copy(state);
+    this.exhaust.update(
+      state.status === 'flying' && state.fuel > 0 ? state.throttle : 0,
+      state.elapsed
+    );
     this.renderer.clear();
     if (mode === 'map') this.drawChart(state, path);
     else this.drawFlight(state);
@@ -232,25 +273,38 @@ export class OrbitView {
   private drawChart(state: FlightState, path: FlightPath) {
     const c = this.camera;
     c.fov = 40;
-    c.near = 0.02;
-    c.far = 100;
-    // Fit the whole sphere to the shorter edge even in portrait.
+    // At wide scales orbit the Moon; as the player zooms in, centre the
+    // camera on the moving vessel and orbit it in its local horizon frame.
     const halfAngle = Math.atan(Math.tan((c.fov * radians) / 2) * Math.min(1, c.aspect));
-    const d = this.mapRange / Math.sin(halfAngle * 0.78);
-    c.position
-      .set(
-        Math.cos(this.mapYaw) * Math.cos(this.mapPitch),
-        Math.sin(this.mapPitch),
-        Math.sin(this.mapYaw) * Math.cos(this.mapPitch)
-      )
-      .multiplyScalar(d);
-    c.up.copy(UP);
-    c.lookAt(0, 0, 0);
+    const distance = Math.max(6 / MOON_RADIUS, this.mapRange / Math.sin(halfAngle * 0.78));
+    const follow = 1 - MathUtils.smoothstep(distance, 1.45, 3.35);
+    const cosPitch = Math.cos(this.mapPitch);
+    this.mapDirection.set(
+      Math.cos(this.mapYaw) * cosPitch,
+      Math.sin(this.mapPitch),
+      Math.sin(this.mapYaw) * cosPitch
+    );
+    this.mapSwing.setFromRotationMatrix(this.frame);
+    this.mapRotation.identity().slerp(this.mapSwing, follow);
+    this.mapDirection.applyQuaternion(this.mapRotation);
+    this.mapFocus.copy(state).multiplyScalar(follow / MOON_RADIUS);
+    if (follow === 1)
+      this.mapFocus.addScaledVector(this.radial, (LANDER_CONFIG.gearHeight + 0.8) / MOON_RADIUS);
+    c.position.copy(this.mapFocus).addScaledVector(this.mapDirection, distance);
+    this.centreToEye.copy(c.position).multiplyScalar(MOON_RADIUS);
+    const clearance = groundClearance(this.centreToEye);
+    if (clearance < 0.85) {
+      this.centreToEye.setLength(this.centreToEye.length() + 0.85 - clearance);
+      c.position.copy(this.centreToEye).divideScalar(MOON_RADIUS);
+    }
+    c.up.copy(UP).applyQuaternion(this.mapRotation);
+    c.lookAt(this.mapFocus);
     c.updateProjectionMatrix();
     c.updateMatrixWorld();
-    this.centreToEye.copy(c.position).multiplyScalar(MOON_RADIUS);
     this.cameraBasis.setFromMatrix4(c.matrixWorld);
-    this.sky.draw(this.renderer, c, this.centreToEye, this.cameraBasis);
+    this.sky.draw(this.renderer, c, this.cameraBasis);
+    this.terrain.draw(this.renderer, c, this.centreToEye, this.cameraBasis);
+    this.terrain.matchChartDepth(c);
     if (this.lastPath !== path) {
       this.lastPath = path;
       const count = Math.max(0, path.points.length - 1);
@@ -274,7 +328,24 @@ export class OrbitView {
     this.placeLabel(this.labels.apoapsis, path.apoapsis);
     this.placeLabel(this.labels.periapsis, path.periapsis);
     this.placeLabel(this.labels.impact, path.impact);
+    const vesselRange = this.eyeRay.copy(this.centreToEye).sub(state).length();
+    this.labels.craft.visible = vesselRange > 450;
+    const trackAlpha = MathUtils.smoothstep(vesselRange, 80, 400);
+    this.coast.material.opacity = trackAlpha;
+    this.occulted.material.opacity = trackAlpha * 0.42;
     this.renderer.render(this.chart, c);
+    if (vesselRange < 4500) {
+      const localCamera = this.vehicleCamera;
+      localCamera.copy(c, false);
+      this.worldToLocal.setFromRotationMatrix(this.frame).invert();
+      localCamera.position.copy(this.centreToEye).sub(state).applyQuaternion(this.worldToLocal);
+      localCamera.quaternion.premultiply(this.worldToLocal);
+      localCamera.near = 0.08;
+      localCamera.far = vesselRange + 100;
+      localCamera.updateProjectionMatrix();
+      localCamera.updateMatrixWorld();
+      this.drawVehicle(state, localCamera, true);
+    }
   }
 
   private placeLabel(sprite: Sprite, position: OrbitPoint | null) {
@@ -320,7 +391,6 @@ export class OrbitView {
 
   private drawFlight(state: FlightState) {
     const c = this.camera;
-    const h = Math.max(0, altitude(state));
     c.fov = 46;
     c.near = 0.1;
     c.far = 160;
@@ -330,33 +400,31 @@ export class OrbitView {
       LANDER_CONFIG.gearHeight + 2 + Math.sin(this.flightPitch) * range,
       Math.cos(this.flightYaw) * Math.cos(this.flightPitch) * range
     );
-    c.position.y = Math.max(c.position.y, 0.85 - h);
+    this.centreToEye.copy(c.position).applyMatrix4(this.frame).add(state);
+    const lift = Math.max(0, 0.85 - groundClearance(this.centreToEye));
+    c.position.y += lift;
+    this.centreToEye.addScaledVector(this.radial, lift);
     c.up.copy(UP);
     c.lookAt(0, LANDER_CONFIG.gearHeight + 0.8, 0);
     c.updateProjectionMatrix();
     c.updateMatrixWorld();
-    this.centreToEye
-      .copy(c.position)
-      .applyMatrix4(this.frame)
-      .addScaledVector(this.radial, MOON_RADIUS + h);
     this.worldMatrix.multiplyMatrices(this.frame, c.matrixWorld);
     this.cameraBasis.setFromMatrix4(this.worldMatrix);
-    this.sky.draw(this.renderer, c, this.centreToEye, this.cameraBasis);
+    this.sky.draw(this.renderer, c, this.cameraBasis);
+    this.terrain.draw(this.renderer, c, this.centreToEye, this.cameraBasis);
+    this.drawVehicle(state, c, true);
+  }
+
+  private drawVehicle(state: FlightState, c: PerspectiveCamera, terrainDepthIntact = false) {
+    this.rcsJets.update(state);
     this.worldToLocal.setFromRotationMatrix(this.frame).invert();
     this.vehicle.quaternion.copy(state.orientation).premultiply(this.worldToLocal);
-    this.exhaust.visible = state.throttle > 0.01;
-    const length = state.throttle * 3;
-    this.exhaust.scale.set(0.6 + state.throttle * 0.4, length, 0.6 + state.throttle * 0.4);
-    this.exhaust.position.y = -1.6 - length / 2;
     this.sun.position.set(
       SUN_DIRECTION.dot(this.localX),
       SUN_DIRECTION.dot(this.radial),
       SUN_DIRECTION.dot(this.localZ)
     );
-    this.shadow.visible = h < 30;
-    this.shadow.position.set(0, -h + 0.015, 0);
-    this.shadow.scale.setScalar(2 + h * 0.08);
-    this.shadow.material.opacity = 0.33 * Math.max(0, 1 - h / 30);
+    if (!terrainDepthIntact || !this.terrain.matchNearDepth(c)) this.renderer.clearDepth();
     this.renderer.render(this.local, c);
   }
 
@@ -367,19 +435,16 @@ export class OrbitView {
     this.canvas.removeEventListener('lostpointercapture', this.pointerUp);
     this.canvas.removeEventListener('wheel', this.zoom);
     this.craft.dispose();
+    this.rcsJets.dispose();
     this.trajectory.dispose();
     this.coast.material.dispose();
     this.occulted.material.dispose();
-    this.occluder.geometry.dispose();
-    this.occluder.material.dispose();
     for (const s of Object.values(this.labels)) {
       s.material.map?.dispose();
       s.material.dispose();
     }
-    this.shadow.geometry.dispose();
-    this.shadow.material.dispose();
-    this.exhaust.geometry.dispose();
-    this.exhaust.material.dispose();
+    this.exhaust.dispose();
+    this.terrain.dispose();
     this.sky.dispose();
     this.renderer.dispose();
   }

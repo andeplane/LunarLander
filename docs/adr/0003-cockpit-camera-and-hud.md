@@ -67,6 +67,9 @@ load-bearing game design, not decoration.
   (orbit/aftermath) cameras** — the cockpit eye sits inside the ascent
   stage and the belly camera inside the descent stage, where the model's
   own geometry would fill the frame with bloomed hull.
+  The bundled model also repairs the descent engine mounting plate
+  (`group13 p2`). Each flat cap uses a single triangulation of its original
+  outline, preventing overlapping faces from flickering around the engine bell.
 
 ### 3. In-world markers (the LPD, gamified)
 

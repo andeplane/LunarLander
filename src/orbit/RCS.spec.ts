@@ -1,0 +1,92 @@
+import { Vector3 } from 'three';
+import { describe, expect, it } from 'vitest';
+import { advanceFlight, type FlightControls, killRotation, launch } from './flight';
+import { RCS_CAPACITY } from './RCS';
+import { RCSJets } from './RCSJets';
+
+const free: FlightControls = { attitude: 'inertial', lever: 0 };
+
+describe('reaction control system', () => {
+  it.each([
+    ['pitchInput', new Vector3(1, 0, 0)],
+    ['rollInput', new Vector3(0, 1, 0)],
+    ['yawInput', new Vector3(0, 0, -1)],
+  ] as const)('fires force-balanced physical nozzles for %s in either direction', (axis, bodyAxis) => {
+    for (const sign of [-1, 1]) {
+      const s = launch();
+      const jets = new RCSJets();
+      advanceFlight(s, { ...free, [axis]: sign }, 0.1);
+      jets.update(s);
+      const net = new Vector3();
+      const torque = new Vector3();
+      let fired = 0;
+      for (const nozzle of jets.group.children) {
+        if (!nozzle.visible) continue;
+        fired++;
+        const force = new Vector3(0, -1, 0).applyQuaternion(nozzle.quaternion);
+        net.add(force);
+        torque.add(nozzle.position.clone().cross(force));
+      }
+      expect(fired).toBe(4);
+      expect(net.length()).toBeLessThan(1e-10);
+      expect(torque.normalize().dot(bodyAxis) * sign).toBeGreaterThan(0.99);
+      expect(s.angularVelocity.dot(bodyAxis) * sign).toBeCloseTo(0.055, 8);
+      expect(s.rcsFuel).toBeLessThan(RCS_CAPACITY);
+      advanceFlight(s, free, 0.1);
+      jets.update(s);
+      expect(jets.group.children.some((jet) => jet.visible)).toBe(false);
+      jets.dispose();
+    }
+  });
+
+  it('coasts without consumption and brakes with the opposite jets and separate propellant', () => {
+    const s = launch();
+    const initialMain = s.fuel;
+    advanceFlight(s, { ...free, pitchInput: 1 }, 0.6);
+    const accelerating = s.rcsFiring.slice();
+    const spent = RCS_CAPACITY - s.rcsFuel;
+    advanceFlight(s, free, 0.4);
+    expect(s.rcsFiring.every((duty) => duty === 0)).toBe(true);
+    expect(s.rcsFuel).toBe(RCS_CAPACITY - spent);
+    killRotation(s);
+    expect(s.arrestingSpin).toBe(true);
+    advanceFlight(s, free, 0.1);
+    expect(s.angularVelocity.x).toBeCloseTo(0.275);
+    expect(s.rcsFiring.filter((duty) => duty > 0)).toHaveLength(4);
+    expect(s.rcsFiring.every((duty, i) => duty * accelerating[i] === 0)).toBe(true);
+    advanceFlight(s, free, 0.6);
+    expect(s.angularVelocity.length()).toBe(0);
+    expect(s.arrestingSpin).toBe(false);
+    expect(RCS_CAPACITY - s.rcsFuel).toBeCloseTo(spent * 2, 8);
+    expect(s.fuel).toBe(initialMain);
+  });
+
+  it('limits the last impulse to available fuel and preserves spin after the tank empties', () => {
+    const s = launch();
+    s.rcsFuel = 0.01;
+    advanceFlight(s, { ...free, rollInput: 1 }, 0.1);
+    expect(s.rcsFuel).toBe(0);
+    const spin = s.angularVelocity.y;
+    expect(spin).toBeGreaterThan(0);
+    expect(spin).toBeLessThan(0.055);
+    killRotation(s);
+    const attitude = s.orientation.clone();
+    advanceFlight(s, { attitude: 'upright', lever: 0 }, 2);
+    expect(s.angularVelocity.y).toBe(spin);
+    expect(s.rcsFiring.every((duty) => duty === 0)).toBe(true);
+    expect(attitude.angleTo(s.orientation)).toBeCloseTo(spin * 2, 8);
+    expect(s.arrestingSpin).toBe(false);
+  });
+
+  it('charges attitude tracking to RCS, and an engine burn can run with empty RCS', () => {
+    const s = launch();
+    const initialMain = s.fuel;
+    advanceFlight(s, { attitude: 'upright', lever: 0 }, 0.6);
+    expect(s.rcsFuel).toBeLessThan(RCS_CAPACITY);
+    expect(s.fuel).toBe(initialMain);
+    s.rcsFuel = 0;
+    advanceFlight(s, { ...free, lever: 0.5 }, 0.5);
+    expect(s.throttle).toBe(0.5);
+    expect(s.fuel).toBeLessThan(initialMain);
+  });
+});

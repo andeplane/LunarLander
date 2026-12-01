@@ -24,7 +24,13 @@ const MODEL_MIN_ROUGHNESS = 0.9;
 const MODEL_ALBEDO_SCALE = 0.62;
 const MODEL_SCALE = (LANDER_CONFIG.gearHeight + LANDER_CONFIG.bodyHalfExtents.y + 0.3) / MODEL_HEIGHT;
 
+// Inner lip of the descent engine bell (GLB node "group13 pC"), measured
+// in source coordinates before the exterior mount scales and rotates it.
+const DESCENT_EXIT_Y = 0.407138;
+export const DESCENT_NOZZLE_RADIUS = 0.454;
+
 export class LanderVisuals {
+  readonly descentNozzle = new THREE.Group();
   /** Attach this to the LanderBody rig. */
   readonly group = new THREE.Group();
 
@@ -86,6 +92,8 @@ export class LanderVisuals {
           mesh.material = curved;
           this.track(mesh.geometry);
         });
+        this.descentNozzle.position.y = DESCENT_EXIT_Y;
+        gltf.scene.add(this.descentNozzle);
         this.exterior.add(gltf.scene);
       },
       undefined,

@@ -5,6 +5,8 @@ import {
   altitude,
   deltaV,
   FUEL_CAPACITY,
+  fullThrustAcceleration,
+  groundClearance,
   groundFrame,
   killRotation,
   LUNAR_MU,
@@ -15,6 +17,7 @@ import {
   safeWarp,
   velocities,
 } from './flight';
+import { terrainHeight } from './geology';
 
 const coast = { attitude: 'upright', lever: 0 } as const;
 describe('orbit-to-surface flight', () => {
@@ -30,6 +33,20 @@ describe('orbit-to-surface flight', () => {
     expect(Math.abs(state.z)).toBeLessThan(1);
     expect(state.fuel).toBe(FUEL_CAPACITY);
   });
+  it('carries the mass of both propellants while burning only the commanded engine', () => {
+    const full = launch();
+    const empty = launch();
+    empty.rcsFuel = 0;
+    expect(fullThrustAcceleration(full)).toBeLessThan(fullThrustAcceleration(empty));
+    expect(deltaV(full.fuel, full.rcsFuel)).toBeLessThan(deltaV(empty.fuel, empty.rcsFuel));
+    const expectedRcsFuel = full.rcsFuel;
+    const burn = { attitude: 'inertial', lever: 1 } as const;
+    advanceFlight(full, burn, 1);
+    advanceFlight(empty, burn, 1);
+    expect(full.fuel).toBe(empty.fuel);
+    expect(full.rcsFuel).toBe(expectedRcsFuel);
+    expect(velocities(full).tangent).toBeGreaterThan(velocities(empty).tangent);
+  });
   it('a real retrograde burn lowers periapsis and its coasting impact matches the map', () => {
     const s = launch();
     advanceFlight(s, { attitude: 'retrograde', lever: 1 }, 15);
@@ -37,11 +54,11 @@ describe('orbit-to-surface flight', () => {
     expect(path.periAltitude).toBeLessThan(0);
     expect(path.impact).toBeTruthy();
     expect(path.points[path.points.length - 1]).toEqual(path.impact);
-    for (const p of path.points) expect(altitude(p)).toBeGreaterThan(-0.00001);
+    for (const p of path.points) expect(groundClearance(p)).toBeGreaterThan(-0.00001);
     advanceFlight(s, coast, 8000);
     expect(s.status).toBe('crashed');
     expect(Math.hypot(s.x - (path.impact?.x ?? 0), s.z - (path.impact?.z ?? 0))).toBeLessThan(5);
-    expect(altitude(s)).toBeCloseTo(0, 5);
+    expect(groundClearance(s)).toBeCloseTo(0, 5);
     const frozen = { ...s };
     advanceFlight(s, coast, 1);
     expect(s).toEqual(frozen);
@@ -61,33 +78,60 @@ describe('orbit-to-surface flight', () => {
   it('blends braking and lift with a manual pitch burn in the local surface frame', () => {
     const s = launch();
     s.x = 0;
-    s.z = MOON_RADIUS + 500;
+    s.z = MOON_RADIUS + terrainHeight(0, 0, 1) + 500;
     s.vx = -20;
     s.vz = -3;
     // The low-altitude fixture starts upright in its new local frame.
     s.orientation.setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(0, 0, 1));
-    advanceFlight(s, { attitude: 'pitch', pitchDeg: -35, lever: 1 }, 1);
+    // Give the finite RCS couple time to accelerate and brake into this hold.
+    advanceFlight(s, { attitude: 'pitch', pitchDeg: -35, lever: 1 }, 3);
     expect(s.thrustX).toBeGreaterThan(0.55);
     expect(s.thrustZ).toBeGreaterThan(0.8);
     expect(velocities(s).radial).toBeGreaterThan(-3);
     expect(velocities(s).tangent).toBeLessThan(20);
   });
+  it('unlocks all nine warp rates by radar clearance and respects slower pilot selections', () => {
+    const s = launch();
+    const surfaceRadius = MOON_RADIUS + terrainHeight(1, 0, 0);
+    const thresholds = [
+      [50, 2],
+      [150, 4],
+      [400, 8],
+      [1000, 16],
+      [2500, 32],
+      [5000, 64],
+      [7500, 96],
+      [10000, 256],
+    ];
+    let previousRate = 1;
+    for (const [height, rate] of thresholds) {
+      s.x = surfaceRadius + height - 0.01;
+      expect(safeWarp(s, 256)).toBe(previousRate);
+      s.x += 0.02;
+      expect(safeWarp(s, 256)).toBe(rate);
+      expect(safeWarp(s, previousRate)).toBe(previousRate);
+      previousRate = rate;
+    }
+    const orbital = launch();
+    advanceFlight(orbital, coast, 0.1, 256);
+    expect(orbital.elapsed).toBeCloseTo(25.6, 6);
+  });
   it('drops warp as the craft crosses into final approach within a frame', () => {
     const s = launch();
-    s.x = MOON_RADIUS + 1001;
+    s.x = MOON_RADIUS + terrainHeight(1, 0, 0) + 1001;
     s.vx = -40;
     s.vz = 0;
     advanceFlight(s, coast, 0.2, 96);
-    expect(altitude(s)).toBeGreaterThan(900);
-    expect(altitude(s)).toBeLessThan(1000);
+    expect(groundClearance(s)).toBeGreaterThan(900);
+    expect(groundClearance(s)).toBeLessThan(1000);
   });
   it('exhausts the tank within a step, slows warp on approach, and rejects horizontal touchdown', () => {
     const s = launch();
-    s.x = MOON_RADIUS + 0.8;
+    s.x = MOON_RADIUS + terrainHeight(1, 0, 0) + 0.8;
     s.vx = -1;
     s.vz = 20;
     s.fuel = 0.002;
-    expect(safeWarp(s, 96)).toBe(2);
+    expect(safeWarp(s, 96)).toBe(1);
     advanceFlight(s, { attitude: 'upright', lever: 1 }, 3);
     expect(s.fuel).toBe(0);
     expect(s.throttle).toBe(0);
@@ -99,7 +143,7 @@ describe('orbit-to-surface flight', () => {
     s.vz = 0;
     const p = predictPath(s);
     expect(p.apoapsis?.x).toBeGreaterThan(s.x);
-    expect(p.impact?.x).toBe(MOON_RADIUS);
+    expect(p.impact?.x).toBe(MOON_RADIUS + terrainHeight(1, 0, 0));
     s.vx = 0;
     s.vz = 2800;
     const outbound = predictPath(s);
@@ -163,9 +207,9 @@ describe('inclined trajectories and body-axis attitude control', () => {
     expect(impact).toBeTruthy();
     if (!impact) throw new Error('Expected a surface intersection');
     expect(Math.abs(impact.y)).toBeGreaterThan(1000);
-    expect(altitude(impact)).toBeCloseTo(0, 7);
+    expect(groundClearance(impact)).toBeCloseTo(0, 5);
     expect(path.points[path.points.length - 1]).toEqual(impact);
-    for (const point of path.points) expect(altitude(point)).toBeGreaterThan(-0.00001);
+    for (const point of path.points) expect(groundClearance(point)).toBeGreaterThan(-0.00001);
     advanceFlight(s, free, 8000);
     expect(s.status).toBe('crashed');
     expect(Math.hypot(s.x - impact.x, s.y - impact.y, s.z - impact.z)).toBeLessThan(1);
@@ -193,9 +237,10 @@ describe('inclined trajectories and body-axis attitude control', () => {
     advanceFlight(s, free, 1);
     expect(released.angleTo(s.orientation)).toBeCloseTo(rate, 7);
     killRotation(s);
-    const stopped = s.orientation.clone();
+    const braking = s.orientation.clone();
     advanceFlight(s, free, 1);
-    expect(stopped.angleTo(s.orientation)).toBeLessThan(1e-7);
+    expect(braking.angleTo(s.orientation)).toBeCloseTo(rate / 2, 7);
+    expect(s.angularVelocity.length()).toBeLessThan(1e-7);
     advanceFlight(baseline, free, 3);
     expect(s.y).toBeCloseTo(baseline.y, 8);
     expect(s.vz).toBeCloseTo(baseline.vz, 8);
@@ -207,8 +252,8 @@ describe('inclined trajectories and body-axis attitude control', () => {
     const s = launch();
     const prior = s.orientation.clone();
     advanceFlight(s, { attitude: 'prograde', lever: 0 }, 0.5);
-    expect(prior.angleTo(s.orientation)).toBeGreaterThan(0.2);
-    expect(prior.angleTo(s.orientation)).toBeLessThan(0.4);
+    expect(prior.angleTo(s.orientation)).toBeGreaterThan(0.05);
+    expect(prior.angleTo(s.orientation)).toBeLessThan(0.1);
     advanceFlight(s, { attitude: 'prograde', lever: 0 }, 6);
     advanceFlight(s, { attitude: 'guided', lever: 1 }, 0.1);
     expect(s.throttle).toBe(0);
@@ -217,6 +262,7 @@ describe('inclined trajectories and body-axis attitude control', () => {
     const rolled = launch();
     advanceFlight(rolled, { ...free, rollInput: 1 }, 1.3);
     killRotation(rolled);
+    advanceFlight(rolled, free, 1.4);
     const rolledOrientation = rolled.orientation.clone();
     advanceFlight(rolled, { attitude: 'retrograde', lever: 0 }, 0.2);
     expect(rolledOrientation.angleTo(rolled.orientation)).toBeLessThan(0.01);
@@ -239,7 +285,7 @@ describe('inclined trajectories and body-axis attitude control', () => {
 
   it('rejects a slow upright touchdown with too much cross-track drift', () => {
     const s = launch();
-    s.x = MOON_RADIUS + 0.6;
+    s.x = MOON_RADIUS + terrainHeight(1, 0, 0) + 0.6;
     s.vx = -1;
     s.vy = 12;
     s.vz = 0;
