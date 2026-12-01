@@ -1,6 +1,13 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { LANDER_CONFIG } from '../lander/config';
 import { rotateCraft, updateThrustAxis } from './attitude';
+import {
+  TERRAIN_MAX_HEIGHT,
+  TERRAIN_MAX_SLOPE,
+  TERRAIN_MIN_HEIGHT,
+  terrainHeight,
+} from './geology';
+import { RCS_CAPACITY, RCS_NOZZLES } from './RCS';
 
 export { killRotation } from './attitude';
 
@@ -32,6 +39,9 @@ export interface FlightState extends OrbitPoint {
   thrustZ: number;
   throttle: number;
   fuel: number;
+  rcsFuel: number;
+  rcsFiring: Float32Array;
+  arrestingSpin: boolean;
   elapsed: number;
   status: 'flying' | 'landed' | 'crashed' | 'escaped';
 }
@@ -49,6 +59,7 @@ export interface FlightPath {
   periapsis: OrbitPoint | null;
   apoapsis: OrbitPoint | null;
   impact: OrbitPoint | null;
+  /** Osculating apsis elevations above mean lunar radius, in metres. */
   periAltitude: number;
   apoAltitude: number | null;
 }
@@ -77,13 +88,23 @@ export function launch(inclinationDegrees = 0): FlightState {
     thrustZ: thrust.z,
     throttle: 0,
     fuel: FUEL_CAPACITY,
+    rcsFuel: RCS_CAPACITY,
+    rcsFiring: new Float32Array(RCS_NOZZLES.length),
+    arrestingSpin: false,
     elapsed: 0,
     status: 'flying',
   };
 }
 
+/** Elevation above the mean lunar radius, in metres. */
 export function altitude(s: OrbitPoint) {
   return Math.hypot(s.x, s.y, s.z) - MOON_RADIUS;
+}
+
+/** Radial clearance of the landing feet above the same relief used by the surface mesh. */
+export function groundClearance(s: OrbitPoint) {
+  const r = Math.hypot(s.x, s.y, s.z);
+  return r - MOON_RADIUS - terrainHeight(s.x / r, s.y / r, s.z / r);
 }
 
 export function velocities(s: FlightState) {
@@ -117,8 +138,12 @@ export function groundFrame(s: FlightState, out = newFrame()) {
   return out;
 }
 
-export function deltaV(fuel: number) {
-  return EXHAUST_SPEED * Math.log1p(fuel / DRY_MASS);
+export function deltaV(fuel: number, rcsFuel = RCS_CAPACITY) {
+  return EXHAUST_SPEED * Math.log1p(fuel / (DRY_MASS + rcsFuel));
+}
+
+export function fullThrustAcceleration(s: FlightState) {
+  return ENGINE_FORCE / (DRY_MASS + s.fuel + s.rcsFuel);
 }
 
 const steeringFrame = newFrame();
@@ -130,10 +155,10 @@ function pointEngine(s: FlightState, controls: FlightControls, dt: number) {
   let power = controls.lever;
   if (controls.attitude === 'guided') {
     const { radial, tangent } = velocities(s);
-    const maxAccel = ENGINE_FORCE / (DRY_MASS + s.fuel);
+    const maxAccel = fullThrustAcceleration(s);
     // Reserve altitude while arresting orbital velocity. The horizontal demand
     // points opposite the full tangent velocity, including any crossrange drift.
-    const room = Math.max(0, r - MOON_RADIUS - 0.0059 * tangent * tangent);
+    const room = Math.max(0, groundClearance(s) - 0.0059 * tangent * tangent);
     const sink = Math.min(52, Math.max(0.7, Math.sqrt(0.65 * room)));
     const lift = Math.max(
       0,
@@ -159,16 +184,68 @@ function pointEngine(s: FlightState, controls: FlightControls, dt: number) {
   s.throttle = s.fuel > 0 ? Math.max(0, Math.min(1, power)) : 0;
 }
 
-/** Earliest crossing of the sphere along a short integration step. */
+/** Search in flight order. An entire interval is clear if its minimum radius is
+ * above all relief, or above the tallest ground reachable from its starting
+ * height under the terrain's slope bound. This also finds intervening ridges
+ * when both endpoints are clear. Sub-decimetre grazing is below mesh precision. */
+function firstGroundCrossing(
+  end: number,
+  minimumAt: number,
+  minimumRadius: number,
+  groundMetresPerUnit: number,
+  radiusAt: (t: number) => number,
+  heightAt: (t: number) => number
+): number | null {
+  function search(
+    lo: number,
+    hi: number,
+    rLo: number,
+    rHi: number,
+    knownHeight?: number
+  ): number | null {
+    const rMin = minimumAt >= lo && minimumAt <= hi ? minimumRadius : Math.min(rLo, rHi);
+    if (rMin > MOON_RADIUS + TERRAIN_MAX_HEIGHT) return null;
+    const ground = knownHeight ?? heightAt(lo);
+    if (rLo <= MOON_RADIUS + ground) return lo;
+    const distance = (hi - lo) * groundMetresPerUnit;
+    if (rMin > MOON_RADIUS + ground + distance * TERRAIN_MAX_SLOPE) return null;
+    if (distance <= 0.1) {
+      if (rHi > MOON_RADIUS + heightAt(hi)) return null;
+      // A near-vertical trajectory can cover the last vertical kilometre within
+      // centimetres of surface arc, so refine even very short angular intervals.
+      let clear = lo;
+      let contact = hi;
+      for (let i = 0; i < 36; i++) {
+        const mid = (clear + contact) * 0.5;
+        if (radiusAt(mid) > MOON_RADIUS + heightAt(mid)) clear = mid;
+        else contact = mid;
+      }
+      return contact;
+    }
+    const mid = (lo + hi) * 0.5;
+    const rMid = radiusAt(mid);
+    return search(lo, mid, rLo, rMid, ground) ?? search(mid, hi, rMid, rHi);
+  }
+  return search(0, end, radiusAt(0), radiusAt(end));
+}
+
 function contactFraction(s: OrbitPoint, dx: number, dy: number, dz: number) {
-  const a = dx * dx + dy * dy + dz * dz;
-  const b = s.x * dx + s.y * dy + s.z * dz;
-  if (!a || b >= 0) return null;
-  const c = s.x * s.x + s.y * s.y + s.z * s.z - MOON_RADIUS ** 2;
-  const d = b * b - a * c;
-  if (d < 0) return null;
-  const t = c / (-b + Math.sqrt(d));
-  return t >= 0 && t <= 1 ? t : null;
+  const distanceSquared = dx * dx + dy * dy + dz * dz;
+  const closest = distanceSquared
+    ? Math.max(0, Math.min(1, -(s.x * dx + s.y * dy + s.z * dz) / distanceSquared))
+    : 0;
+  const radiusAt = (t: number) => Math.hypot(s.x + t * dx, s.y + t * dy, s.z + t * dz);
+  const minimum = radiusAt(closest);
+  if (minimum > MOON_RADIUS + TERRAIN_MAX_HEIGHT) return null;
+  const heightAt = (t: number) => {
+    const x = s.x + t * dx,
+      y = s.y + t * dy,
+      z = s.z + t * dz;
+    const r = Math.hypot(x, y, z);
+    return terrainHeight(x / r, y / r, z / r);
+  };
+  const arcBound = (Math.sqrt(distanceSquared) * MOON_RADIUS) / minimum;
+  return firstGroundCrossing(1, closest, minimum, arcBound, radiusAt, heightAt);
 }
 
 const previousOrientation = new Quaternion();
@@ -185,11 +262,13 @@ export function advanceFlight(
     // Re-evaluate warp at each physics step so a slow render frame cannot skip the approach limit.
     const warp = safeWarp(s, requestedWarp);
     const dt = Math.min(remaining * warp, 0.1);
+    const previousRcsFuel = s.rcsFuel;
     previousOrientation.copy(s.orientation);
     previousRates.copy(s.angularVelocity);
     pointEngine(s, controls, dt);
     const used = Math.min(s.fuel, s.throttle * PROP_FLOW * dt);
-    const thrust = (used * EXHAUST_SPEED) / (dt * (DRY_MASS + s.fuel - used / 2));
+    const meanMass = DRY_MASS + s.fuel - used / 2 + (previousRcsFuel + s.rcsFuel) / 2;
+    const thrust = (used * EXHAUST_SPEED) / (dt * meanMass);
     const g0 = -LUNAR_MU / Math.hypot(s.x, s.y, s.z) ** 3;
     const ax = g0 * s.x + thrust * s.thrustX,
       ay = g0 * s.y + thrust * s.thrustY,
@@ -216,12 +295,14 @@ export function advanceFlight(
     if (hit !== null) {
       // Stop the attitude integrator at contact too; the remaining part of the
       // last step must not tip a marginally upright touchdown past its limit.
+      s.rcsFuel = previousRcsFuel + (s.rcsFuel - previousRcsFuel) * fraction;
       s.orientation.copy(previousOrientation.slerp(s.orientation, fraction));
       s.angularVelocity.copy(previousRates.lerp(s.angularVelocity, fraction));
       updateThrustAxis(s);
       const { radial, tangent } = velocities(s);
       const limits = LANDER_CONFIG.touchdown;
-      const upright = (s.thrustX * s.x + s.thrustY * s.y + s.thrustZ * s.z) / MOON_RADIUS;
+      const upright =
+        (s.thrustX * s.x + s.thrustY * s.y + s.thrustZ * s.z) / Math.hypot(s.x, s.y, s.z);
       s.status =
         Math.abs(radial) <= limits.goodVSpeed &&
         Math.abs(tangent) <= limits.goodDrift &&
@@ -236,10 +317,15 @@ export function advanceFlight(
       s.status = 'escaped';
       s.throttle = 0;
     }
+    if (s.status !== 'flying') {
+      s.rcsFiring.fill(0);
+      s.arrestingSpin = false;
+    }
   }
 }
 export function safeWarp(s: FlightState, requested: number) {
-  const h = altitude(s);
+  if (altitude(s) >= TERRAIN_MAX_HEIGHT + 1000) return requested;
+  const h = groundClearance(s);
   if (h < 50) return Math.min(requested, 2);
   if (h < 1000) return Math.min(requested, 8);
   return requested;
@@ -258,7 +344,9 @@ export function predictPath(s: FlightState): FlightPath {
     es = (-momentum * radial) / LUNAR_MU;
   const ecc = Math.hypot(ec, es);
   const periRadius = p / (1 + ecc);
-  const apoRadius = ecc < 1 ? p / (1 - ecc) : null;
+  // Energy remains well conditioned as angular momentum tends to zero.
+  const inverseAxis = 2 / r - (radial * radial + tangent * tangent) / LUNAR_MU;
+  const apoRadius = inverseAxis > 0 ? 2 / inverseAxis - periRadius : null;
   const path: FlightPath = {
     points: [{ x: s.x, y: s.y, z: s.z }],
     impact: null,
@@ -268,19 +356,21 @@ export function predictPath(s: FlightState): FlightPath {
     apoAltitude: apoRadius === null ? null : apoRadius - MOON_RADIUS,
   };
   if (s.status !== 'flying') return path;
-  if (Math.abs(tangent) < 0.02) {
+  if (tangent < 1e-8) {
     // With vanishing angular momentum the ellipse collapses to a line through the centre.
     const energy = (radial * radial) / 2 - LUNAR_MU / r;
     const apex = energy < 0 ? -LUNAR_MU / energy : null;
     path.apoAltitude = apex === null ? null : apex - MOON_RADIUS;
+    if (radial > 0 && (apex === null || apex > MOON_RADIUS * 5)) {
+      path.points.push(up.clone().multiplyScalar(MOON_RADIUS * 5));
+      return path;
+    }
     if (radial > 0 && apex !== null) {
       path.apoapsis = up.clone().multiplyScalar(apex);
       path.points.push(path.apoapsis);
     }
-    if (radial <= 0 || apex !== null) {
-      path.impact = up.clone().multiplyScalar(MOON_RADIUS);
-      path.points.push(path.impact);
-    } else path.points.push(up.clone().multiplyScalar(MOON_RADIUS * 5));
+    path.impact = up.clone().multiplyScalar(MOON_RADIUS + terrainHeight(up.x, up.y, up.z));
+    path.points.push(path.impact);
     return path;
   }
   const phase = Math.atan2(es, ec);
@@ -295,29 +385,52 @@ export function predictPath(s: FlightState): FlightPath {
     };
   };
   const crossing = (radius: number, descending: boolean) => {
-    const cosine = (p / radius - 1) / ecc;
-    if (cosine < -1 || cosine > 1) return Infinity;
-    return positive(phase + (descending ? -1 : 1) * Math.acos(cosine));
+    // Solve for tan(theta/2). Subtracting near-equal angles around pi would
+    // lose the short arc between the craft and terrain on a steep approach.
+    const c = (p * (radius - r)) / (r * radius);
+    const a = c - 2 * ec;
+    const b = 2 * es;
+    const discriminant = b * b - 4 * a * c;
+    if (discriminant < 0) return Infinity;
+    const q = -0.5 * (b + (b >= 0 ? 1 : -1) * Math.sqrt(discriminant));
+    let next = Infinity;
+    for (const t of [q / a, c / q]) {
+      const theta = 2 * Math.atan(t);
+      const radialSign = ec * Math.sin(theta) - es * Math.cos(theta);
+      if (descending ? radialSign < 0 : radialSign >= 0) next = Math.min(next, positive(theta));
+    }
+    return next;
   };
   let end = TAU;
   if (apoRadius === null || apoRadius > MOON_RADIUS * 5)
     end = Math.min(end, crossing(MOON_RADIUS * 5, false));
-  if (periRadius <= MOON_RADIUS) {
-    const hitAngle = crossing(MOON_RADIUS, true);
-    if (hitAngle <= end) {
-      end = hitAngle;
-      path.impact = point(end, MOON_RADIUS);
+  // Stop the search at the deepest possible terrain. Beyond that point the
+  // craft must already have struck, even when the mean sphere is still clear.
+  if (periRadius <= MOON_RADIUS + TERRAIN_MIN_HEIGHT)
+    end = Math.min(end, crossing(MOON_RADIUS + TERRAIN_MIN_HEIGHT, true));
+  // Half-angle form avoids cancellation for a nearly radial trajectory (ec ≈ -1).
+  const radiusAt = (theta: number) =>
+    p / (p / r - 2 * ec * Math.sin(theta / 2) ** 2 + es * Math.sin(theta));
+  const periTheta = positive(phase);
+  if (periRadius <= MOON_RADIUS + TERRAIN_MAX_HEIGHT) {
+    const heightAt = (theta: number) => {
+      const direction = point(theta, 1);
+      return terrainHeight(direction.x, direction.y, direction.z);
+    };
+    const hit = firstGroundCrossing(end, periTheta, periRadius, MOON_RADIUS, radiusAt, heightAt);
+    if (hit !== null) {
+      end = hit;
+      path.impact = point(hit, radiusAt(hit));
     }
   }
   const segments = 240;
   for (let i = 1; i <= segments; i++) {
     const theta = (end * i) / segments;
-    const radius = p / (1 + ec * Math.cos(theta) + es * Math.sin(theta));
+    const radius = radiusAt(theta);
     path.points.push(i === segments && path.impact ? path.impact : point(theta, radius));
   }
   if (ecc > 1e-5) {
-    if (positive(phase) <= end && periRadius >= MOON_RADIUS)
-      path.periapsis = point(phase, periRadius);
+    if (periTheta <= end) path.periapsis = point(phase, periRadius);
     if (positive(phase + Math.PI) <= end && apoRadius !== null && apoRadius <= MOON_RADIUS * 5)
       path.apoapsis = point(phase + Math.PI, apoRadius);
   }

@@ -164,47 +164,116 @@ function vectorSymbol(ctx: CanvasRenderingContext2D, prograde: boolean, size: nu
     ctx.lineTo(d, -d);
   }
   ctx.stroke();
+  if (prograde) {
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.beginPath();
+    ctx.arc(0, 0, 1, 0, TAU);
+    ctx.fill();
+  }
 }
 
-function marker(ctx: CanvasRenderingContext2D, direction: DisplayPoint, prograde: boolean) {
-  const sign = prograde ? 1 : -1;
-  const x = direction.x * sign;
-  const y = -direction.y * sign;
-  ctx.save();
-  ctx.strokeStyle = '#9dffd1';
-  ctx.lineWidth = 1.9;
-  if (direction.z * sign >= 0) {
-    ctx.translate(R * x, R * y);
-    ctx.shadowColor = '#061710';
-    ctx.shadowBlur = 2;
-    vectorSymbol(ctx, prograde, 5.5);
-  } else {
-    const side = Math.hypot(x, y);
-    // Exactly behind has no unique turn direction. Show the aft symbol without an arrow.
-    const dx = side < 0.005 ? 0 : x / side;
-    const dy = side < 0.005 ? 1 : y / side;
-    ctx.translate(94 * dx, 94 * dy);
-    if (side >= 0.005) {
+type CueName = 'PRO' | 'RET' | 'UP';
+type Cue = { name: CueName; x: number; y: number; aft: boolean; arrow: boolean };
+const BLUE = '#84ccff';
+const MINT = '#9dffd1';
+
+function cue(name: CueName, direction: DisplayPoint, sign = 1): Cue {
+  const x = sign * direction.x;
+  const y = -sign * direction.y;
+  const aft = sign * direction.z < 0;
+  if (!aft) return { name, x: R * x, y: R * y, aft, arrow: false };
+  const side = Math.hypot(x, y);
+  // Exactly aft has no preferred turn direction. Park the symbol on the bottom bezel.
+  return side < 0.005
+    ? { name, x: 0, y: 89, aft, arrow: false }
+    : { name, x: (89 * x) / side, y: (89 * y) / side, aft, arrow: true };
+}
+
+/** Preserve each projected direction. Co-located targets share a caption instead of
+ * placing two labels at the same position, notably RET and UP in a vertical descent. */
+export function navigationCues(frame: Frame) {
+  const marks = [cue('UP', frame.up)];
+  if (frame.prograde) marks.push(cue('PRO', frame.prograde), cue('RET', frame.prograde, -1));
+  const groups: Cue[][] = [];
+  for (const mark of marks) {
+    const same = groups.find(
+      ([g]) => g.aft === mark.aft && Math.hypot(g.x - mark.x, g.y - mark.y) < 10
+    );
+    if (same) same.push(mark);
+    else groups.push([mark]);
+  }
+  const captions: { text: string; x: number; y: number; half: number; color: string }[] = [];
+  for (const group of groups) {
+    const first = group[0];
+    const text = group.map((m) => m.name).join('/') + (first.aft ? ' AFT' : '');
+    const half = text.length * 2.85 + 2;
+    const inward = first.y > 10 ? -1 : 1;
+    // Prefer a caption above/below its symbol. Allow more clearance for two
+    // vectors on opposite sides of the same near-horizon bearing.
+    for (let row = 1; row <= 24; row++) {
+      const dy = Math.ceil(row / 2) * 13 * (row % 2 ? inward : -inward);
+      const y = Math.max(-85, Math.min(85, first.y + dy));
+      const limit = Math.sqrt(96 ** 2 - (Math.abs(y) + 4.5) ** 2) - half;
+      const x = Math.max(-limit, Math.min(limit, first.x));
+      if (Math.abs(x) < half + 22 && Math.abs(y - 2) < 7) continue; // Preserve the fixed reticle.
+      if (marks.some((m) => Math.abs(x - m.x) < half + 7 && Math.abs(y - m.y) < 10)) continue;
+      if (captions.some((c) => Math.abs(x - c.x) < half + c.half + 2 && Math.abs(y - c.y) < 11))
+        continue;
+      captions.push({
+        text,
+        x,
+        y,
+        half,
+        color: group.length > 1 ? '#edf4f6' : first.name === 'UP' ? BLUE : MINT,
+      });
+      break;
+    }
+  }
+  return { groups, captions };
+}
+
+function drawCues(ctx: CanvasRenderingContext2D, frame: Frame) {
+  const { groups, captions } = navigationCues(frame);
+  for (const group of groups) {
+    const first = group[0];
+    if (first.aft && group.some((m) => m.arrow)) {
+      const bearing = group.find((m) => m.arrow) ?? first;
       ctx.save();
-      ctx.rotate(Math.atan2(dy, dx));
-      ctx.setLineDash([2, 1.5]);
+      ctx.rotate(Math.atan2(bearing.y, bearing.x));
+      ctx.strokeStyle = group.length > 1 ? '#edf4f6' : first.name === 'UP' ? BLUE : MINT;
+      ctx.lineWidth = 1.7;
+      ctx.setLineDash([2, 1.4]);
       ctx.beginPath();
-      ctx.moveTo(-1, -5);
-      ctx.lineTo(4, 0);
-      ctx.lineTo(-1, 5);
+      ctx.moveTo(93, -4);
+      ctx.lineTo(97, 0);
+      ctx.lineTo(93, 4);
       ctx.stroke();
       ctx.restore();
     }
-    // Keep the label horizontal and inside the canvas, even at the extreme right/left.
-    ctx.translate(-18 * dx, -18 * dy);
-    ctx.font = 'bold 9px ui-monospace, monospace';
-    label(ctx, 'AFT', 0, 0, '#b7ffda');
-    ctx.translate(12 * dx, 12 * dy);
-    ctx.strokeStyle = '#9dffd1';
-    ctx.lineWidth = 1.5;
-    vectorSymbol(ctx, prograde, 3.6);
+    for (const mark of group) {
+      ctx.save();
+      ctx.translate(mark.x, mark.y);
+      ctx.strokeStyle = mark.name === 'UP' ? BLUE : MINT;
+      ctx.lineWidth = 1.8;
+      ctx.shadowColor = '#061710';
+      ctx.shadowBlur = 2;
+      const size = mark.aft ? 3.6 : 5.5;
+      if (mark.name === 'UP') {
+        // Enclose a coincident velocity ring so both shapes remain visible.
+        const r = group.length > 1 ? size + 4 : size;
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(r, 0);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r, 0);
+        ctx.closePath();
+        ctx.stroke();
+      } else vectorSymbol(ctx, mark.name === 'PRO', size);
+      ctx.restore();
+    }
   }
-  ctx.restore();
+  ctx.font = 'bold 9px ui-monospace, monospace';
+  for (const caption of captions) label(ctx, caption.text, caption.x, caption.y, caption.color);
 }
 
 export class Navball {
@@ -216,6 +285,8 @@ export class Navball {
     if (!ctx) throw new Error('Flight attitude display needs a 2D canvas');
     this.ctx = ctx;
     canvas.setAttribute('role', 'img');
+    canvas.title =
+      'Steer until the target meets the gold center dot. UP is upright. Turn toward a dashed rim arrow to bring an aft target into view.';
   }
 
   update(state: InstrumentState) {
@@ -269,10 +340,7 @@ export class Navball {
       ctx.lineTo(r * Math.sin(a), r * Math.cos(a));
     }
     ctx.stroke();
-    if (frame.prograde) {
-      marker(ctx, frame.prograde, true);
-      marker(ctx, frame.prograde, false);
-    }
+    drawCues(ctx, frame);
     ctx.strokeStyle = '#ffcd77';
     ctx.lineWidth = 2.5;
     ctx.beginPath();

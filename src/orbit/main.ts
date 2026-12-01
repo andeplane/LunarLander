@@ -1,17 +1,16 @@
 import {
-  type Attitude,
   advanceFlight,
-  altitude,
+  groundClearance,
   deltaV,
   type FlightControls,
   FUEL_CAPACITY,
   launch,
-  groundFrame,
   killRotation,
   predictPath,
   safeWarp,
   velocities,
 } from './flight';
+import { RCS_CAPACITY } from './RCS';
 import { Navball } from './Navball';
 import { RotationControls } from './RotationControls';
 import { OrbitView } from './OrbitView';
@@ -19,26 +18,13 @@ import './orbit.css';
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const el = document.getElementById(id);
-  if (!el) throw new Error(`Missing orbital flight control: ${id}`);
+  if (!el) throw new Error(`Missing flight instrument: ${id}`);
   return el as T;
 }
-
-let state = launch();
-let controls: FlightControls = { attitude: 'retrograde', lever: 0 };
-let camera: 'map' | 'flight' = 'map';
-let paused = false;
-let path = predictPath(state);
-let warp = 32;
-let redrawIn = 0;
-let lastTime: number | null = null;
-const canvas = byId<HTMLCanvasElement>('orbit-canvas');
 const lever = byId<HTMLInputElement>('lever');
-const pitch = byId<HTMLInputElement>('pitch');
-const pitchValue = byId('pitch-value');
 const warpSelect = byId<HTMLSelectElement>('warp');
-const attitudeButtons = document.querySelectorAll<HTMLButtonElement>('[data-attitude]');
 const viewButtons = document.querySelectorAll<HTMLButtonElement>('[data-view]');
-const instruments = Object.fromEntries(
+const displays = Object.fromEntries(
   [
     'time',
     'height',
@@ -48,112 +34,96 @@ const instruments = Object.fromEntries(
     'ap',
     'pe',
     'fuel-value',
+    'rcs-value',
     'power',
-    'phase',
-    'guidance',
     'warp-limit',
+    'spin-rate',
+    'surface-speed',
+    'annunciator',
   ].map((id) => [id, byId(id)])
 );
 const fuel = byId<HTMLMeterElement>('fuel');
-const overlay = byId('overlay');
-const view = new OrbitView(canvas);
+const rcs = byId<HTMLMeterElement>('rcs-fuel');
 const navball = new Navball(byId<HTMLCanvasElement>('navball'));
-const surfaceSpeed = byId('surface-speed');
-const spinRate = byId('spin-rate');
-const steeringMode = byId('steering-mode');
-const stopSpin = byId<HTMLButtonElement>('stop-spin');
-const modeNames: Record<Attitude, string> = {
-  inertial: 'Free rotation',
-  prograde: 'Prograde hold',
-  retrograde: 'Retrograde hold',
-  upright: 'Upright hold',
-  pitch: 'Pitch hold',
-  guided: 'Landing assist',
-};
-const rotation = new RotationControls(engageManualControl);
+const view = new OrbitView(byId<HTMLCanvasElement>('orbit-canvas'));
+const overlay = byId('overlay'),
+  pauseButton = byId<HTMLButtonElement>('pause');
+const brake = byId<HTMLButtonElement>('stop-spin');
+const hud = byId('hud');
+
+let state = launch();
+let controls: FlightControls = { attitude: 'inertial', lever: 0 };
+let camera: 'map' | 'flight' = 'flight';
+let warp = 1;
+let paused = false;
+let path = predictPath(state);
+let refreshIn = 0;
+let lastTime: number | null = null;
 
 function engageManualControl() {
   if (paused || state.status !== 'flying') return false;
-  if (controls.attitude !== 'inertial') chooseAttitude('inertial');
-  // The default orbital warp would turn a short thruster tap into several revolutions.
   warp = 1;
   warpSelect.value = '1';
   return true;
 }
-
-function arrestSpin() {
+const rotation = new RotationControls(engageManualControl);
+function brakeSpin() {
   if (!engageManualControl()) return;
   rotation.clear();
   killRotation(state);
-  redrawIn = 0;
+  refreshIn = 0;
 }
-
 function chooseView(next: typeof camera) {
   camera = next;
-  for (const button of viewButtons)
-    button.setAttribute('aria-pressed', String(button.dataset.view === next));
-  byId('legend').hidden = next !== 'map';
-}
-function chooseAttitude(next: Attitude) {
-  if (state.status !== 'flying' || paused) return;
-  if (controls.attitude === 'guided' && next !== 'guided') controls.lever = state.throttle;
-  rotation.clear();
-  controls.attitude = next;
-  steeringMode.textContent = modeNames[next];
-  for (const button of attitudeButtons)
-    button.setAttribute('aria-pressed', String(button.dataset.attitude === next));
-  redrawIn = 0;
-}
-function setPitch(value: number) {
-  if (paused || state.status !== 'flying') return;
-  chooseAttitude('pitch');
-  controls.pitchDeg = Math.min(180, Math.max(-180, value));
-}
-function actualPitch() {
-  const { radial, downrange } = groundFrame(state);
-  const along =
-    downrange.x * state.thrustX + downrange.y * state.thrustY + downrange.z * state.thrustZ;
-  const up = radial.x * state.thrustX + radial.y * state.thrustY + radial.z * state.thrustZ;
-  return (Math.atan2(along, up) * 180) / Math.PI;
+  for (const b of viewButtons) b.setAttribute('aria-pressed', String(b.dataset.view === next));
+  byId('map-data').hidden = next !== 'map';
 }
 function setThrottle(value: number) {
   if (state.status !== 'flying' || paused) return;
-  if (controls.attitude === 'guided') chooseAttitude('upright');
-  controls.lever = Math.min(1, Math.max(0, value));
-  redrawIn = 0;
+  controls.lever = Math.max(0, Math.min(1, value));
+  lever.value = String(Math.round(controls.lever * 100));
+  refreshIn = 0;
+}
+function togglePanel(trigger: string, panel: string, open = byId(panel).hidden) {
+  byId(panel).hidden = !open;
+  byId(trigger).setAttribute('aria-expanded', String(open));
+}
+function toggleHUD() {
+  const clean = hud.classList.toggle('clean');
+  byId('hud-toggle').setAttribute('aria-pressed', String(clean));
+  byId('hud-toggle').setAttribute('aria-label', clean ? 'Show instruments' : 'Hide instruments');
 }
 function updateOverlay() {
   const flying = state.status === 'flying';
   overlay.hidden = flying && !paused;
   byId('resume').hidden = !flying;
-  byId('pause').textContent = paused ? 'Resume' : 'Pause';
-  byId<HTMLButtonElement>('pause').disabled = !flying;
+  pauseButton.textContent = paused ? '▶' : 'Ⅱ';
+  pauseButton.setAttribute('aria-label', paused ? 'Resume flight' : 'Pause flight');
+  pauseButton.disabled = !flying;
   for (const el of [
     lever,
-    pitch,
     warpSelect,
-    ...attitudeButtons,
+    brake,
     ...rotation.buttons,
-    stopSpin,
     byId<HTMLButtonElement>('cut'),
     byId<HTMLButtonElement>('full'),
   ])
     el.disabled = !flying || paused;
   if (overlay.hidden) return;
-  const speed = velocities(state);
-  const arrived = state.status === 'landed';
+  const { radial, tangent } = velocities(state);
   byId('overlay-title').textContent = flying
     ? 'Flight paused'
-    : arrived
-      ? 'Touchdown confirmed'
-      : state.status === 'crashed'
-        ? 'Lunar impact'
-        : 'Escaped lunar orbit';
+    : {
+        landed: 'Touchdown confirmed',
+        crashed: 'Lunar impact',
+        escaped: 'Escaped lunar orbit',
+        flying: '',
+      }[state.status];
   byId('overlay-body').textContent = flying
-    ? 'Resume the current trajectory or start again in the 18 km parking orbit.'
+    ? 'Resume this flight or return to the 18 km parking orbit.'
     : state.status === 'escaped'
       ? 'The module is on an outbound escape trajectory.'
-      : `${Math.abs(speed.radial).toFixed(1)} m/s vertical · ${Math.abs(speed.tangent).toFixed(1)} m/s horizontal · ${Math.round(state.fuel)} kg fuel remaining. ${arrived ? 'The module is safely on the Moon.' : 'Touch down upright at 3 m/s vertical and 1.5 m/s horizontal or slower.'}`;
+      : `${Math.abs(radial).toFixed(1)} m/s vertical · ${tangent.toFixed(1)} m/s horizontal. ${state.status === 'landed' ? 'Landing gear secure.' : 'Touch down upright below 3 m/s vertical and 1.5 m/s horizontal.'}`;
 }
 function pause() {
   if (state.status !== 'flying') return;
@@ -164,38 +134,63 @@ function pause() {
 }
 function restart() {
   state = launch();
-  controls = { attitude: 'retrograde', lever: 0 };
+  controls = { attitude: 'inertial', lever: 0 };
+  rotation.clear();
   paused = false;
-  warp = 32;
-  warpSelect.value = '32';
+  warp = 1;
+  warpSelect.value = '1';
+  lever.value = '0';
   lastTime = null;
-  redrawIn = 0;
+  refreshIn = 0;
   path = predictPath(state);
-  chooseAttitude('retrograde');
-  chooseView('map');
+  view.focusMoon();
+  chooseView('flight');
   updateOverlay();
 }
 for (const button of viewButtons)
   button.onclick = () => chooseView(button.dataset.view as typeof camera);
-for (const button of attitudeButtons)
-  button.onclick = () => chooseAttitude(button.dataset.attitude as Attitude);
-pitch.oninput = () => setPitch(Number(pitch.value));
+byId('focus-craft').onclick = () => view.focusVessel();
+byId('focus-moon').onclick = () => view.focusMoon();
 lever.oninput = () => setThrottle(Number(lever.value) / 100);
 byId('cut').onclick = () => setThrottle(0);
 byId('full').onclick = () => setThrottle(1);
-stopSpin.onclick = arrestSpin;
-byId('pause').onclick = pause;
+brake.onclick = brakeSpin;
+pauseButton.onclick = pause;
 byId('resume').onclick = pause;
 byId('retry').onclick = restart;
+byId('help').onclick = () => togglePanel('help', 'guide');
+byId('hud-toggle').onclick = toggleHUD;
+const fullscreen = byId<HTMLButtonElement>('fullscreen');
+fullscreen.hidden = !document.fullscreenEnabled;
+fullscreen.onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    // Some embedded previews deny fullscreen. The game already fills their viewport.
+    fullscreen.hidden = true;
+  }
+};
+document.addEventListener('fullscreenchange', () => {
+  const active = Boolean(document.fullscreenElement);
+  fullscreen.title = active ? 'Exit full screen' : 'Enter full screen';
+  fullscreen.setAttribute('aria-label', fullscreen.title);
+  fullscreen.setAttribute('aria-pressed', String(active));
+});
+
+byId('show-turns').onclick = () => togglePanel('show-turns', 'turns');
+byId('close-guide').onclick = () => togglePanel('help', 'guide', false);
 warpSelect.onchange = () => {
   warp = Number(warpSelect.value);
-  redrawIn = 0;
+  refreshIn = 0;
 };
+
 window.addEventListener('keydown', (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   const key = event.key.toLowerCase();
   if (key === 'escape' && !event.repeat) {
-    pause();
+    if (!byId('guide').hidden) togglePanel('help', 'guide', false);
+    else pause();
     return;
   }
   if (
@@ -203,8 +198,16 @@ window.addEventListener('keydown', (event) => {
     key.startsWith('arrow')
   )
     return;
-  if (key === 'c' && !event.repeat) {
+  if (!event.repeat && (key === 'c' || key === 'm')) {
     chooseView(camera === 'map' ? 'flight' : 'map');
+    return;
+  }
+  if (!event.repeat && key === 'h') {
+    toggleHUD();
+    return;
+  }
+  if (!event.repeat && key === '?') {
+    togglePanel('help', 'guide');
     return;
   }
   if (paused || state.status !== 'flying') return;
@@ -212,28 +215,13 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     return;
   }
-  if (key === 'z' && !event.repeat) {
-    arrestSpin();
-    return;
-  }
+  if (key === 'z' && !event.repeat) brakeSpin();
   if (key === 'arrowup' || key === 'arrowdown') {
     event.preventDefault();
-    setThrottle(
-      (controls.attitude === 'guided' ? state.throttle : controls.lever) +
-        (key === 'arrowup' ? 0.05 : -0.05)
-    );
-    return;
+    setThrottle(controls.lever + (key === 'arrowup' ? 0.05 : -0.05));
   }
-  if (event.repeat) return;
   if (key === 'x') setThrottle(0);
   if (key === 'f') setThrottle(1);
-  const modes: Record<string, Attitude> = {
-    '1': 'retrograde',
-    '2': 'prograde',
-    '3': 'upright',
-    '4': 'guided',
-  };
-  if (modes[key]) chooseAttitude(modes[key]);
 });
 window.addEventListener('keyup', (event) => rotation.keyUp(event));
 window.addEventListener('blur', () => rotation.clear());
@@ -241,84 +229,47 @@ document.addEventListener('visibilitychange', () => {
   lastTime = null;
   if (document.hidden && !paused && state.status === 'flying') pause();
 });
-
 function metres(value: number) {
   return Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(1)} km` : `${Math.round(value)} m`;
 }
 function updateInstruments() {
-  const h = Math.max(0, altitude(state)),
-    v = velocities(state),
+  const v = velocities(state),
     clock = Math.floor(state.elapsed);
-  instruments.time.textContent = [Math.floor(clock / 3600), Math.floor(clock / 60) % 60, clock % 60]
+  displays.time.textContent = [Math.floor(clock / 3600), Math.floor(clock / 60) % 60, clock % 60]
     .map((v) => String(v).padStart(2, '0'))
     .join(':');
-  instruments.height.textContent = metres(h);
-  instruments.speed.textContent = `${Math.hypot(state.vx, state.vy, state.vz).toFixed(1)} m/s`;
-  // The lunar surface is fixed in this simulation, so both reference speeds coincide.
-  surfaceSpeed.textContent = instruments.speed.textContent;
-  spinRate.textContent = `${((state.angularVelocity.length() * 180) / Math.PI).toFixed(1)}°/s`;
-  instruments.vertical.textContent = `${v.radial >= 0 ? '+' : ''}${v.radial.toFixed(1)} m/s`;
-  instruments.horizontal.textContent = `${Math.abs(v.tangent).toFixed(1)} m/s`;
-  if (state.status === 'landed' || state.status === 'crashed') {
-    instruments.ap.textContent = instruments.pe.textContent = '—';
-  } else {
-    instruments.ap.textContent = path.apoAltitude === null ? 'Unbound' : metres(path.apoAltitude);
-    instruments.pe.textContent = metres(path.periAltitude);
-  }
+  displays.height.textContent = metres(Math.max(0, groundClearance(state)));
+  displays.speed.textContent = `${Math.hypot(state.vx, state.vy, state.vz).toFixed(1)} m/s`;
+  displays['surface-speed'].textContent = displays.speed.textContent;
+  displays['spin-rate'].textContent =
+    `${((state.angularVelocity.length() * 180) / Math.PI).toFixed(1)}°/s`;
+  displays.vertical.textContent = `${v.radial >= 0 ? '+' : ''}${v.radial.toFixed(1)} m/s`;
+  displays.horizontal.textContent = `${v.tangent.toFixed(1)} m/s`;
+  const terminal = state.status === 'landed' || state.status === 'crashed';
+  displays.ap.textContent = terminal
+    ? '—'
+    : path.apoAltitude === null
+      ? 'Unbound'
+      : metres(path.apoAltitude);
+  displays.pe.textContent = terminal ? '—' : metres(path.periAltitude);
   fuel.value = state.fuel / FUEL_CAPACITY;
-  instruments['fuel-value'].textContent = `${Math.round(state.fuel)} kg`;
-  fuel.title = `Remaining delta-v: ${Math.round(deltaV(state.fuel))} m/s`;
-  const power = Math.round(state.throttle * 100);
-  instruments.power.textContent = `${power}%`;
-  lever.value = String(
-    Math.round((controls.attitude === 'guided' ? state.throttle : controls.lever) * 100)
-  );
-  const degrees = Math.round(
-    controls.attitude === 'pitch' ? (controls.pitchDeg ?? 0) : actualPitch()
-  );
-  pitch.value = String(degrees);
-  pitchValue.textContent =
-    degrees === 0 ? 'Upright' : `${Math.abs(degrees)}° ${degrees < 0 ? 'aft' : 'forward'}`;
+  rcs.value = state.rcsFuel / RCS_CAPACITY;
+  displays['fuel-value'].textContent = `${Math.round(state.fuel)} kg`;
+  displays['rcs-value'].textContent = `${state.rcsFuel.toFixed(1)} kg`;
+  fuel.title = `Remaining delta-v: ${Math.round(deltaV(state.fuel, state.rcsFuel))} m/s`;
+  displays.power.textContent = `${Math.round(state.throttle * 100)}%`;
+  brake.classList.toggle('held', state.arrestingSpin);
   const activeWarp = safeWarp(state, warp);
-  instruments['warp-limit'].textContent = activeWarp < warp ? `${activeWarp}× near surface` : '';
-  if (state.status !== 'flying') {
-    instruments.phase.textContent = 'Flight complete';
-    instruments.guidance.textContent =
-      state.status === 'landed'
-        ? 'The lunar module has landed.'
-        : 'Restart to fly another approach.';
-    return;
-  }
-  if (state.fuel <= 0) {
-    instruments.phase.textContent = 'Fuel depleted';
-    instruments.guidance.textContent = 'The module is coasting along the plotted trajectory.';
-    return;
-  }
-  if (controls.attitude === 'guided') {
-    instruments.phase.textContent = h < 1000 ? 'Final approach' : 'Guided braking';
-    instruments.guidance.textContent =
-      h < 1000
-        ? 'Landing assist is holding the approach. Switch to Upright to fly the final metres.'
-        : 'The guidance computer is braking and regulating descent. Select another attitude to take control.';
-    return;
-  }
-  if (h < 1000) {
-    instruments.phase.textContent = 'Final approach';
-    instruments.guidance.textContent =
-      'Aim upright. Touch down below 3 m/s vertical and 1.5 m/s horizontal.';
-    return;
-  }
-  if (path.impact) {
-    instruments.phase.textContent = 'Surface intercept';
-    instruments.guidance.textContent =
-      'Keep braking horizontal speed. Landing assist can regulate the remaining burn and flare.';
-    return;
-  }
-  instruments.phase.textContent = 'Lunar orbit';
-  instruments.guidance.textContent =
-    'Burn retrograde to lower periapsis. Choose Landing assist to fly a guided descent.';
+  displays['warp-limit'].textContent = activeWarp < warp ? `${activeWarp}× approach` : '';
+  const warning =
+    state.rcsFuel <= 0
+      ? 'RCS empty · rotation thrusters unavailable'
+      : state.fuel <= 0
+        ? 'Descent engine fuel depleted'
+        : '';
+  displays.annunciator.textContent = warning;
+  displays.annunciator.hidden = !warning || state.status !== 'flying';
 }
-
 let animation = 0;
 function frame(time: number) {
   const dt = lastTime === null ? 0 : Math.min(0.3, (time - lastTime) / 1000);
@@ -330,13 +281,13 @@ function frame(time: number) {
   }
   if (flying && state.status !== 'flying') {
     updateOverlay();
-    redrawIn = 0;
+    refreshIn = 0;
   }
-  redrawIn -= dt;
-  if (redrawIn <= 0) {
-    path = predictPath(state);
+  refreshIn -= dt;
+  if (refreshIn <= 0) {
+    if (camera === 'map') path = predictPath(state);
     updateInstruments();
-    redrawIn = 0.12;
+    refreshIn = 0.12;
   }
   navball.update(state);
   view.draw(state, path, camera);

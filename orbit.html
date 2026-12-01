@@ -2,69 +2,72 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta name="theme-color" content="#080c10">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="theme-color" content="#080b0e">
     <link rel="icon" href="./favicon.svg"><title>Orbital descent · Lunar Explorer</title>
   </head>
   <body>
-    <main class="console">
-      <header><a class="home" href="./" aria-label="Return to Lunar Explorer">‹ Lunar Explorer</a>
-        <h1>Orbital descent</h1><div class="clock"><span>Mission time</span><output id="time">00:00:00</output></div>
-      </header>
-      <section class="viewport" aria-label="Orbital flight display">
-        <canvas id="orbit-canvas" aria-label="Three-dimensional lunar module and its orbital trajectory"></canvas>
-        <div class="view-switch" role="group" aria-label="View">
-          <button data-view="map" aria-pressed="true">Orbit map</button><button data-view="flight" aria-pressed="false">Lander view</button>
-        </div>
-        <div id="legend"><i class="track"></i> Engines-off path <i class="apse"></i> Apsis <i class="impact"></i> Impact</div>
-        <section id="overlay" hidden aria-live="polite">
-          <div><h2 id="overlay-title"></h2><p id="overlay-body"></p><button id="resume" type="button">Resume flight</button> <button id="retry" type="button">Restart from orbit</button></div>
+    <main class="flight-screen" aria-label="Orbital descent">
+      <canvas id="orbit-canvas" aria-label="Three-dimensional lunar flight. Drag to orbit the camera and scroll to zoom."></canvas>
+      <div id="hud" class="hud">
+        <section class="mission instrument" aria-label="Time and camera controls">
+          <div class="mission-row"><a class="home" href="./" title="Return to Lunar Explorer" aria-label="Return to Lunar Explorer">‹</a><span class="met" title="Mission elapsed time">MET</span><output id="time">00:00:00</output><button id="pause" aria-label="Pause flight" title="Pause (Esc)">Ⅱ</button></div>
+          <div class="view-switch" role="group" aria-label="Camera"><button data-view="flight" aria-pressed="true">Flight</button><button data-view="map" aria-pressed="false">Orbit map</button></div>
+          <div class="warp-row"><label for="warp">Warp</label><select id="warp" aria-label="Time warp"><option value="1">1×</option><option value="8">8×</option><option value="32">32×</option><option value="96">96×</option></select><output id="warp-limit"></output></div>
         </section>
-      </section>
-      <section class="flight-deck" aria-label="Attitude indicator and rotation controls">
-        <figure class="navball">
-          <canvas id="navball" width="192" height="192" role="img" aria-label="Navball showing the local horizon, thrust direction and velocity markers"></canvas>
-          <figcaption><span class="reference">Surface</span> <output id="surface-speed" aria-live="off"></output></figcaption>
+
+        <section class="altimeter instrument" aria-label="Radar altimeter">
+          <span class="caption">Radar alt</span><output id="height" title="Height above the terrain below the module"></output>
+          <div class="motion"><span title="Vertical velocity">↕ <output id="vertical"></output></span><span title="Horizontal ground speed">↔ <output id="horizontal"></output></span></div>
+        </section>
+        <div class="tools">
+          <button id="help" aria-label="Flight controls and navball guide" aria-expanded="false" aria-controls="guide" title="Flight controls (?)">?</button>
+          <button id="fullscreen" title="Enter full screen" aria-label="Enter full screen" aria-pressed="false">⛶</button>
+          <button id="hud-toggle" aria-label="Hide instruments" aria-pressed="false" title="Hide or show HUD (H)">HUD</button>
+        </div>
+        <section class="guide instrument" id="guide" hidden aria-label="Flight controls">
+          <div class="panel-head"><h2>Flight controls</h2><button id="close-guide" aria-label="Close flight controls">×</button></div>
+          <dl class="keys">
+            <div><dt>Pitch</dt><dd>W / S</dd></div><div><dt>Yaw</dt><dd>A / D</dd></div><div><dt>Roll</dt><dd>Q / E</dd></div>
+            <div><dt>Brake spin</dt><dd>Z</dd></div><div><dt>Throttle</dt><dd>↑ / ↓</dd></div><div><dt>Full / cut</dt><dd>F / X</dd></div>
+            <div><dt>Switch camera</dt><dd>M</dd></div><div><dt>Orbit / zoom</dt><dd>Drag / wheel</dd></div>
+          </dl>
+          <p><span class="pro">⊙</span> Prograde points along your velocity. Follow the <span class="retro">⊗</span> retrograde marker to slow down. If it says <b>AFT</b>, follow its rim arrow. Directly aft, either turn direction works. Center it in the amber reticle, then burn.</p>
+          <p>Release a rotation key to coast. Brake spin with <kbd>Z</kbd>. For touchdown, center the blue <span class="up">◇</span> UP marker. Ease down below 3 m/s with less than 1.5 m/s of sideways speed.</p>
+        </section>
+
+        <section class="map-data instrument" id="map-data" aria-label="Orbit information" hidden>
+          <h2>Lunar orbit</h2><dl><div><dt>Ap</dt><dd id="ap"></dd></div><div><dt>Pe</dt><dd id="pe"></dd></div><div><dt>Speed</dt><dd id="speed"></dd></div></dl>
+          <div id="legend"><i></i> Coast path <span>◆</span> Impact</div>
+          <div class="map-tools"><button id="focus-craft" title="Zoom to the lunar module">Focus LM</button><button id="focus-moon" title="Show the whole orbit">Moon</button></div>
+        </section>
+
+        <section class="engine instrument" aria-label="Descent engine">
+          <div class="panel-head"><h2>Throttle</h2><output id="power">0%</output></div>
+          <input type="range" id="lever" aria-label="Descent engine throttle" min="0" max="100" step="1" value="0">
+          <div class="engine-buttons"><button id="cut">Cut <kbd>X</kbd></button><button id="full">Full <kbd>F</kbd></button></div>
+          <label class="tank" for="fuel"><span>Descent</span><output id="fuel-value"></output></label><meter id="fuel" min="0" max="1" optimum="1"></meter>
+          <label class="tank" for="rcs-fuel"><span>RCS</span><output id="rcs-value"></output></label><meter id="rcs-fuel" min="0" max="1" optimum="1"></meter>
+        </section>
+
+        <figure class="nav-station">
+          <figcaption><span>Surface</span><output id="surface-speed" aria-live="off"></output></figcaption>
+          <canvas id="navball" width="192" height="192" role="img" aria-label="Navball showing horizon, thrust axis and velocity vectors"></canvas>
+          <div class="vector-key"><span class="pro">⊙</span> PRO <span class="retro">⊗</span> RET <span class="up">◇</span> UP</div>
         </figure>
-        <div class="steering">
-          <div class="steering-head"><h2>Attitude control</h2><output id="steering-mode">Retrograde hold</output></div>
-          <div class="axis-commands" aria-label="Rotation thrusters">
-            <button type="button" data-turn="w" aria-label="Pitch up (W)">Pitch up <kbd>W</kbd></button>
-            <button type="button" data-turn="s" aria-label="Pitch down (S)">Pitch down <kbd>S</kbd></button>
-            <button type="button" data-turn="a" aria-label="Yaw left (A)">Yaw left <kbd>A</kbd></button>
-            <button type="button" data-turn="d" aria-label="Yaw right (D)">Yaw right <kbd>D</kbd></button>
-            <button type="button" data-turn="q" aria-label="Roll left (Q)">Roll left <kbd>Q</kbd></button>
-            <button type="button" data-turn="e" aria-label="Roll right (E)">Roll right <kbd>E</kbd></button>
+
+        <section class="piloting instrument" aria-label="Attitude thrusters">
+          <div class="panel-head"><h2>Rotation</h2><output id="spin-rate" aria-live="off"></output></div>
+          <div class="steering-actions"><button id="stop-spin" title="Fire opposing RCS jets to brake spin">Brake spin <kbd>Z</kbd></button><button id="show-turns" aria-expanded="false" aria-controls="turns" title="Open rotation controls">Steer</button></div>
+          <div id="turns" class="axis-commands" hidden>
+            <button data-turn="w" aria-label="Pitch up (W)">Pitch ↑ <kbd>W</kbd></button><button data-turn="s" aria-label="Pitch down (S)">Pitch ↓ <kbd>S</kbd></button>
+            <button data-turn="a" aria-label="Yaw left (A)">Yaw ← <kbd>A</kbd></button><button data-turn="d" aria-label="Yaw right (D)">Yaw → <kbd>D</kbd></button>
+            <button data-turn="q" aria-label="Roll left (Q)">Roll ↶ <kbd>Q</kbd></button><button data-turn="e" aria-label="Roll right (E)">Roll ↷ <kbd>E</kbd></button>
           </div>
-          <div class="arrest"><button type="button" id="stop-spin">Stop rotation <kbd>Z</kbd></button><output id="spin-rate" aria-live="off" aria-label="Rotation rate"></output></div>
-          <p class="turn-help">Hold to turn. Release to keep spinning.</p>
-          <p class="marker-key"><span>⊙</span> Prograde <span>⊗</span> Retrograde <b>AFT</b> Behind you</p>
-        </div>
-      </section>
-      <aside aria-label="Flight instruments">
-        <section class="readings"><h2>Flight instruments</h2><dl>
-          <div><dt>Altitude</dt><dd id="height"></dd></div><div><dt>Orbital speed</dt><dd id="speed"></dd></div>
-          <div><dt>Vertical speed</dt><dd id="vertical"></dd></div><div><dt>Horizontal speed</dt><dd id="horizontal"></dd></div>
-          <div><dt>Apoapsis</dt><dd id="ap"></dd></div><div><dt>Periapsis</dt><dd id="pe"></dd></div>
-        </dl></section>
-        <section class="propulsion"><h2>Descent engine</h2>
-          <div class="fuel-label"><label for="fuel">Propellant</label><output id="fuel-value"></output></div>
-          <meter id="fuel" min="0" max="1" optimum="1"></meter>
-          <div class="lever-label"><label for="lever">Throttle</label><output for="lever" id="power">0%</output></div>
-          <input type="range" id="lever" min="0" max="100" value="0" step="1">
-          <div class="pair"><button id="cut">Cut engine</button><button id="full">Full thrust</button></div>
         </section>
-        <section class="attitude"><h2>Attitude holds</h2>
-          <div class="attitudes"><button data-attitude="retrograde" aria-pressed="true">Retrograde</button><button data-attitude="prograde" aria-pressed="false">Prograde</button>
-          <button data-attitude="upright" aria-pressed="false">Upright</button><button data-attitude="guided" aria-pressed="false">Landing assist</button></div>
-          <div class="lever-label pitch-label"><label for="pitch">Pitch hold</label><output id="pitch-value" for="pitch">−90°</output></div>
-          <input id="pitch" type="range" min="-180" max="180" step="1" value="-90" aria-label="Pitch hold from local upright">
-        </section>
-      </aside>
-      <footer><div class="guidance"><strong id="phase">Parking orbit</strong><span id="guidance"></span></div>
-        <div class="timing"><label for="warp">Time warp</label><select id="warp" aria-label="Time warp"><option value="1">1×</option><option value="8">8×</option><option value="32" selected>32×</option><option value="96">96×</option></select>
-        <output id="warp-limit"></output><button id="pause">Pause</button></div>
-      </footer>
+        <output id="annunciator" role="status" hidden></output>
+      </div>
+      <section id="overlay" hidden aria-live="polite"><div class="instrument"><h2 id="overlay-title"></h2><p id="overlay-body"></p><button id="resume">Resume flight</button> <button id="retry">Restart from orbit</button></div></section>
     </main>
     <script type="module" src="/src/orbit/main.ts"></script>
   </body>

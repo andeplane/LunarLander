@@ -151,15 +151,15 @@ The original articulated model uses Apollo wheelbase, track and tire dimensions.
 
 ### Orbital descent
 
-Choose **Orbital descent** in the main menu, or open [the orbital flight console](./orbit.html). The lunar module begins in an 18 km circular equatorial orbit. The map plots the trajectory the craft would follow if its engine were cut now. A retrograde burn lowers periapsis. An orange intersection shows the first point where that path reaches the Moon. Switch between the globe and a close-up flight camera with **C**.
+Choose **Orbital descent** in the main menu to start in an 18 km circular lunar orbit. Flight and orbit map share the same cratered terrain and rotating Apollo module. **M** switches cameras, dragging orbits the camera, and the mouse wheel zooms. In the map, scroll toward the LM for a close view, or use **Focus LM** and **Moon**. The curve shows the engines-off trajectory. Its impact marker is the predicted first terrain contact.
 
-The navball's fixed amber reticle points along engine thrust. The circle shows prograde (where the module is moving), and the crossed circle shows retrograde. An **AFT** cue indicates a direction behind the module. Surface speed includes vertical and sideways motion. The separate vertical and horizontal readouts help you judge the final approach. The simulation uses a stationary Moon.
+Fly by the navball. The amber reticle marks your thrust axis. The green open circle (**PRO**) points along your velocity, the crossed circle (**RET**) points against it, and the blue diamond (**UP**) points away from the Moon. A marker labeled **AFT** is behind the craft. To deorbit, rotate until RET is centered, brake your spin, then burn. As horizontal speed drops, pitch progressively toward UP and regulate your descent. Use radar altitude, vertical speed and horizontal speed to judge the flare.
 
-Hold **W/S** to pitch, **A/D** to yaw, or **Q/E** to roll. The six on-screen thruster buttons also support press and hold. Taking manual control returns time warp to 1×. Releasing a thruster lets the module keep spinning. **Stop rotation** (**Z**) arrests the spin while preserving the current heading, throttle and flight path.
+Hold **W/S** for pitch, **A/D** for yaw and **Q/E** for roll. Each rotation fires reaction-control jets using a separate RCS tank. Release to keep spinning and use **Z** for counter-thrust until the spin stops. Starting a manual turn returns time warp to 1×. **Steer** opens the same thrusters as touch controls.
 
-Use **1–3** for retrograde, prograde or upright hold. The pitch slider commands a tilt from local upright in the orbital plane. Adjust thrust with the throttle slider or **↑/↓**, use **F** for full thrust and **X** to cut. **Landing assist** (**4**) flies a powered descent with the same engine and fuel supply. Time warp slows near the surface. **Esc** pauses. Touch down within 12° of upright, at or below 3 m/s vertical and 1.5 m/s horizontal.
+The main throttle slider and **↑/↓** adjust thrust. **F** gives full thrust and **X** cuts it. Time warp slows near terrain. Land within 12° of upright at or below 3 m/s vertical and 1.5 m/s horizontal. **?** opens the controls guide, **H** toggles the instruments and **Esc** pauses.
 
-Orbital lunar albedo comes from NASA’s Scientific Visualization Studio, Ernie Wright (USRA), Noah Petro (NASA/GSFC), and the LRO/LROC and LOLA teams. [CGI Moon Kit](https://svs.gsfc.nasa.gov/4720/)
+Radar altitude measures clearance above procedural terrain. Map apsides use the Moon’s mean radius. Orbital albedo comes from NASA’s Scientific Visualization Studio, Ernie Wright (USRA), Noah Petro (NASA/GSFC), and the LRO/LROC and LOLA teams. [CGI Moon Kit](https://svs.gsfc.nasa.gov/4720/)
 
 ### Lunar Treasure Hunt
 
