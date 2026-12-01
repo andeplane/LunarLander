@@ -12,6 +12,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
+  Quaternion,
   RingGeometry,
   Scene,
   SphereGeometry,
@@ -38,7 +39,6 @@ import { LunarBackdrop, SUN_DIRECTION } from './LunarBackdrop';
 
 type ViewMode = 'map' | 'flight';
 const radians = Math.PI / 180;
-const SOUTH = new Vector3(0, -1, 0);
 const UP = new Vector3(0, 1, 0);
 
 /** Sprite labels sit beside their orbit points and retain their size when zooming. */
@@ -129,7 +129,12 @@ export class OrbitView {
   private readonly cameraBasis = new Matrix3();
   private readonly centreToEye = new Vector3();
   private readonly radial = new Vector3();
-  private readonly east = new Vector3();
+  private readonly lastRadial = new Vector3(1, 0, 0);
+  private readonly localZ = new Vector3(0, 0, 1);
+  private readonly localX = new Vector3();
+  private readonly transport = new Quaternion();
+  private readonly worldToLocal = new Quaternion();
+  private lastElapsed = -1;
   private readonly target = new Vector3();
   private readonly eyeRay = new Vector3();
   private readonly worldMatrix = new Matrix4();
@@ -218,6 +223,7 @@ export class OrbitView {
       this.height = height;
     }
     this.camera.aspect = width / height;
+    this.updateLocalFrame(state);
     this.renderer.clear();
     if (mode === 'map') this.drawChart(state, path);
     else this.drawFlight(state);
@@ -258,8 +264,8 @@ export class OrbitView {
       for (let i = 0; i < count; i++) {
         const a = path.points[i],
           b = path.points[i + 1];
-        start.setXYZ(i, a.x / MOON_RADIUS, 0, a.z / MOON_RADIUS);
-        end.setXYZ(i, b.x / MOON_RADIUS, 0, b.z / MOON_RADIUS);
+        start.setXYZ(i, a.x / MOON_RADIUS, a.y / MOON_RADIUS, a.z / MOON_RADIUS);
+        end.setXYZ(i, b.x / MOON_RADIUS, b.y / MOON_RADIUS, b.z / MOON_RADIUS);
       }
       start.data.needsUpdate = true;
       this.trajectory.instanceCount = count;
@@ -274,7 +280,7 @@ export class OrbitView {
   private placeLabel(sprite: Sprite, position: OrbitPoint | null) {
     sprite.visible = position !== null;
     if (!position) return;
-    sprite.position.set(position.x / MOON_RADIUS, 0, position.z / MOON_RADIUS);
+    sprite.position.copy(position).divideScalar(MOON_RADIUS);
     const cameraSpaceZ = -this.target
       .copy(sprite.position)
       .applyMatrix4(this.camera.matrixWorldInverse).z;
@@ -295,14 +301,26 @@ export class OrbitView {
         : 1;
   }
 
+  private updateLocalFrame(state: FlightState) {
+    // Parallel-transport the observer's horizontal axis. Geographic east flips
+    // at a pole, while the external camera should move smoothly overhead.
+    if (state.elapsed < this.lastElapsed) {
+      this.lastRadial.set(1, 0, 0);
+      this.localZ.set(0, 0, 1);
+    }
+    this.lastElapsed = state.elapsed;
+    this.radial.copy(state).normalize();
+    this.transport.setFromUnitVectors(this.lastRadial, this.radial);
+    this.localZ.applyQuaternion(this.transport);
+    this.localX.crossVectors(this.radial, this.localZ).normalize();
+    this.localZ.crossVectors(this.localX, this.radial).normalize();
+    this.lastRadial.copy(this.radial);
+    this.frame.makeBasis(this.localX, this.radial, this.localZ);
+  }
+
   private drawFlight(state: FlightState) {
     const c = this.camera;
     const h = Math.max(0, altitude(state));
-    this.radial.set(state.x, 0, state.z).normalize();
-    this.east.set(-this.radial.z, 0, this.radial.x);
-    // Local metres use +Y up and +Z downrange. Rebase at the LM instead of
-    // feeding metre-scale geometry through Moon-centred float matrices.
-    this.frame.makeBasis(SOUTH, this.radial, this.east);
     c.fov = 46;
     c.near = 0.1;
     c.far = 160;
@@ -324,18 +342,16 @@ export class OrbitView {
     this.worldMatrix.multiplyMatrices(this.frame, c.matrixWorld);
     this.cameraBasis.setFromMatrix4(this.worldMatrix);
     this.sky.draw(this.renderer, c, this.centreToEye, this.cameraBasis);
-    this.vehicle.rotation.x = Math.atan2(
-      state.thrustX * this.east.x + state.thrustZ * this.east.z,
-      state.thrustX * this.radial.x + state.thrustZ * this.radial.z
-    );
+    this.worldToLocal.setFromRotationMatrix(this.frame).invert();
+    this.vehicle.quaternion.copy(state.orientation).premultiply(this.worldToLocal);
     this.exhaust.visible = state.throttle > 0.01;
     const length = state.throttle * 3;
     this.exhaust.scale.set(0.6 + state.throttle * 0.4, length, 0.6 + state.throttle * 0.4);
     this.exhaust.position.y = -1.6 - length / 2;
     this.sun.position.set(
-      -SUN_DIRECTION.y,
+      SUN_DIRECTION.dot(this.localX),
       SUN_DIRECTION.dot(this.radial),
-      SUN_DIRECTION.dot(this.east)
+      SUN_DIRECTION.dot(this.localZ)
     );
     this.shadow.visible = h < 30;
     this.shadow.position.set(0, -h + 0.015, 0);

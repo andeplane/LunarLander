@@ -21,6 +21,26 @@
           <div><h2 id="overlay-title"></h2><p id="overlay-body"></p><button id="resume" type="button">Resume flight</button> <button id="retry" type="button">Restart from orbit</button></div>
         </section>
       </section>
+      <section class="flight-deck" aria-label="Attitude indicator and rotation controls">
+        <figure class="navball">
+          <canvas id="navball" width="192" height="192" role="img" aria-label="Navball showing the local horizon, thrust direction and velocity markers"></canvas>
+          <figcaption><span class="reference">Surface</span> <output id="surface-speed" aria-live="off"></output></figcaption>
+        </figure>
+        <div class="steering">
+          <div class="steering-head"><h2>Attitude control</h2><output id="steering-mode">Retrograde hold</output></div>
+          <div class="axis-commands" aria-label="Rotation thrusters">
+            <button type="button" data-turn="w" aria-label="Pitch up (W)">Pitch up <kbd>W</kbd></button>
+            <button type="button" data-turn="s" aria-label="Pitch down (S)">Pitch down <kbd>S</kbd></button>
+            <button type="button" data-turn="a" aria-label="Yaw left (A)">Yaw left <kbd>A</kbd></button>
+            <button type="button" data-turn="d" aria-label="Yaw right (D)">Yaw right <kbd>D</kbd></button>
+            <button type="button" data-turn="q" aria-label="Roll left (Q)">Roll left <kbd>Q</kbd></button>
+            <button type="button" data-turn="e" aria-label="Roll right (E)">Roll right <kbd>E</kbd></button>
+          </div>
+          <div class="arrest"><button type="button" id="stop-spin">Stop rotation <kbd>Z</kbd></button><output id="spin-rate" aria-live="off" aria-label="Rotation rate"></output></div>
+          <p class="turn-help">Hold to turn. Release to keep spinning.</p>
+          <p class="marker-key"><span>⊙</span> Prograde <span>⊗</span> Retrograde <b>AFT</b> Behind you</p>
+        </div>
+      </section>
       <aside aria-label="Flight instruments">
         <section class="readings"><h2>Flight instruments</h2><dl>
           <div><dt>Altitude</dt><dd id="height"></dd></div><div><dt>Orbital speed</dt><dd id="speed"></dd></div>
@@ -34,11 +54,11 @@
           <input type="range" id="lever" min="0" max="100" value="0" step="1">
           <div class="pair"><button id="cut">Cut engine</button><button id="full">Full thrust</button></div>
         </section>
-        <section class="attitude"><h2>Attitude</h2>
+        <section class="attitude"><h2>Attitude holds</h2>
           <div class="attitudes"><button data-attitude="retrograde" aria-pressed="true">Retrograde</button><button data-attitude="prograde" aria-pressed="false">Prograde</button>
           <button data-attitude="upright" aria-pressed="false">Upright</button><button data-attitude="guided" aria-pressed="false">Landing assist</button></div>
-          <div class="lever-label pitch-label"><label for="pitch">Manual pitch</label><output id="pitch-value" for="pitch">−90°</output></div>
-          <input id="pitch" type="range" min="-180" max="180" step="1" value="-90" aria-label="Manual pitch from local upright">
+          <div class="lever-label pitch-label"><label for="pitch">Pitch hold</label><output id="pitch-value" for="pitch">−90°</output></div>
+          <input id="pitch" type="range" min="-180" max="180" step="1" value="-90" aria-label="Pitch hold from local upright">
         </section>
       </aside>
       <footer><div class="guidance"><strong id="phase">Parking orbit</strong><span id="guidance"></span></div>

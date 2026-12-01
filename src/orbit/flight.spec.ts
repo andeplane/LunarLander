@@ -1,9 +1,12 @@
+import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   advanceFlight,
   altitude,
   deltaV,
   FUEL_CAPACITY,
+  groundFrame,
+  killRotation,
   LUNAR_MU,
   launch,
   MOON_RADIUS,
@@ -61,6 +64,8 @@ describe('orbit-to-surface flight', () => {
     s.z = MOON_RADIUS + 500;
     s.vx = -20;
     s.vz = -3;
+    // The low-altitude fixture starts upright in its new local frame.
+    s.orientation.setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(0, 0, 1));
     advanceFlight(s, { attitude: 'pitch', pitchDeg: -35, lever: 1 }, 1);
     expect(s.thrustX).toBeGreaterThan(0.55);
     expect(s.thrustZ).toBeGreaterThan(0.8);
@@ -106,5 +111,142 @@ describe('orbit-to-surface flight', () => {
         outbound.points[outbound.points.length - 1].z
       )
     ).toBeCloseTo(MOON_RADIUS * 5, 2);
+  });
+});
+
+const free = { attitude: 'inertial', lever: 0 } as const;
+
+describe('inclined trajectories and body-axis attitude control', () => {
+  it.each([
+    36, -74, 90, 143,
+  ])('projects and flies an orbit inclined at %d degrees', (inclination) => {
+    const s = launch(inclination);
+    const initialRadius = s.x;
+    const position = new Vector3(s.x, s.y, s.z);
+    const velocity = new Vector3(s.vx, s.vy, s.vz);
+    const normal = position.clone().cross(velocity).normalize();
+    const period = 2 * Math.PI * Math.sqrt(initialRadius ** 3 / LUNAR_MU);
+    const path = predictPath(s);
+    for (const p of path.points) {
+      const chartPoint = new Vector3(p.x, p.y, p.z);
+      expect(chartPoint.length()).toBeCloseTo(initialRadius, 5);
+      expect(chartPoint.dot(normal)).toBeCloseTo(0, 5);
+    }
+    advanceFlight(s, free, period / 4);
+    const predicted = path.points[(path.points.length - 1) / 4];
+    expect(
+      position.set(s.x, s.y, s.z).distanceTo(new Vector3(predicted.x, predicted.y, predicted.z))
+    ).toBeLessThan(0.2);
+    expect(position.dot(normal)).toBeCloseTo(0, 6);
+    expect(Math.abs(s.y)).toBeGreaterThan(initialRadius * 0.5);
+    expect(velocities(s).tangent).toBeCloseTo(velocity.length(), 4);
+  });
+
+  it('uses geographic east for a vertical trajectory and a finite tangent at a pole', () => {
+    const s = launch();
+    s.vz = 0;
+    s.vx = -2;
+    expect(groundFrame(s).downrange.z).toBe(-1);
+    s.y = s.x;
+    s.x = 0;
+    s.vx = 0;
+    s.vy = -2;
+    const { radial, downrange, normal } = groundFrame(s);
+    expect(downrange.dot(radial)).toBeCloseTo(0);
+    expect(normal.length()).toBeCloseTo(1);
+  });
+  it('terminates the inclined deorbit track at its first physical contact', () => {
+    const s = launch(52);
+    advanceFlight(s, { attitude: 'retrograde', lever: 1 }, 30);
+    const path = predictPath(s);
+    const impact = path.impact;
+    expect(impact).toBeTruthy();
+    if (!impact) throw new Error('Expected a surface intersection');
+    expect(Math.abs(impact.y)).toBeGreaterThan(1000);
+    expect(altitude(impact)).toBeCloseTo(0, 7);
+    expect(path.points[path.points.length - 1]).toEqual(impact);
+    for (const point of path.points) expect(altitude(point)).toBeGreaterThan(-0.00001);
+    advanceFlight(s, free, 8000);
+    expect(s.status).toBe('crashed');
+    expect(Math.hypot(s.x - impact.x, s.y - impact.y, s.z - impact.z)).toBeLessThan(1);
+  });
+
+  it.each([
+    ['pitchInput', 1, 0, 0],
+    ['rollInput', 0, 1, 0],
+    ['yawInput', 0, 0, -1],
+  ] as const)('applies %s in body axes, coasts with spin, then holds its inertial attitude', (axis, x, y, z) => {
+    const s = launch(45);
+    const baseline = launch(45);
+    const initialOrientation = s.orientation.clone();
+    advanceFlight(s, { ...free, [axis]: 1 }, 1);
+    const expectedAxis = new Vector3(x, y, z);
+    expect(s.angularVelocity.clone().normalize().dot(expectedAxis)).toBeCloseTo(1, 8);
+    const orientationDelta = initialOrientation.clone().invert().multiply(s.orientation);
+    expect(
+      new Vector3(orientationDelta.x, orientationDelta.y, orientationDelta.z)
+        .normalize()
+        .dot(expectedAxis)
+    ).toBeCloseTo(1, 8);
+    const released = s.orientation.clone();
+    const rate = s.angularVelocity.length();
+    advanceFlight(s, free, 1);
+    expect(released.angleTo(s.orientation)).toBeCloseTo(rate, 7);
+    killRotation(s);
+    const stopped = s.orientation.clone();
+    advanceFlight(s, free, 1);
+    expect(stopped.angleTo(s.orientation)).toBeLessThan(1e-7);
+    advanceFlight(baseline, free, 3);
+    expect(s.y).toBeCloseTo(baseline.y, 8);
+    expect(s.vz).toBeCloseTo(baseline.vz, 8);
+    expect(s.fuel).toBe(baseline.fuel);
+    expect(s.orientation.length()).toBeCloseTo(1, 12);
+  });
+
+  it('gates descent assistance while slewing from prograde and retains roll when aligned', () => {
+    const s = launch();
+    const prior = s.orientation.clone();
+    advanceFlight(s, { attitude: 'prograde', lever: 0 }, 0.5);
+    expect(prior.angleTo(s.orientation)).toBeGreaterThan(0.2);
+    expect(prior.angleTo(s.orientation)).toBeLessThan(0.4);
+    advanceFlight(s, { attitude: 'prograde', lever: 0 }, 6);
+    advanceFlight(s, { attitude: 'guided', lever: 1 }, 0.1);
+    expect(s.throttle).toBe(0);
+    expect(s.fuel).toBe(FUEL_CAPACITY);
+
+    const rolled = launch();
+    advanceFlight(rolled, { ...free, rollInput: 1 }, 1.3);
+    killRotation(rolled);
+    const rolledOrientation = rolled.orientation.clone();
+    advanceFlight(rolled, { attitude: 'retrograde', lever: 0 }, 0.2);
+    expect(rolledOrientation.angleTo(rolled.orientation)).toBeLessThan(0.01);
+  });
+
+  it('changes orbital plane with a manual burn and lands using three-dimensional guidance', () => {
+    const s = launch();
+    advanceFlight(s, { ...free, yawInput: 1 }, 1.2);
+    killRotation(s);
+    advanceFlight(s, { ...free, lever: 1 }, 15);
+    expect(s.vy).toBeLessThan(-10);
+    expect(Math.abs(s.y)).toBeGreaterThan(100);
+    const outgoing = predictPath(s);
+    expect(outgoing.impact?.y).toBeLessThan(-1000);
+    advanceFlight(s, { attitude: 'guided', lever: 0 }, 3000);
+    expect(s.status).toBe('landed');
+    expect(s.fuel).toBeGreaterThan(0);
+    expect(velocities(s).tangent).toBeLessThan(1);
+  });
+
+  it('rejects a slow upright touchdown with too much cross-track drift', () => {
+    const s = launch();
+    s.x = MOON_RADIUS + 0.6;
+    s.vx = -1;
+    s.vy = 12;
+    s.vz = 0;
+    s.orientation.setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(1, 0, 0));
+    advanceFlight(s, free, 2);
+    expect(s.status).toBe('crashed');
+    expect(Math.abs(velocities(s).radial)).toBeLessThan(3);
+    expect(velocities(s).tangent).toBeGreaterThan(11);
   });
 });

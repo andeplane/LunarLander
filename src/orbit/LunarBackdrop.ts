@@ -28,8 +28,8 @@ const fragment = /* glsl */ `
   uniform bool hasAlbedo;
   uniform mat3 cameraBasis;
   uniform vec2 lens;
-  uniform vec3 cameraNormal, sunDirection;
-  uniform float heightInRadii, eastPhase, localNorth, radius;
+  uniform vec3 cameraNormal, sunDirection, surfacePhase;
+  uniform float heightInRadii, radius;
   varying vec2 screenPosition;
   const float PI = 3.14159265359;
 
@@ -46,6 +46,12 @@ const fragment = /* glsl */ `
     return textureGrad(image,uv,dx,dy).rgb;
   }
 
+  float groundSample(vec3 uvw, vec3 weights) {
+    return dot(weights, vec3(texture2D(regolith,uvw.yz).r,
+                             texture2D(regolith,uvw.zx).r,
+                             texture2D(regolith,uvw.xy).r));
+  }
+
   void main() {
     vec3 ray = normalize(cameraBasis * vec3(screenPosition*lens,-1.0));
     float b = (1.0+heightInRadii)*dot(cameraNormal,ray);
@@ -60,10 +66,13 @@ const fragment = /* glsl */ `
       vec3 rock = hasAlbedo ? globeSample(albedo,uv) : vec3(0.28);
       float range = t*radius;
       if (range < 3600.0) {
-        vec3 east = normalize(vec3(-cameraNormal.z,0.0,cameraNormal.x));
-        vec2 metres = vec2(eastPhase + dot(ray,east)*range, localNorth+ray.y*range);
-        float coarse = texture2D(regolith,metres/64.0).r;
-        float grain = texture2D(regolith,metres/4.0).r;
+        // Blend the three planar projections so regolith keeps its scale at every latitude.
+        vec3 metres = surfacePhase + ray*range;
+        vec3 weights = normal*normal;
+        weights *= weights;
+        weights /= weights.x+weights.y+weights.z;
+        float coarse = groundSample(metres/64.0,weights);
+        float grain = groundSample(metres/4.0,weights);
         float detail = mix(coarse,grain,0.38*(1.0-smoothstep(10.0,130.0,range)));
         rock *= mix(1.0,0.28+1.27*detail,1.0-smoothstep(350.0,3600.0,range));
       }
@@ -117,8 +126,7 @@ export class LunarBackdrop {
         cameraNormal: { value: new Vector3() },
         sunDirection: { value: SUN_DIRECTION },
         heightInRadii: { value: 0 },
-        eastPhase: { value: 0 },
-        localNorth: { value: 0 },
+        surfacePhase: { value: new Vector3() },
         radius: { value: MOON_RADIUS },
       },
     });
@@ -135,8 +143,7 @@ export class LunarBackdrop {
     u.cameraNormal.value.copy(centreToEye).normalize();
     u.heightInRadii.value = Math.max(0, (centreToEye.length() - MOON_RADIUS) / MOON_RADIUS);
     // Rebase texture coordinates on the CPU for sub-metre surface detail.
-    u.eastPhase.value = (Math.atan2(centreToEye.z, centreToEye.x) * MOON_RADIUS) % 64;
-    u.localNorth.value = centreToEye.y % 64;
+    u.surfacePhase.value.set(centreToEye.x % 64, centreToEye.y % 64, centreToEye.z % 64);
     renderer.render(this.scene, this.camera);
   }
 
