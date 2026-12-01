@@ -199,6 +199,14 @@ window.addEventListener('keydown', (event) => {
     else pause();
     return;
   }
+  const warpKey = /^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1] ?? key;
+  if (!event.shiftKey && /^[1-9]$/.test(warpKey)) {
+    event.preventDefault();
+    if (!event.repeat && !paused && state.status === 'flying') {
+      setWarp(WARP_LEVELS[Number(warpKey) - 1].rate);
+    }
+    return;
+  }
   if (
     (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) &&
     key.startsWith('arrow')
@@ -217,11 +225,6 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (paused || state.status !== 'flying') return;
-  if (/^[1-9]$/.test(key) && !event.shiftKey) {
-    event.preventDefault();
-    if (!event.repeat) setWarp(WARP_LEVELS[Number(key) - 1].rate);
-    return;
-  }
   if (rotation.keyDown(event)) {
     event.preventDefault();
     return;
