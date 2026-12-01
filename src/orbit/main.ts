@@ -8,6 +8,7 @@ import {
   killRotation,
   predictPath,
   safeWarp,
+  WARP_LEVELS,
   velocities,
 } from './flight';
 import { RCS_CAPACITY } from './RCS';
@@ -23,6 +24,11 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 const lever = byId<HTMLInputElement>('lever');
 const warpSelect = byId<HTMLSelectElement>('warp');
+for (const [i, { rate, clearance }] of WARP_LEVELS.entries()) {
+  const option = new Option(`${rate}×`, String(rate));
+  option.title = `Key ${i + 1} · ${clearance.toLocaleString()} m radar altitude or higher`;
+  warpSelect.add(option);
+}
 const viewButtons = document.querySelectorAll<HTMLButtonElement>('[data-view]');
 const displays = Object.fromEntries(
   [
@@ -60,10 +66,14 @@ let path = predictPath(state);
 let refreshIn = 0;
 let lastTime: number | null = null;
 
+function setWarp(rate: number) {
+  warp = rate;
+  warpSelect.value = String(rate);
+  refreshIn = 0;
+}
 function engageManualControl() {
   if (paused || state.status !== 'flying') return false;
-  warp = 1;
-  warpSelect.value = '1';
+  setWarp(1);
   return true;
 }
 const rotation = new RotationControls(engageManualControl);
@@ -137,8 +147,7 @@ function restart() {
   controls = { attitude: 'inertial', lever: 0 };
   rotation.clear();
   paused = false;
-  warp = 1;
-  warpSelect.value = '1';
+  setWarp(1);
   lever.value = '0';
   lastTime = null;
   refreshIn = 0;
@@ -180,10 +189,7 @@ document.addEventListener('fullscreenchange', () => {
 
 byId('show-turns').onclick = () => togglePanel('show-turns', 'turns');
 byId('close-guide').onclick = () => togglePanel('help', 'guide', false);
-warpSelect.onchange = () => {
-  warp = Number(warpSelect.value);
-  refreshIn = 0;
-};
+warpSelect.onchange = () => setWarp(Number(warpSelect.value));
 
 window.addEventListener('keydown', (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -211,6 +217,11 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (paused || state.status !== 'flying') return;
+  if (/^[1-9]$/.test(key) && !event.shiftKey) {
+    event.preventDefault();
+    if (!event.repeat) setWarp(WARP_LEVELS[Number(key) - 1].rate);
+    return;
+  }
   if (rotation.keyDown(event)) {
     event.preventDefault();
     return;
@@ -260,7 +271,7 @@ function updateInstruments() {
   displays.power.textContent = `${Math.round(state.throttle * 100)}%`;
   brake.classList.toggle('held', state.arrestingSpin);
   const activeWarp = safeWarp(state, warp);
-  displays['warp-limit'].textContent = activeWarp < warp ? `${activeWarp}× approach` : '';
+  displays['warp-limit'].textContent = activeWarp < warp ? `${activeWarp}× max` : '';
   const warning =
     state.rcsFuel <= 0
       ? 'RCS empty · rotation thrusters unavailable'

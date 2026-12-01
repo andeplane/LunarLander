@@ -157,7 +157,7 @@ Fly by the navball. The amber reticle marks your thrust axis. The green open cir
 
 Hold **W/S** for pitch, **A/D** for yaw and **Q/E** for roll. Each rotation fires reaction-control jets using a separate RCS tank. Release to keep spinning and use **Z** for counter-thrust until the spin stops. Starting a manual turn returns time warp to 1×. **Steer** opens the same thrusters as touch controls.
 
-The main throttle slider and **↑/↓** adjust thrust. **F** gives full thrust and **X** cuts it. Time warp slows near terrain. Land within 12° of upright at or below 3 m/s vertical and 1.5 m/s horizontal. **?** opens the controls guide, **H** toggles the instruments and **Esc** pauses.
+The main throttle slider and **↑/↓** adjust thrust. **F** gives full thrust and **X** cuts it. Keys **1–9** select **1×, 2×, 4×, 8×, 16×, 32×, 64×, 96× and 256×** time warp. The faster settings unlock at radar heights of 50 m, 150 m, 400 m, 1 km, 2.5 km, 5 km, 7.5 km and 10 km respectively. The HUD shows the active cap on descent. Climbing restores the selected rate. Land within 12° of upright at or below 3 m/s vertical and 1.5 m/s horizontal. **?** opens the controls guide, **H** toggles the instruments and **Esc** pauses.
 
 Radar altitude measures clearance above procedural terrain. Map apsides use the Moon’s mean radius. Orbital albedo comes from NASA’s Scientific Visualization Studio, Ernie Wright (USRA), Noah Petro (NASA/GSFC), and the LRO/LROC and LOLA teams. [CGI Moon Kit](https://svs.gsfc.nasa.gov/4720/)
 

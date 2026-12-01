@@ -323,12 +323,29 @@ export function advanceFlight(
     }
   }
 }
+/** Keyboard slots 1–9, in order. Clearance is radar height above local terrain. */
+export const WARP_LEVELS = [
+  { rate: 1, clearance: 0 },
+  { rate: 2, clearance: 50 },
+  { rate: 4, clearance: 150 },
+  { rate: 8, clearance: 400 },
+  { rate: 16, clearance: 1_000 },
+  { rate: 32, clearance: 2_500 },
+  { rate: 64, clearance: 5_000 },
+  { rate: 96, clearance: 7_500 },
+  { rate: 256, clearance: 10_000 },
+] as const;
+
 export function safeWarp(s: FlightState, requested: number) {
-  if (altitude(s) >= TERRAIN_MAX_HEIGHT + 1000) return requested;
+  if (requested <= 1) return 1;
+  const highest = WARP_LEVELS[WARP_LEVELS.length - 1];
+  if (altitude(s) >= TERRAIN_MAX_HEIGHT + highest.clearance)
+    return Math.min(requested, highest.rate);
   const h = groundClearance(s);
-  if (h < 50) return Math.min(requested, 2);
-  if (h < 1000) return Math.min(requested, 8);
-  return requested;
+  for (let i = WARP_LEVELS.length - 1; i > 0; i--) {
+    if (h >= WARP_LEVELS[i].clearance) return Math.min(requested, WARP_LEVELS[i].rate);
+  }
+  return 1;
 }
 
 /** Sample the osculating conic (engines off), starting at the craft and ending at the

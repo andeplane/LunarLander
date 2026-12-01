@@ -13,7 +13,7 @@
         <section class="mission instrument" aria-label="Time and camera controls">
           <div class="mission-row"><a class="home" href="./" title="Return to Lunar Explorer" aria-label="Return to Lunar Explorer">‹</a><span class="met" title="Mission elapsed time">MET</span><output id="time">00:00:00</output><button id="pause" aria-label="Pause flight" title="Pause (Esc)">Ⅱ</button></div>
           <div class="view-switch" role="group" aria-label="Camera"><button data-view="flight" aria-pressed="true">Flight</button><button data-view="map" aria-pressed="false">Orbit map</button></div>
-          <div class="warp-row"><label for="warp">Warp</label><select id="warp" aria-label="Time warp"><option value="1">1×</option><option value="8">8×</option><option value="32">32×</option><option value="96">96×</option></select><output id="warp-limit"></output></div>
+          <div class="warp-row"><label for="warp">Warp</label><select id="warp" aria-label="Requested time warp" title="Select time warp (keys 1–9)" aria-describedby="warp-limit"></select><output id="warp-limit" title="Active time warp limited by radar altitude"></output></div>
         </section>
 
         <section class="altimeter instrument" aria-label="Radar altimeter">
@@ -30,8 +30,9 @@
           <dl class="keys">
             <div><dt>Pitch</dt><dd>W / S</dd></div><div><dt>Yaw</dt><dd>A / D</dd></div><div><dt>Roll</dt><dd>Q / E</dd></div>
             <div><dt>Brake spin</dt><dd>Z</dd></div><div><dt>Throttle</dt><dd>↑ / ↓</dd></div><div><dt>Full / cut</dt><dd>F / X</dd></div>
-            <div><dt>Switch camera</dt><dd>M</dd></div><div><dt>Orbit / zoom</dt><dd>Drag / wheel</dd></div>
+            <div><dt>Time warp</dt><dd>1–9</dd></div><div><dt>Switch camera</dt><dd>M</dd></div><div><dt>Orbit / zoom</dt><dd>Drag / wheel</dd></div>
           </dl>
+          <p>Press <kbd>1</kbd> for real time or <kbd>9</kbd> for 256× in orbit. Warp steps down near terrain and returns to your selected rate as you climb.</p>
           <p><span class="pro">⊙</span> Prograde points along your velocity. Follow the <span class="retro">⊗</span> retrograde marker to slow down. If it says <b>AFT</b>, follow its rim arrow. Directly aft, either turn direction works. Center it in the amber reticle, then burn.</p>
           <p>Release a rotation key to coast. Brake spin with <kbd>Z</kbd>. For touchdown, center the blue <span class="up">◇</span> UP marker. Ease down below 3 m/s with less than 1.5 m/s of sideways speed.</p>
         </section>

@@ -90,6 +90,32 @@ describe('orbit-to-surface flight', () => {
     expect(velocities(s).radial).toBeGreaterThan(-3);
     expect(velocities(s).tangent).toBeLessThan(20);
   });
+  it('unlocks all nine warp rates by radar clearance and respects slower pilot selections', () => {
+    const s = launch();
+    const surfaceRadius = MOON_RADIUS + terrainHeight(1, 0, 0);
+    const thresholds = [
+      [50, 2],
+      [150, 4],
+      [400, 8],
+      [1000, 16],
+      [2500, 32],
+      [5000, 64],
+      [7500, 96],
+      [10000, 256],
+    ];
+    let previousRate = 1;
+    for (const [height, rate] of thresholds) {
+      s.x = surfaceRadius + height - 0.01;
+      expect(safeWarp(s, 256)).toBe(previousRate);
+      s.x += 0.02;
+      expect(safeWarp(s, 256)).toBe(rate);
+      expect(safeWarp(s, previousRate)).toBe(previousRate);
+      previousRate = rate;
+    }
+    const orbital = launch();
+    advanceFlight(orbital, coast, 0.1, 256);
+    expect(orbital.elapsed).toBeCloseTo(25.6, 6);
+  });
   it('drops warp as the craft crosses into final approach within a frame', () => {
     const s = launch();
     s.x = MOON_RADIUS + terrainHeight(1, 0, 0) + 1001;
@@ -105,7 +131,7 @@ describe('orbit-to-surface flight', () => {
     s.vx = -1;
     s.vz = 20;
     s.fuel = 0.002;
-    expect(safeWarp(s, 96)).toBe(2);
+    expect(safeWarp(s, 96)).toBe(1);
     advanceFlight(s, { attitude: 'upright', lever: 1 }, 3);
     expect(s.fuel).toBe(0);
     expect(s.throttle).toBe(0);
