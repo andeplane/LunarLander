@@ -11,6 +11,8 @@ import { RoverModel } from '../rover/RoverModel';
 import { RoverRocks } from '../rover/RoverRocks';
 import { RoverTrail } from '../rover/RoverTrail';
 import type { ChunkManager } from '../terrain/ChunkManager';
+import type { LanderAudio } from '../lander/LanderAudio';
+import { valleyBase } from '../hunt/valleyLayout';
 import { TreasureHunt } from '../hunt/TreasureHunt';
 import type { RockGenerationConfig } from '../types';
 import type { GameMode } from './ModeManager';
@@ -29,6 +31,7 @@ interface RoverOptions {
   onPause: () => void;
   settings: PlayerSettings;
   requestRender: () => void;
+  audio: LanderAudio;
 }
 
 export class RoverMode implements GameMode {
@@ -74,6 +77,7 @@ export class RoverMode implements GameMode {
     const { camera, canvas, input } = this.o;
     this.savedPosition.copy(camera.position);
     this.savedRotation.copy(camera.quaternion);
+    if (this.surveyRocks) camera.position.set(valleyBase.x, 5, valleyBase.z);
     this.spawn.copy(camera.position);
     this.hud = new RoverHUD(
       this.toggleCamera,

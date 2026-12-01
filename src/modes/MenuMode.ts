@@ -99,7 +99,7 @@ export class MenuMode implements GameMode {
 
     const huntBtn = document.createElement('button');
     huntBtn.className = 'menu-button';
-    huntBtn.innerHTML = '<span class="menu-button-name">Lunar Treasure Hunt</span><span class="menu-button-desc">Drive out, dig for minerals, and return to base</span>';
+    huntBtn.innerHTML = '<span class="menu-button-name">Lunar Treasure Hunt</span><span class="menu-button-desc">Track a lost expedition and prospect for minerals</span>';
     huntBtn.addEventListener('click', this.onSelectHunt);
 
     const settings = document.createElement('button');

@@ -208,6 +208,15 @@ export class LanderAudio {
     }
   }
 
+  /** Three short carrier pulses heard through the rover receiver. */
+  surveySignal(strength: number): void {
+    if (!this.ctx || this.muted || this.paused) return;
+    const now = this.ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      this.noiseBurst(now + i * 0.18, 0.048, 0.08 + 0.23 * clamp01(strength), 1700, 'bandpass');
+    }
+  }
+
   /** Leg contact thud; `impactSpeed` is m/s positive down. */
   touchdown(impactSpeed: number): void {
     const ctx = this.ctx;
