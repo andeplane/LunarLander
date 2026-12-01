@@ -25,3 +25,18 @@ body {
   width: 100vw;
   height: 100vh;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .menu-overlay,
+  .lander-screen:not(.hidden),
+  .game-dialog[open],
+  .hunt-station:not([hidden]),
+  .hunt-field:not([hidden]) {
+    animation: interface-arrival 260ms ease-out both;
+  }
+  @keyframes interface-arrival {
+    from {
+      opacity: 0;
+    }
+  }
+}

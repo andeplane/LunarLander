@@ -1,11 +1,13 @@
 import { GameMenu } from './ui/GameMenu';
 import { PlayerSettings } from './core/PlayerSettings';
+import { highestCompletedMission } from './lander/highscores';
+import { revealScene } from './ui/sceneTransition';
 import { LanderAudio } from './lander/LanderAudio';
 import './style.css';
 import { Engine } from './core/Engine';
 import { InputManager } from './core/InputManager';
 import { FlightController } from './camera/FlightController';
-import { ModeManager } from './modes/ModeManager';
+import { type GameMode, ModeManager } from './modes/ModeManager';
 import { MenuMode } from './modes/MenuMode';
 import { ExploreMode } from './modes/ExploreMode';
 import { RoverMode } from './modes/RoverMode';
@@ -202,7 +204,7 @@ const gameMenu = new GameMenu(settings, {
     const mode = modeManager.getActiveMode();
     if (mode instanceof RoverMode) mode.refreshCameraHint();
   },
-  mainMenu: () => modeManager.switchTo(menuMode),
+  mainMenu: returnToMenu,
   applyVideo: applyVideoSettings,
   isMuted: () => audio.isMuted(),
   mute: muted => audio.setMuted(muted),
@@ -218,6 +220,7 @@ const exploreMode = new ExploreMode({
   onPause: () => gameMenu.pause(),
 });
 
+let sessionUnlockedMission = 0;
 const landerMode = new LanderMode({
   camera: engine.getCamera(),
   scene: engine.getScene(),
@@ -226,7 +229,14 @@ const landerMode = new LanderMode({
   rockConfig: rockGeneration,
   rockLibrarySize: 30, // must match the RockManager prototype count above
   requestRender: () => engine.requestRender(),
-  onExitToMenu: () => modeManager.switchTo(menuMode),
+  onExitToMenu: returnToMenu,
+  onCameraCut: () => revealScene(canvas),
+  onMissionChoice: index => {
+    // The selector and debrief only offer unlocked missions, even when a
+    // browser declines to persist the last landing's score.
+    if (index !== null) sessionUnlockedMission = Math.max(sessionUnlockedMission, index);
+    location.hash = index === null ? 'lander' : `lander/${index + 1}`;
+  },
   onPause: () => gameMenu.pause(),
   audio,
 });
@@ -249,13 +259,6 @@ const huntMode = new RoverMode(roverOptions, rockGeneration);
 
 const menuMode = new MenuMode(engine.getCamera(), {
   onSettings: () => gameMenu.showSettings(),
-  onSelectExplore: () => modeManager.switchTo(exploreMode),
-  onSelectHunt: () => {
-    audio.unlock();
-    modeManager.switchTo(huntMode);
-  },
-  onSelectRover: () => modeManager.switchTo(roverMode),
-  onSelectLander: () => modeManager.switchTo(landerMode),
   getSurfaceLabHref: debugEnabled
     ? () => {
         const { x, y, z } = engine.getCamera().position;
@@ -268,9 +271,39 @@ const menuMode = new MenuMode(engine.getCamera(), {
   requestRender: () => engine.requestRender(),
 });
 
-// Show the main menu once loading completes
+const gameRoutes = new Map<string, GameMode>([
+  ['explore', exploreMode],
+  ['rover', roverMode],
+  ['hunt', huntMode],
+  ['lander', landerMode],
+]);
+
+function returnToMenu() {
+  history.pushState(null, '', location.pathname + location.search);
+  applyLocation();
+}
+
+function applyLocation() {
+  const route = location.hash.slice(1);
+  const mission = /^lander\/([1-9]\d*)$/.exec(route);
+  const mode = mission ? landerMode : gameRoutes.get(route) ?? menuMode;
+  gameMenu.closeForNavigation();
+  modeManager.switchTo(mode);
+  if (mode === landerMode) {
+    const index = mission ? Number(mission[1]) - 1 : null;
+    if (index !== null && index > Math.max(sessionUnlockedMission, highestCompletedMission() + 1)) {
+      history.replaceState(null, '', '#lander');
+      landerMode.openMission(null);
+    } else landerMode.openMission(index);
+  } else if (mode === menuMode && route) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  revealScene(canvas);
+}
+
 loadingManager.setOnComplete(() => {
-  modeManager.switchTo(menuMode);
+  applyLocation();
+  window.addEventListener('hashchange', applyLocation);
 });
 
 // Initialize physics system (async)
@@ -341,9 +374,6 @@ engine.getCamera().rotation.z -= 0.06;
 
 // Force initial render after camera position is set
 engine.requestRender();
-
-// Pointer-lock acquisition, the ESC hint, and touch-control visibility are
-// owned by ExploreMode (ADR-0001 §5)
 
 // Initialize celestial system (sun, Earth, skybox, lighting with Moon curvature)
 // Only override position values - all intensity/range defaults come from CelestialSystem

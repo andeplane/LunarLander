@@ -1,4 +1,5 @@
 import { Euler, Vector3, type PerspectiveCamera } from 'three';
+import { revealScene } from '../ui/sceneTransition';
 import type { GameMode } from './ModeManager';
 import type { FlightController } from '../camera/FlightController';
 import type { InputManager } from '../core/InputManager';
@@ -166,6 +167,7 @@ export class ExploreMode implements GameMode {
   }
 
   private startFlying(): void {
+    revealScene(this.canvas);
     this.setOnboardingVisible(false);
     // The dismissing click/keypress is a user gesture — acquire mouse look
     // immediately (no-op on coarse-pointer devices)

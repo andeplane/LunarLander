@@ -15,9 +15,10 @@ import type { LanderAudio } from '../lander/LanderAudio';
 import { valleyBase } from '../hunt/valleyLayout';
 import { TreasureHunt } from '../hunt/TreasureHunt';
 import type { RockGenerationConfig } from '../types';
+import { revealScene } from '../ui/sceneTransition';
 import type { GameMode } from './ModeManager';
 
-const CAB_LOOK_LIMIT = MathUtils.degToRad(15);
+const CAB_LOOK_LIMIT = MathUtils.degToRad(100);
 const CAB_REST_PITCH = Math.atan2(-1.38, 8.08);
 
 interface RoverOptions {
@@ -50,7 +51,7 @@ export class RoverMode implements GameMode {
   private readonly forward = new Vector3();
   private readonly sample = new Float32Array(4);
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
-  private cab = false;
+  private cab = true;
   private readonly lookAngles = new Vector2();
   private readonly lookTarget = new Vector2();
   private cameraSnap = true;
@@ -88,7 +89,10 @@ export class RoverMode implements GameMode {
     this.hud.status.textContent = this.physicsFailed
       ? 'Driving physics could not start. Reload to retry.'
       : 'Preparing rover…';
-    this.cab = false;
+    this.cab = true;
+    this.lookAngles.set(0, 0);
+    this.centerLook();
+    this.refreshCameraHint();
     this.cameraSnap = true;
     this.touchedOrbit = false;
     this.azimuth = 2.2;
@@ -97,29 +101,54 @@ export class RoverMode implements GameMode {
     canvas.style.touchAction = 'none';
     canvas.addEventListener('pointerdown', this.onDown);
     canvas.addEventListener('pointermove', this.onMove);
-    canvas.addEventListener('pointerleave', this.centerLook);
     window.addEventListener('blur', this.centerLook);
     canvas.addEventListener('lostpointercapture', this.onUp);
   }
 
   private onDown = (e: PointerEvent) => {
-    if (this.cab || this.drag || e.button !== 0) return;
-    this.o.canvas.setPointerCapture(e.pointerId);
+    const canvas = this.o.canvas;
+    if (this.drag || e.button !== 0 || !this.canLook || document.pointerLockElement === canvas)
+      return;
+    // Drag remains available on touchscreens and when the browser refuses capture.
+    canvas.setPointerCapture(e.pointerId);
     this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    if (e.pointerType === 'mouse' && this.firstPerson) this.o.input.requestPointerLock(canvas);
   };
+
+  private get firstPerson() {
+    return this.hunt?.walking || this.cab;
+  }
+
+  private get canLook() {
+    if (this.hunt && !this.hunt.driving) return this.hunt.walking;
+    return !this.cab || this.o.settings.cockpitLook;
+  }
+
+  private releaseMouse() {
+    if (document.pointerLockElement === this.o.canvas) document.exitPointerLock();
+  }
+
+  private lookBy(dx: number, dy: number) {
+    if (this.hunt?.walking) this.hunt.lookBy(dx, dy);
+    else if (this.cab) {
+      this.lookTarget.x = MathUtils.clamp(
+        this.lookTarget.x + dx * 0.0025,
+        -CAB_LOOK_LIMIT,
+        CAB_LOOK_LIMIT
+      );
+      this.lookTarget.y = MathUtils.clamp(this.lookTarget.y - dy * 0.0025, -1.1, 1.3);
+    }
+  }
+
   private onMove = (e: PointerEvent) => {
-    if (this.cab) {
-      if (!this.o.settings.cockpitLook || e.pointerType !== 'mouse') return;
-      const { left, top, width, height } = this.o.canvas.getBoundingClientRect();
-      if (width && height) {
-        this.lookTarget.set(
-          MathUtils.clamp((2 * (e.clientX - left)) / width - 1, -1, 1) * CAB_LOOK_LIMIT,
-          MathUtils.clamp(1 - (2 * (e.clientY - top)) / height, -1, 1) * CAB_LOOK_LIMIT
-        );
-      }
+    if (!this.drag || this.drag.id !== e.pointerId || document.pointerLockElement === this.o.canvas)
+      return;
+    if (this.firstPerson) {
+      this.lookBy(e.clientX - this.drag.x, e.clientY - this.drag.y);
+      this.drag.x = e.clientX;
+      this.drag.y = e.clientY;
       return;
     }
-    if (this.drag?.id !== e.pointerId || !this.drag) return;
     this.azimuth -= (e.clientX - this.drag.x) * 0.008;
     this.elevation = MathUtils.clamp(
       this.elevation + (e.clientY - this.drag.y) * 0.005,
@@ -139,6 +168,8 @@ export class RoverMode implements GameMode {
   private toggleCamera = () => {
     if (this.hunt && !this.hunt.driving) return;
     this.cab = !this.cab;
+    if (!this.cab) this.releaseMouse();
+    revealScene(this.o.canvas);
     this.centerLook();
     this.lookAngles.set(0, 0);
     this.cameraSnap = true;
@@ -151,6 +182,7 @@ export class RoverMode implements GameMode {
 
   refreshCameraHint(): void {
     this.hud?.setCamera(this.cab, this.o.settings.cockpitLook);
+    if (!this.canLook) this.releaseMouse();
   }
 
   private ground(x: number, z: number) {
@@ -216,6 +248,7 @@ export class RoverMode implements GameMode {
     this.body.reset(parking, Math.atan2(-this.forward.x, -this.forward.z));
     this.spawn.copy(parking);
     this.cameraSnap = true;
+    revealScene(this.o.canvas);
   };
 
   update(dt: number) {
@@ -231,6 +264,7 @@ export class RoverMode implements GameMode {
       this.body = new RoverBody(this.physics.getWorld(), park);
       this.physics.addPhysicsStepListener(this.body);
       this.model = new RoverModel(this.o.shadows);
+      this.model.setDriverView(this.cab);
       this.trail = new RoverTrail(chunks.sampleVisibleGround);
       scene.add(this.model.root, this.trail.root);
       if (this.surveyRocks) {
@@ -238,6 +272,7 @@ export class RoverMode implements GameMode {
           this.o,
           this.body,
           this.model,
+          this.trail,
           hud,
           this.physics.getWorld(),
           this.surveyRocks
@@ -257,7 +292,17 @@ export class RoverMode implements GameMode {
     const steer = Number(held('left', 'a', 'arrowleft')) - Number(held('right', 'd', 'arrowright'));
     this.forward.set(0, 0, -1).applyQuaternion(b.rotation);
     const bearing = Math.atan2(this.forward.x, -this.forward.z);
-    this.hunt?.update(dt, bearing, throttle, steer);
+    const mouse = input.getMouseDelta();
+    if (document.pointerLockElement === this.o.canvas && this.canLook)
+      this.lookBy(mouse.x, mouse.y);
+    const previousView = this.hunt?.view;
+    this.hunt?.update(dt, bearing, throttle, -steer);
+    if (this.hunt && previousView !== this.hunt.view) {
+      if (!this.canLook || !this.firstPerson) this.releaseMouse();
+      this.centerLook();
+      this.lookAngles.set(0, 0);
+      if (this.hunt.view !== 'lost') revealScene(this.o.canvas);
+    }
     const driving = !this.hunt || this.hunt.driving;
     b.throttle = driving ? throttle : 0;
     b.steer = driving ? steer : 0;
@@ -330,7 +375,7 @@ export class RoverMode implements GameMode {
     this.drag = undefined;
     canvas.removeEventListener('pointerdown', this.onDown);
     canvas.removeEventListener('pointermove', this.onMove);
-    canvas.removeEventListener('pointerleave', this.centerLook);
+    this.releaseMouse();
     window.removeEventListener('blur', this.centerLook);
     canvas.removeEventListener('lostpointercapture', this.onUp);
     canvas.style.removeProperty('touch-action');

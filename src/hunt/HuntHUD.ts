@@ -29,20 +29,31 @@ export class HuntHUD {
   private readonly assayButton: HTMLButtonElement;
   private readonly assayResult: HTMLElement;
   private readonly bottleButton: HTMLButtonElement;
+  private readonly loss: HTMLElement;
+  private readonly warning: HTMLElement;
+  stationFocus: 'bench' | 'vault' | null = null;
+  returnRequested = false;
   requested = false;
   bearingRequested = false;
   assayRequested = false;
   bottleRequested = false;
   cacheRequested = false;
 
-  constructor(height: (x: number, z: number) => number) {
+  constructor(height: (x: number, z: number) => number, unlockAudio: () => void) {
     this.map = new SurveyMap(height);
     this.root.className = 'hunt-hud';
     this.root.setAttribute('aria-label', 'Lunar treasure hunt');
-    this.root.innerHTML = `<section class="hunt-field">
+    this.root.innerHTML = `<div class="suit-warning" aria-hidden="true" hidden></div>
+      <section class="hunt-loss" aria-labelledby="loss-title" hidden>
+        <div><span class="hunt-title">Suit oxygen depleted</span>
+        <h2 id="loss-title">You died</h2>
+        <p>Your archived samples are safe. Loose samples remain at their dig sites.</p>
+        <button class="hunt-return" type="button">Return to field station</button></div>
+      </section>
+      <section class="hunt-field">
       <button class="hunt-chart" type="button" aria-label="Enlarge survey map" aria-expanded="false" title="Resize map [M]"></button>
       <div class="hunt-panel"><div class="hunt-title hunt-field-title">Surface survey</div>
-        <div class="hunt-air"><span>Oxygen</span><b></b></div><meter aria-label="Oxygen remaining" min="0" max="${oxygenCapacity}" low="45" high="90" optimum="${oxygenCapacity}"></meter>
+        <div class="hunt-air"><span>Suit O₂</span><b></b></div><meter aria-label="Oxygen remaining" min="0" max="${oxygenCapacity}" low="45" high="90" optimum="${oxygenCapacity}"></meter>
         <div class="hunt-cargo"></div><div class="hunt-guidance"></div>
         <button class="hunt-action" type="button"></button>
         <button class="hunt-cache" type="button" hidden></button>
@@ -51,18 +62,28 @@ export class HuntHUD {
           <button class="hunt-bearing" type="button">Record bearing <kbd>F</kbd></button>
         </div>
       </div></section>
-      <section class="hunt-station"><div class="hunt-title">Lunar base</div><h2>Field station</h2>
+      <section class="hunt-station"><div class="hunt-station-header"><span class="hunt-title">Lunar survey</span><h2>Field station</h2></div>
         <p class="hunt-report" role="status"></p>
         <section class="hunt-log"><h3>Crew log</h3><p></p></section>
-        <section class="hunt-bench"><h3>Geology bench</h3><p></p>
-          <button class="hunt-assay" type="button">Assay volcanic glass</button></section>
-        <details class="hunt-vault"><summary>Sample vault</summary><ul></ul></details>
+        <details class="hunt-bench" name="station-equipment"><summary>Geology bench</summary><p></p>
+          <button class="hunt-assay" type="button">Assay volcanic glass</button></details>
+        <details class="hunt-vault" name="station-equipment"><summary>Sample vault</summary><ul></ul></details>
         <div class="hunt-packing"><button class="hunt-bottle" type="button"></button>
-          <button class="hunt-launch" type="button">Depart in rover</button></div>
+          <button class="hunt-launch" type="button"><kbd>E</kbd> Depart in rover</button></div>
       </section>`;
     const el = <T extends HTMLElement>(s: string) => this.root.querySelector<T>(s) as T;
+    this.loss = el('.hunt-loss');
+    this.warning = el('.suit-warning');
+    el('.hunt-return').onclick = () => {
+      this.returnRequested = true;
+    };
     this.field = el('.hunt-field');
     this.station = el('.hunt-station');
+    const bench = el<HTMLDetailsElement>('.hunt-bench');
+    const vault = el<HTMLDetailsElement>('.hunt-vault');
+    bench.ontoggle = vault.ontoggle = () => {
+      this.stationFocus = bench.open ? 'bench' : vault.open ? 'vault' : null;
+    };
     this.readout = el('.hunt-cargo');
     this.oxygen = el('meter');
     this.oxygenTime = el('.hunt-air b');
@@ -94,6 +115,7 @@ export class HuntHUD {
       this.bottleRequested = true;
     };
     this.action.onclick = el('.hunt-launch').onclick = () => {
+      unlockAudio();
       this.requested = true;
     };
     document.body.append(this.root);
@@ -106,7 +128,15 @@ export class HuntHUD {
     this.mapButton.setAttribute('aria-label', large ? 'Reduce survey map' : 'Enlarge survey map');
   }
 
+  showLoss() {
+    this.warning.hidden = this.field.hidden = this.station.hidden = true;
+    this.loss.hidden = false;
+    this.loss.querySelector('button')?.focus({ preventScroll: true });
+  }
+
   showBase(mission: Expedition) {
+    this.loss.hidden = this.warning.hidden = true;
+    this.map.draw(mission, mission.base, mission.base, 0);
     this.station.hidden = false;
     this.field.hidden = true;
     const report = this.station.querySelector('.hunt-report');
@@ -164,10 +194,15 @@ export class HuntHUD {
     const seconds = Math.ceil(mission.oxygen);
     this.field.classList.toggle('inside-shelter', inside);
     this.mapButton.hidden = inside;
-    this.title.textContent = inside ? 'Survey shelter' : 'Surface survey';
     this.oxygen.value = seconds;
     this.oxygenTime.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-    this.field.classList.toggle('low-air', seconds <= 45);
+    const danger = Math.max(0, 1 - mission.oxygen / 45);
+    this.warning.hidden = danger <= 0;
+    this.warning.style.opacity = String(0.12 + danger * 0.8);
+    this.warning.style.setProperty('--breath-period', seconds <= 15 ? '1.4s' : '2.8s');
+    this.field.classList.toggle('low-air', danger > 0);
+    this.title.textContent =
+      danger > 0 ? 'Low oxygen' : inside ? 'Survey shelter' : 'Surface survey';
     const bottle = mission.bottlePacked ? ' · Oxygen bottle' : '';
     const hand = mission.hand ? ` · Carrying ${minerals[mission.hand.mineral].name}` : '';
     this.readout.textContent = `Rover cargo  ${mission.cargoUsed}/${cargoCapacity}${bottle}${hand}`;

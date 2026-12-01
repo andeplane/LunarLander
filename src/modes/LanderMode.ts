@@ -57,6 +57,8 @@ export class LanderMode implements GameMode {
   private inputManager: InputManager;
   private chunkManager: ChunkManager;
   private requestRender: () => void;
+  private onCameraCut: () => void;
+  private onMissionChoice: (index: number | null) => void;
   private onExitToMenu: () => void;
   private onPause: () => void;
   private rockConfig: RockGenerationConfig;
@@ -214,6 +216,8 @@ export class LanderMode implements GameMode {
     rockConfig: RockGenerationConfig;
     rockLibrarySize: number;
     requestRender: () => void;
+    onCameraCut: () => void;
+    onMissionChoice: (index: number | null) => void;
     onExitToMenu: () => void;
     onPause: () => void;
     audio: LanderAudio;
@@ -225,6 +229,8 @@ export class LanderMode implements GameMode {
     this.rockConfig = args.rockConfig;
     this.rockLibrarySize = args.rockLibrarySize;
     this.requestRender = args.requestRender;
+    this.onCameraCut = args.onCameraCut;
+    this.onMissionChoice = args.onMissionChoice;
     this.onExitToMenu = args.onExitToMenu;
     this.onPause = args.onPause;
     this.audio = args.audio;
@@ -368,12 +374,12 @@ export class LanderMode implements GameMode {
     }
     if (!this.screens) {
       this.screens = new LanderScreens({
-        onSelectMission: (index) => this.startMission(index),
+        onSelectMission: this.onMissionChoice,
         onSelectMenu: () => this.onExitToMenu(),
         onLaunch: () => this.launch(),
         onRetry: () => this.startMission(this.missionIndex),
-        onNextMission: () => this.startMission(this.missionIndex + 1),
-        onDebriefMenu: () => this.showMissionSelect(),
+        onNextMission: () => this.onMissionChoice(this.missionIndex + 1),
+        onDebriefMenu: () => this.onMissionChoice(null),
       });
     }
     if (!this.touchControls && isTouchDevice()) {
@@ -389,6 +395,11 @@ export class LanderMode implements GameMode {
   }
 
   /** Mission selector: no craft in play, HUD hidden, world stays visible. */
+  openMission(index: number | null): void {
+    if (index !== null) this.startMission(index);
+    else if (this.phase !== 'select') this.showMissionSelect();
+  }
+
   private showMissionSelect(): void {
     if (!this.screens) return;
     this.phase = 'select';
@@ -414,6 +425,7 @@ export class LanderMode implements GameMode {
     // via updateBriefing() polling ensureComponents()
     this.ensureComponents();
 
+    this.onCameraCut();
     this.missionIndex = index;
     this.mission = missionParamsForIndex(index);
     this.phase = 'briefing';
@@ -554,6 +566,7 @@ export class LanderMode implements GameMode {
     this.phase = 'flying';
     // LAUNCH is a click/Enter: the gesture browsers need to start audio
     this.audio.unlock();
+    this.onCameraCut();
     this.body.launch();
   }
 
@@ -658,6 +671,7 @@ export class LanderMode implements GameMode {
     this.phase = 'crashed';
     this.aftermathTime = 0;
     this.audio.crash();
+    this.onCameraCut();
     // Detach the camera: the aftermath is the orbit view, seeded from
     // behind the craft so the wreck sits centre-frame. The orbit camera is
     // terrain-clamped, so a belly/cockpit view never ends up underground.
@@ -707,6 +721,7 @@ export class LanderMode implements GameMode {
 
   private setCameraMode(mode: CameraMode): void {
     if (mode === this.cameraMode) return;
+    this.onCameraCut();
     this.cameraMode = mode;
     if (mode !== 'cockpit') this.usedExternalCam = true;
     if (mode === 'orbit') this.seedOrbitBehindCraft();

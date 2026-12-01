@@ -24,13 +24,14 @@ export class RoverHUD {
       <div class="rover-speed"><strong>0.0</strong> km/h</div>
       <div class="rover-readings"><span>Trip <b>0 m</b></span><span>Heading <b>000°</b></span></div>
     </div>
-    <div class="rover-keys"><kbd>W</kbd><kbd>S</kbd> Drive <kbd>A</kbd><kbd>D</kbd> Steer <kbd>Space</kbd> Brake <span>Drag to orbit</span></div>`;
+    <div class="rover-keys walk-keys"><kbd>W</kbd><kbd>S</kbd> Walk <kbd>A</kbd><kbd>D</kbd> Strafe <span>Click to look · E interacts</span></div>
+    <div class="rover-keys drive-keys"><kbd>W</kbd><kbd>S</kbd> Drive <kbd>A</kbd><kbd>D</kbd> Steer <kbd>Space</kbd> Brake <span>Drag to orbit</span></div>`;
     const q = <T extends HTMLElement>(selector: string) => {
       const el = this.root.querySelector<T>(selector);
       if (!el) throw new Error(`Missing rover control ${selector}`);
       return el;
     };
-    this.lookHint = q('.rover-keys span');
+    this.lookHint = q('.drive-keys span');
     this.speed = q('.rover-speed strong');
     [this.distance, this.heading] = this.root.querySelectorAll<HTMLElement>('.rover-readings b');
     this.status = q('.rover-status');
@@ -74,8 +75,8 @@ export class RoverHUD {
   }
   setWalking(walking: boolean) {
     for (const [pedal, walk, drive] of [
-      ['left', 'Turn L', 'Left'],
-      ['right', 'Turn R', 'Right'],
+      ['left', 'Strafe L', 'Left'],
+      ['right', 'Strafe R', 'Right'],
       ['drive', 'Walk', 'Drive'],
       ['reverse', 'Back', 'Reverse'],
     ]) {
@@ -88,7 +89,9 @@ export class RoverHUD {
   setCamera(cab: boolean, mouseLook: boolean) {
     this.root.classList.toggle('driver-view', cab);
     this.lookHint.hidden = cab && !mouseLook;
-    this.lookHint.textContent = cab ? 'Move mouse to look' : 'Drag to orbit';
+    this.lookHint.textContent = cab
+      ? 'Click to look · Esc releases mouse · C changes view'
+      : 'Drag to orbit';
     this.camera.textContent = cab ? 'Chase view' : 'Driver view';
   }
   update(speed: number, distance: number, bearing: number) {

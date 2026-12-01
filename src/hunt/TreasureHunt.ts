@@ -6,6 +6,8 @@ import { rocksInArea } from '../lander/rockQuery';
 import type { LanderAudio } from '../lander/LanderAudio';
 import type { SunShadows } from '../rendering/SunShadows';
 import { castEnvironmentRay, type RoverBody } from '../rover/RoverBody';
+import type { RoverTrail } from '../rover/RoverTrail';
+import type { DigSite } from '../terrain/Excavations';
 import type { RoverHUD } from '../rover/RoverHUD';
 import type { RoverModel } from '../rover/RoverModel';
 import type { ChunkManager } from '../terrain/ChunkManager';
@@ -43,8 +45,10 @@ export class TreasureHunt {
   private receiverStatus = '';
   private readonly home: Vector3;
   private readonly ground = new Float32Array(4);
-  private readonly look = new Vector3();
-  private readonly goal = new Vector3();
+  private pitch = 0;
+  private readonly stationGaze = new Vector3(-0.05, 1.38, -1.45);
+  private readonly gazeTarget = new Vector3();
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
   private readonly stationColliders: RAPIER.Collider[] = [];
   private readonly sampler;
@@ -58,6 +62,7 @@ export class TreasureHunt {
     private readonly o: HuntOptions,
     private readonly rover: RoverBody,
     private readonly model: RoverModel,
+    private readonly trail: RoverTrail,
     private readonly dashboard: RoverHUD,
     private readonly world: RAPIER.World,
     config: RockGenerationConfig
@@ -81,7 +86,8 @@ export class TreasureHunt {
       'First bearing saved. Drive across that line and take a second reading.',
       'Both bearings are saved. Search where the dashed lines cross.',
     ][this.mission.story.bearings.length];
-    this.field = new FieldModels(x, z, this.surface);
+    this.hud = new HuntHUD(this.sampler.heightAt, () => o.audio.unlock());
+    this.field = new FieldModels(x, z, this.surface, this.hud.map.canvas);
     // Lay out specimens and the hatch against untouched ground before restoring pits.
     this.field.setSites(this.mission, this.sampler.heightAt);
     this.shelter = new ShelterModels(this.mission.landmarks, this.sampler.heightAt);
@@ -114,7 +120,6 @@ export class TreasureHunt {
         )
       );
     }
-    this.hud = new HuntHUD(this.sampler.heightAt);
     dashboard.root.classList.add('hunt-rover');
     this.enterBase();
   }
@@ -158,6 +163,12 @@ export class TreasureHunt {
     this.dashboard.root.classList.toggle('hunt-shelter', this.insideShelter);
   }
 
+  get walking() {
+    return this.mission.phase === 'eva' && !this.insideShelter;
+  }
+  get view() {
+    return this.insideShelter && this.mission.phase !== 'lost' ? 'shelter' : this.mission.phase;
+  }
   get driving() {
     return this.mission.phase === 'drive';
   }
@@ -174,6 +185,7 @@ export class TreasureHunt {
     this.rover.chassis.lockRotations(locked, true);
   }
   private enterBase() {
+    this.dashboard.root.hidden = false;
     this.insideShelter = false;
     this.syncShelter();
     this.park(true);
@@ -184,9 +196,11 @@ export class TreasureHunt {
     this.field.showVault(this.mission);
     this.o.shadows.setMovingCaster(null);
     this.hud.showBase(this.mission);
+    this.stride = this.swing = 0;
     this.field.syncSamples(this.mission, this.model.root);
   }
   private board() {
+    this.o.audio.unlock();
     this.mission.launch();
     this.field.showVault(this.mission);
     this.field.syncSamples(this.mission, this.model.root);
@@ -202,6 +216,7 @@ export class TreasureHunt {
     const p = this.rover.position;
     const boots = this.field.boots;
     this.yaw = bearing;
+    this.pitch = 0;
     const x = p.x - 2 * Math.cos(bearing),
       z = p.z - 2 * Math.sin(bearing);
     boots.position.set(x, this.surface(x, z), z);
@@ -215,20 +230,27 @@ export class TreasureHunt {
     this.o.shadows.setMovingCaster(this.field.boots);
   }
 
-  private walk(dt: number, turn: number, forward: number) {
+  lookBy(dx: number, dy: number) {
+    this.yaw += dx * 0.0025;
+    this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch - dy * 0.0025));
+  }
+
+  private walk(dt: number, strafe: number, forward: number) {
     const boots = this.field.boots;
-    this.yaw -= turn * 2.2 * dt;
     boots.rotation.y = -this.yaw;
     this.swing = Math.max(0, this.swing - dt / 0.55);
-    if (forward && !this.swing) {
-      const step = Math.min(dt, 0.12) * forward * 2.35;
-      const dx = Math.sin(this.yaw),
-        dz = -Math.cos(this.yaw);
+    const magnitude = Math.hypot(forward, strafe);
+    if (magnitude && !this.swing) {
+      const step = Math.min(dt, 0.12) * 2.35;
+      const sin = Math.sin(this.yaw),
+        cos = Math.cos(this.yaw);
+      const dx = (sin * forward + cos * strafe) / magnitude;
+      const dz = (-cos * forward + sin * strafe) / magnitude;
       const x = boots.position.x + dx * step,
         z = boots.position.z + dz * step;
       this.ray.origin = { x: boots.position.x, y: boots.position.y + 0.65, z: boots.position.z };
-      this.ray.dir = { x: dx * Math.sign(step), y: 0, z: dz * Math.sign(step) };
-      const clear = !castEnvironmentRay(this.world, this.ray, Math.abs(step) + 0.22, this.rover);
+      this.ray.dir = { x: dx, y: 0, z: dz };
+      const clear = !castEnvironmentRay(this.world, this.ray, step + 0.22, this.rover);
       if (
         clear &&
         distance({ x, z }, this.rover.position) > 1.45 &&
@@ -239,10 +261,10 @@ export class TreasureHunt {
       }
     }
     boots.position.y = this.surface(boots.position.x, boots.position.z);
-    this.field.animate(this.stride, !!forward, this.swing);
+    this.field.animate(this.stride, !!magnitude, this.swing);
   }
 
-  update(dt: number, bearing: number, forward: number, turn: number) {
+  update(dt: number, bearing: number, forward: number, strafe: number) {
     const { mission, rover, hud } = this;
     const used = this.o.input.isKeyJustPressed('e') || hud.requested;
     hud.requested = false;
@@ -251,9 +273,19 @@ export class TreasureHunt {
     const assay = hud.assayRequested;
     const bottle = hud.bottleRequested;
     hud.cacheRequested = hud.bearingRequested = hud.assayRequested = hud.bottleRequested = false;
+    if (mission.phase === 'lost') {
+      if (hud.returnRequested) {
+        hud.returnRequested = false;
+        mission.returnToStation();
+        rover.reset(this.home);
+        this.enterBase();
+      }
+      return;
+    }
     if (!(this.insideShelter && mission.story.cacheInstalled) && mission.tick(dt)) {
-      rover.reset(this.home);
-      this.enterBase();
+      this.park(true);
+      this.dashboard.root.hidden = true;
+      hud.showLoss();
       return;
     }
     if (mission.phase === 'base') {
@@ -262,6 +294,7 @@ export class TreasureHunt {
         if (bottle) mission.toggleBottle();
         this.field.syncSamples(mission, this.model.root);
         this.hud.showBase(mission);
+        this.field.showVault(mission);
         return;
       }
       if (
@@ -270,7 +303,7 @@ export class TreasureHunt {
       ) {
         if (mission.sites.every((site) => site.mineral === 'glass' || site.location === 'base')) {
           for (const site of mission.sites)
-            if (site.mineral !== 'glass' && site.strokes) this.o.chunks.setExcavationDepth(site, 0);
+            if (site.mineral !== 'glass' && site.strokes) this.excavate(site, 0);
           mission.refreshSurvey(this.ordinarySurvey(Math.random() * 2 * Math.PI));
           this.field.setSites(mission, (x, z) => this.sampler.heightAt(x, z));
         }
@@ -292,7 +325,7 @@ export class TreasureHunt {
       }
     }
     if (this.o.input.isKeyJustPressed('m') && !this.insideShelter) hud.toggleMap();
-    if (mission.phase === 'eva' && !this.insideShelter) this.walk(dt, turn, forward);
+    if (mission.phase === 'eva' && !this.insideShelter) this.walk(dt, strafe, forward);
     this.refresh -= dt;
     if (this.refresh > 0 && !used && !takeBearing && !cacheAction) return;
     this.refresh = 0.1;
@@ -361,8 +394,7 @@ export class TreasureHunt {
     if (part) {
       if (used && !this.swing && m.digStory(part, boots)) {
         const point = m.landmarks[part];
-        this.yaw = Math.atan2(point.x - boots.x, boots.z - point.z);
-        this.o.chunks.setExcavationDepth(point, m.story[`${part}Strokes`] * 0.32);
+        this.excavate(point, m.story[`${part}Strokes`] * 0.32);
         this.swing = 1;
         this.syncShelter();
       }
@@ -429,13 +461,11 @@ export class TreasureHunt {
             : `Excavating signal ${mission.sites.indexOf(site) + 1} · ${site.strokes}/${uncoverStrokes}`;
         action = exposed ? 'Pick up sample' : 'Dig';
         if (used && !this.swing) {
-          this.yaw = Math.atan2(site.x - boots.x, boots.z - site.z);
-          this.field.boots.rotation.y = -this.yaw;
           const cut = mission.workSite(boots, car);
           if (cut) {
             if (cut.strokes === 1)
               this.field.burySample(mission.sites.indexOf(cut), this.surface(cut.x, cut.z));
-            this.o.chunks.setExcavationDepth(cut, cut.strokes * 0.32);
+            this.excavate(cut, cut.strokes * 0.32);
             this.swing = 1;
           }
         }
@@ -445,7 +475,7 @@ export class TreasureHunt {
             ? 'Cargo full. Drive back to base B.'
             : site
               ? 'Park the rover within 14 m of this signal.'
-              : 'Walk to a numbered survey stake. W/S walk · A/D turn.';
+              : 'Walk to a numbered survey stake.';
         if (atCar) {
           action = 'Board rover';
           if (used) this.board();
@@ -460,24 +490,32 @@ export class TreasureHunt {
   }
 
   updateCamera(dt: number) {
+    if (this.mission.phase === 'lost') return;
     const cam = this.o.camera;
     if (this.insideShelter) {
       this.shelter.setInteriorCamera(cam);
     } else if (this.mission.phase === 'base') {
       const { x, y, z } = this.field.habitat.position;
-      cam.position.set(x + 0.05, y + 1.58, z + 1.45);
-      cam.lookAt(x + 0.05, y + 1.45, z - 1.3);
+      cam.position.set(x - 0.85, y + 1.54, z + 0.9);
+      const focus = this.hud.stationFocus;
+      if (focus === 'bench') this.gazeTarget.set(-0.73, 0.92, -1.06);
+      else if (focus === 'vault') this.gazeTarget.set(0.98, 1.4, -1.2);
+      else this.gazeTarget.set(-0.05, 1.38, -1.45);
+      this.stationGaze.lerp(
+        this.gazeTarget,
+        this.reducedMotion.matches ? 1 : 1 - Math.exp(-6 * dt)
+      );
+      cam.lookAt(x + this.stationGaze.x, y + this.stationGaze.y, z + this.stationGaze.z);
     } else {
-      this.look.copy(this.field.boots.position);
-      this.look.y += 1;
-      this.goal.copy(this.look);
-      this.goal.x -= Math.sin(this.yaw) * 3.7;
-      this.goal.z += Math.cos(this.yaw) * 3.7;
-      this.goal.y += 1.55;
-      cam.position.lerp(this.goal, 1 - Math.exp(-9 * dt));
-      cam.position.y = Math.max(cam.position.y, this.surface(cam.position.x, cam.position.z) + 0.3);
-      cam.lookAt(this.look);
+      cam.position.copy(this.field.boots.position);
+      cam.position.y += 1.63;
+      cam.rotation.set(this.pitch, -this.yaw, 0, 'YXZ');
     }
+  }
+
+  private excavate(site: DigSite, cut: number) {
+    const radius = this.o.chunks.setExcavationDepth(site, cut);
+    this.trail.erase(site, radius);
   }
   private clearPits() {
     for (const site of this.mission.sites)

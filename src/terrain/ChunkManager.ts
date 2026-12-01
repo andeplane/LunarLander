@@ -2,7 +2,7 @@ import { ROCK_HIDDEN_PX, ROCK_PREFETCH_PX } from '../environment/rockScreenLod';
 import { PebbleSurface, type PebbleGroundSampler } from './PebbleSurface';
 import type { SunShadowUniforms } from '../rendering/SunShadows';
 import { type Scene, Vector3, type Camera, type PerspectiveCamera, type InstancedMesh, MeshBasicMaterial, Color } from 'three';
-import { Excavations, type DigSite } from './Excavations';
+import { EXCAVATION_RADIUS, Excavations, type DigSite } from './Excavations';
 import { Chunk } from './Chunk';
 import type { TerrainGenerator } from './TerrainGenerator';
 import type { RockManager } from '../environment/RockManager';
@@ -178,7 +178,8 @@ export class ChunkManager {
     this.collisionLodLevel = this.findCollisionLodLevel(32);
   }
 
-  setExcavationDepth(site: DigSite, cut: number): void {
+  setExcavationDepth(site: DigSite, cut: number): number {
+    let cellDiagonal = 0;
     if (cut > 0) this.excavations.depths.set(site, cut);
     else this.excavations.depths.delete(site);
     const { chunkWidth, chunkDepth, lodLevels } = this.config;
@@ -189,11 +190,14 @@ export class ChunkManager {
         const mesh = chunk.getTerrainMesh(level);
         if (mesh) this.excavations.apply(mesh.geometry, lodLevels[level], x, z, chunkWidth, chunkDepth, site, cut);
       }
+      const resolution = lodLevels[chunk.currentLodLevel];
+      if (resolution) cellDiagonal = Math.max(cellDiagonal, Math.hypot(chunkWidth, chunkDepth) / resolution);
       chunk.excavationRevision++;
     }
     this.terrainRevision++;
     this.pebbleGroundRevision++;
     this.requestRender();
+    return EXCAVATION_RADIUS + cellDiagonal;
   }
 
   /**

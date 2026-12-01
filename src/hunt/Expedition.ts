@@ -44,7 +44,7 @@ export function survey(
 }
 
 export class Expedition {
-  phase: 'base' | 'drive' | 'eva' = 'base';
+  phase: 'base' | 'drive' | 'eva' | 'lost' = 'base';
   oxygen = oxygenCapacity;
   report = 'Drive to a survey signal. Step out, dig, and bring the sample back in your rover.';
   bottlePacked = false;
@@ -236,19 +236,23 @@ export class Expedition {
   }
 
   tick(seconds: number) {
-    if (this.phase === 'base') return false;
+    if (this.phase === 'base' || this.phase === 'lost') return false;
     this.oxygen = Math.max(0, this.oxygen - seconds);
     if (this.oxygen > 0) return false;
     for (const site of this.sites) {
       if (site.location !== 'base') site.location = 'ground';
     }
-    this.phase = 'base';
-    this.oxygen = oxygenCapacity;
+    this.phase = 'lost';
     this.bottlePacked = false;
     this.save();
-    this.report =
-      'Oxygen depleted. Rescue returned you to base. Unsecured samples remain at their dig sites.';
     return true;
+  }
+
+  returnToStation() {
+    if (this.phase !== 'lost') return;
+    this.phase = 'base';
+    this.oxygen = oxygenCapacity;
+    this.report = 'Suit oxygen replenished. Unsecured samples remain at their dig sites.';
   }
 
   dock(rover: DigSite) {

@@ -167,7 +167,7 @@ export class InputManager {
    * touch capability alone must not disable mouse look, so hybrid devices
    * (touchscreen laptops) still get pointer lock.
    */
-  requestPointerLock(): void {
+  requestPointerLock(element: HTMLElement = document.body): void {
     if (hasCoarsePrimaryPointer()) {
       return;
     }
@@ -175,7 +175,7 @@ export class InputManager {
     // after Esc, without user activation, or in headless/sandboxed
     // contexts. Losing mouse look for one click is fine; crashing isn't.
     try {
-      const result = document.body.requestPointerLock() as unknown;
+      const result = element.requestPointerLock() as unknown;
       if (result instanceof Promise) {
         result.catch(() => {});
       }

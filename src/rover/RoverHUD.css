@@ -132,3 +132,10 @@
     max-width: 250px;
   }
 }
+
+.rover-hud .walk-keys {
+  display: none;
+}
+.hunt-eva:not(.hunt-shelter, .has-touch) .walk-keys {
+  display: block;
+}

@@ -59,7 +59,12 @@ describe('lunar sample recovery', () => {
     sites[2].location = 'hand';
     mission.collection.diamond = 1;
     expect(mission.tick(oxygenCapacity)).toBe(true);
+    expect(mission.phase).toBe('lost');
+    expect(mission.tick(30)).toBe(false);
+    expect(mission.oxygen).toBe(0);
+    mission.returnToStation();
     expect(mission.phase).toBe('base');
+    expect(mission.oxygen).toBe(oxygenCapacity);
     expect(sites.map((site) => site.location)).toEqual(['base', 'ground', 'ground']);
     expect(mission.collection.diamond).toBe(1);
   });
@@ -192,6 +197,7 @@ describe('the lost expedition valley', () => {
     mission.toggleBottle();
     mission.launch();
     mission.tick(oxygenCapacity);
+    mission.returnToStation();
     expect(mission.bottlePacked).toBe(false);
     expect(mission.story.visited).toBe(true);
     expect(mission.toggleBottle()).toBe(true);

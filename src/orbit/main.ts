@@ -16,6 +16,7 @@ import { Navball } from './Navball';
 import { RotationControls } from './RotationControls';
 import { OrbitView } from './OrbitView';
 import './orbit.css';
+import { revealScene } from '../ui/sceneTransition';
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -89,6 +90,7 @@ function arrestSpin() {
 }
 
 function chooseView(next: typeof camera) {
+  if (camera !== next) revealScene(canvas);
   camera = next;
   for (const button of viewButtons)
     button.setAttribute('aria-pressed', String(button.dataset.view === next));
@@ -163,6 +165,7 @@ function pause() {
   updateOverlay();
 }
 function restart() {
+  revealScene(canvas);
   state = launch();
   controls = { attitude: 'retrograde', lever: 0 };
   paused = false;

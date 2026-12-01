@@ -143,9 +143,11 @@ Based on Rüsch et al. 2024 lunar rock distribution research:
 
 Open **Settings** from the main menu or press **Esc** during play. General controls rover cockpit mouse look, Video adjusts ground texture detail, rock bump strength, rover shadow quality and 3D render scale, and Audio mutes lander sound. Choose **Continue** to resume where you paused.
 
+The address bar follows the selected game and lander mission. For example, bookmark `#hunt` to open the field station or `#lander/1` to open the first mission briefing. Back and Forward revisit these choices.
+
 ### Drive the Rover
 
-Use **W/S** to drive forward or reverse, **A/D** to steer and **Space** to brake. The arrow keys also work. Press **C** to switch between chase and driver views. Drag to orbit in chase view. In driver view, move the mouse to look up to 15° left, right, up or down. Move it back to the center to look ahead. Press **R** to recover upright nearby and **Esc** to pause. Touch devices have separate steering and pedal buttons.
+Use **W/S** to drive forward or reverse, **A/D** to steer and **Space** to brake. The arrow keys also work. You start in the driver’s seat. Click the scene to capture the mouse and look around, or drag on a touchscreen. Press **C** for chase view and drag to orbit. Press **R** to recover upright nearby and **Esc** to pause. Touch devices have separate steering and pedal buttons.
 
 The original articulated model uses Apollo wheelbase, track and tire dimensions. Four driven wheels, counter-steering axles and independent spring-damper suspension act on a loaded rigid chassis in lunar gravity. The model includes a suited driver, wire wheels, thermal blankets and a working instrument panel. ImageGen supplied the cloth, foil, fender and alloy surface textures. [NASA Apollo 17 press kit](https://www.nasa.gov/wp-content/uploads/static/apollo50th/pdf/A17_PressKit.pdf)
 
@@ -165,7 +167,7 @@ Orbital lunar albedo comes from NASA’s Scientific Visualization Studio, Ernie 
 
 Leave the field station with three minutes of oxygen and room for three specimens. Follow a numbered signal on the north-up relief map. Click the map or press **M** to enlarge it. Park within 14 m of the signal, brake, and use **E** or the on-screen action button to step out.
 
-Walk with **W/S** and turn with **A/D**. Approach the survey stake, dig until you uncover a sample, then pick it up and carry it to the rover. Board after loading and drive to **B** to refill oxygen and archive your cargo. The vault tracks monazite, xenotime, native gold, and diamonds across visits in the same browser. Running out of oxygen triggers a rescue and leaves unsecured samples at their sites.
+On foot, **W/S** move forward and back, **A/D** strafe, and the mouse controls your view. Approach the survey stake, dig until you uncover a sample, then pick it up and carry it to the rover. Board after loading and drive to **B** to refill oxygen and archive your cargo. The vault tracks monazite, xenotime, native gold, and diamonds across visits in the same browser. The edges of your visor pulse red as oxygen runs low. When it runs out, choose **Return to field station** to respawn. Unsecured samples remain at their sites.
 
 The rover receiver picks up an older expedition’s radio. Record a bearing with **F** or the receiver button, drive sideways across the line, and take a second reading. Search their intersection for physical clues. The map, excavation cuts, shelter repairs, and archived samples persist in this browser. Resuming a session puts you at home with unsecured finds back at their dig sites.
 

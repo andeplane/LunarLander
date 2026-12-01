@@ -532,3 +532,8 @@ kbd {
     0.62rem ui-monospace,
     monospace;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  #overlay:not([hidden]) { animation: orbit-overlay-arrival 320ms ease-out both; }
+  @keyframes orbit-overlay-arrival { from { opacity: 0; } }
+}

@@ -97,6 +97,23 @@ export class RoverTrail {
     this.root.add(this.tracks, this.grains);
   }
 
+  // Digging removes the marked soil. Erase any stamp whose footprint can
+  // overlap an edited triangle, including long stamps crossing the pit lip.
+  erase(site: { x: number; z: number }, radius: number) {
+    const matrix = this.basis;
+    for (let i = 0; i < this.tracks.count; i++) {
+      this.tracks.getMatrixAt(i, matrix);
+      const m = matrix.elements;
+      const halfDiagonal = Math.hypot(m[0], m[1], m[2], m[8], m[9], m[10]) / 2;
+      if (Math.hypot(m[12] - site.x, m[14] - site.z) > radius + halfDiagonal) continue;
+      this.tracks.setMatrixAt(i, matrix.makeScale(0, 0, 0));
+      this.tracks.instanceMatrix.needsUpdate = true;
+    }
+    for (const last of this.last) {
+      if (Math.hypot(last.x - site.x, last.z - site.z) <= radius) last.x = NaN;
+    }
+  }
+
   update(b: RoverBody) {
     const dt = b.elapsed - this.clock;
     this.clock = b.elapsed;

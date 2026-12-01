@@ -1,5 +1,7 @@
 import {
   BoxGeometry,
+  CanvasTexture,
+  Color,
   type BufferGeometry,
   CylinderGeometry,
   Group,
@@ -8,6 +10,10 @@ import {
   MeshStandardMaterial,
   type Object3D,
   OctahedronGeometry,
+  PlaneGeometry,
+  PointLight,
+  SRGBColorSpace,
+  TextureLoader,
   SphereGeometry,
 } from 'three';
 import { LANDER_CONFIG } from '../lander/config';
@@ -32,6 +38,7 @@ export class FieldModels {
     diamond: new OctahedronGeometry(0.21),
     glass: new IcosahedronGeometry(0.18, 1).scale(1.23, 0.64, 0.85),
   };
+  private readonly chart: CanvasTexture;
   private readonly displaySamples = new Map<Mineral, Mesh>();
   private readonly signals = new Group();
   private readonly samples: Mesh[] = [];
@@ -82,7 +89,15 @@ export class FieldModels {
     return mesh;
   }
 
-  constructor(baseX: number, baseZ: number, height: (x: number, z: number) => number) {
+  constructor(
+    baseX: number,
+    baseZ: number,
+    height: (x: number, z: number) => number,
+    chart: HTMLCanvasElement
+  ) {
+    this.chart = new CanvasTexture(chart);
+    this.chart.colorSpace = SRGBColorSpace;
+    this.resources.add(this.chart);
     this.root.add(this.boots, this.lander.group, this.habitat, this.signals);
     this.lander.setExteriorVisible(true);
     this.lander.group.position.set(
@@ -90,7 +105,12 @@ export class FieldModels {
       height(baseX - 8, baseZ) + LANDER_CONFIG.gearHeight,
       baseZ
     );
-    this.habitat.position.set(baseX - 6, height(baseX - 6, baseZ + 8), baseZ + 8);
+    const hx = baseX - 6,
+      hz = baseZ + 8;
+    let floor = height(hx, hz);
+    for (const dx of [-1.95, 0, 1.95])
+      for (const dz of [-1.9, 0, 1.9]) floor = Math.max(floor, height(hx + dx, hz + dz));
+    this.habitat.position.set(hx, floor + 0.04, hz);
     const white = 0xd5d2c5,
       dark = 0x524e49,
       red = 0xad422c;
@@ -119,6 +139,10 @@ export class FieldModels {
     this.box(this.boots, dark, 0, 1.23, -0.18, 0.27, 0.15, 0.08);
     this.oval(this.boots, white, 0, 1.63, 0, 0.239, 0.25, 0.225);
     this.oval(this.boots, 0x77552a, 0, 1.63, -0.125, 0.21, 0.177, 0.145);
+    // Keep the helmet and backpack out of the eye camera. The arms and spade stay visible.
+    this.boots.traverse((part) => {
+      if (part instanceof Mesh) part.layers.disable(0);
+    });
     this.legs.forEach((leg, i) => {
       const x = i ? 0.145 : -0.145;
       this.boots.add(leg);
@@ -144,9 +168,10 @@ export class FieldModels {
   }
   private buildVault() {
     this.habitat.add(this.interior);
-    const lining = 0xa3afa9,
-      steel = 0x354247,
-      trim = 0x73827e;
+    const lining = 0x66655e,
+      steel = 0x252d32,
+      trim = 0x515953;
+    const room = this.interior;
     // Leave an observation window in the forward bulkhead, looking toward the LM.
     this.box(this.interior, lining, 0, 0.45, -1.55, 3.85, 0.9, 0.12);
     this.box(this.interior, lining, 0, 2.41, -1.55, 3.85, 0.55, 0.12);
@@ -178,17 +203,124 @@ export class FieldModels {
       const sample = this.part(this.interior, this.specimens[key], 0xffffff, x, y + 0.205, -1.18);
       sample.material.color.set(minerals[key].color);
       this.displaySamples.set(key, sample);
+      if (key !== 'glass')
+        this.placard(minerals[key].name.toUpperCase(), x, y - 0.03, -0.967, 0.62);
     });
-    this.interior.traverse((part) => {
-      if (part instanceof Mesh) {
-        part.material.emissive.copy(part.material.color);
-        part.material.emissiveIntensity = 0.43;
-      }
+    // A recessed instrument rail, worktop, light strips and an illuminated
+    // sample rack give the eye a sense of scale inside the pressure shell.
+    this.box(room, steel, -0.73, 0.77, -1.13, 1.96, 0.16, 0.7);
+    this.box(room, trim, -0.73, 0.87, -1.06, 1.96, 0.05, 0.62);
+    for (const x of [-1.36, -0.75, -0.14]) {
+      this.box(room, steel, x, 0.53, -1.17, 0.57, 0.29, 0.36);
+      this.box(room, trim, x, 0.59, -0.97, 0.19, 0.032, 0.045);
+    }
+    for (const y of [0.96, 2.06]) {
+      this.box(room, 0x172123, -0.73, y, -1.47, 1.71, 0.025, 0.07);
+    }
+    for (const x of [-1.42, 1.44]) {
+      this.box(room, steel, x, 2.49, -0.1, 0.14, 0.09, 2.7);
+      const strip = this.box(room, 0xffe4ba, x, 2.437, -0.1, 0.075, 0.018, 2.62);
+      strip.material.emissive.setHex(0xffdfab);
+      strip.material.emissiveIntensity = 1.8;
+    }
+    for (const y of [0.31, 2.32]) {
+      const pipe = this.part(room, new CylinderGeometry(0.032, 0.032, 3.55, 12), trim, 0, y, -1.41);
+      pipe.rotation.z = Math.PI / 2;
+    }
+    for (const y of [1.38, 2.05]) {
+      const strip = this.box(room, 0xadcfcb, 0.98, y, -1.01, 1.48, 0.018, 0.024);
+      strip.material.emissive.setHex(0xa4dbd9);
+      strip.material.emissiveIntensity = 1.05;
+    }
+    // A wall-mounted chart repeats the real mission map at the planning desk.
+    const chartPanel = new Group();
+    chartPanel.rotation.y = -1.18;
+    chartPanel.position.set(1.73, 1.56, -0.72);
+    room.add(chartPanel);
+    this.box(chartPanel, steel, 0, 0, 0, 0.96, 1.01, 0.12);
+    const display = this.part(chartPanel, new PlaneGeometry(0.84, 0.84), 0xffffff, 0, 0.035, 0.064);
+    display.material.map = display.material.emissiveMap = this.chart;
+    display.material.emissive.setHex(0xbbddcf);
+    for (let i = 0; i < 3; i++) {
+      this.box(
+        chartPanel,
+        i === 0 ? 0xa2c7a2 : trim,
+        -0.37 + 0.09 * i,
+        -0.435,
+        0.066,
+        0.05,
+        0.018,
+        0.012
+      );
+    }
+
+    // Specimen tins on the bench give the work surface a human scale.
+    for (const [x, z] of [
+      [-1.36, -1.17],
+      [-1.17, -1.27],
+    ]) {
+      this.part(room, new CylinderGeometry(0.085, 0.085, 0.18, 20), 0xcbc6b4, x, 0.99, z);
+      this.part(room, new CylinderGeometry(0.091, 0.091, 0.035, 20), 0x98652e, x, 1.093, z);
+    }
+    this.placard('SAMPLE VAULT', 0.98, 2.16, -0.96, 1.38);
+    this.placard('GEOLOGY BENCH', -0.73, 0.77, -0.772, 0.94);
+
+    const loader = new TextureLoader();
+    const fabric = loader.load(new URL('../rover/textures/beta-cloth.webp', import.meta.url).href);
+    const alloy = loader.load(new URL('../rover/textures/alloy.webp', import.meta.url).href);
+    for (const map of [fabric, alloy]) {
+      map.colorSpace = SRGBColorSpace;
+      this.resources.add(map);
+    }
+    const wallColor = new Color(lining);
+    room.traverse((part) => {
+      if (!(part instanceof Mesh) || part.material.map || part.material.emissiveIntensity > 1)
+        return;
+      const mat = part.material;
+      mat.map = mat.color.equals(wallColor) ? fabric : alloy;
+      mat.bumpMap = mat.map;
+      mat.bumpScale = 0.0015;
+      mat.emissive.copy(mat.color);
+      mat.emissiveIntensity = 0.09;
     });
+    const workLight = new PointLight(0xffe8c9, 5, 4);
+    workLight.position.set(-1.13, 2.38, -0.5);
+    const shelfLight = new PointLight(0xbde3e8, 1.2, 3);
+    shelfLight.position.set(0.94, 1.93, -0.79);
+    room.add(workLight, shelfLight);
+  }
+
+  private placard(label: string, x: number, y: number, z: number, width: number) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 768;
+    canvas.height = 72;
+    const g = canvas.getContext('2d');
+    if (!g) return;
+    g.fillStyle = '#1c2426';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.fillStyle = '#dda653';
+    g.fillRect(18, 13, 9, 46);
+    g.fillStyle = '#e9e7d5';
+    g.font = 'bold 36px monospace';
+    g.fillText(label, 48, 49);
+    const map = new CanvasTexture(canvas);
+    map.colorSpace = SRGBColorSpace;
+    this.resources.add(map);
+    const mesh = this.part(
+      this.interior,
+      new PlaneGeometry(width, (width * 72) / 768),
+      0xffffff,
+      x,
+      y,
+      z
+    );
+    mesh.material.map = mesh.material.emissiveMap = map;
+    mesh.material.emissive.setHex(0x777777);
   }
   showVault(mission: Expedition) {
     this.interior.visible = mission.phase === 'base';
     this.shell.visible = !this.interior.visible;
+    if (this.interior.visible) this.chart.needsUpdate = true;
     for (const [key, mesh] of this.displaySamples) mesh.visible = mission.collection[key] > 0;
   }
   setSites(mission: Expedition, height: (x: number, z: number) => number) {

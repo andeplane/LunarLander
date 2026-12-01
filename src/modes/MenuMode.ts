@@ -11,10 +11,6 @@ export class MenuMode implements GameMode {
   private camera: PerspectiveCamera;
   private overlay: HTMLDivElement | null = null;
   private onSettings: () => void;
-  private onSelectExplore: () => void;
-  private onSelectRover: () => void;
-  private onSelectHunt: () => void;
-  private onSelectLander: () => void;
   private getSurfaceLabHref?: () => string;
   private requestRender: () => void;
 
@@ -27,20 +23,12 @@ export class MenuMode implements GameMode {
     camera: PerspectiveCamera,
     callbacks: {
       onSettings: () => void;
-      onSelectExplore: () => void;
-      onSelectRover: () => void;
-      onSelectHunt: () => void;
-      onSelectLander: () => void;
       getSurfaceLabHref?: () => string;
       requestRender: () => void;
     }
   ) {
     this.camera = camera;
     this.onSettings = callbacks.onSettings;
-    this.onSelectExplore = callbacks.onSelectExplore;
-    this.onSelectRover = callbacks.onSelectRover;
-    this.onSelectHunt = callbacks.onSelectHunt;
-    this.onSelectLander = callbacks.onSelectLander;
     this.getSurfaceLabHref = callbacks.getSurfaceLabHref;
     this.requestRender = callbacks.requestRender;
   }
@@ -82,25 +70,25 @@ export class MenuMode implements GameMode {
     const buttons = document.createElement('div');
     buttons.className = 'menu-buttons';
 
-    const exploreBtn = document.createElement('button');
+    const exploreBtn = document.createElement('a');
+    exploreBtn.href = '#explore';
     exploreBtn.className = 'menu-button';
     exploreBtn.innerHTML = '<span class="menu-button-name">Explore</span><span class="menu-button-desc">Free flight over the lunar surface</span>';
-    exploreBtn.addEventListener('click', () => this.onSelectExplore());
 
-    const landerBtn = document.createElement('button');
+    const landerBtn = document.createElement('a');
+    landerBtn.href = '#lander';
     landerBtn.className = 'menu-button';
     landerBtn.innerHTML = '<span class="menu-button-name">Fly the Lander</span><span class="menu-button-desc">Land on the Moon — from inside the cockpit</span>';
-    landerBtn.addEventListener('click', () => this.onSelectLander());
 
-    const roverBtn = document.createElement('button');
+    const roverBtn = document.createElement('a');
+    roverBtn.href = '#rover';
     roverBtn.className = 'menu-button';
     roverBtn.innerHTML = '<span class="menu-button-name">Drive the Rover</span><span class="menu-button-desc">Cross the lunar surface in the Apollo LRV</span>';
-    roverBtn.addEventListener('click', this.onSelectRover);
 
-    const huntBtn = document.createElement('button');
+    const huntBtn = document.createElement('a');
+    huntBtn.href = '#hunt';
     huntBtn.className = 'menu-button';
     huntBtn.innerHTML = '<span class="menu-button-name">Lunar Treasure Hunt</span><span class="menu-button-desc">Track a lost expedition and prospect for minerals</span>';
-    huntBtn.addEventListener('click', this.onSelectHunt);
 
     const settings = document.createElement('button');
     settings.className = 'menu-settings';

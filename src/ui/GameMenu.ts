@@ -59,6 +59,13 @@ export class GameMenu {
     return element;
   }
 
+  closeForNavigation(): void {
+    if (!this.dialog.open) return;
+    this.dialog.close();
+    this.fromGame = false;
+    this.actions.setPaused(false);
+  }
+
   pause(): void {
     if (this.dialog.open || !this.actions.canPause()) return;
     this.fromGame = true;
