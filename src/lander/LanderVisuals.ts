@@ -33,7 +33,7 @@ export class LanderVisuals {
   private readonly disposables: Array<{ dispose(): void }> = [];
   private disposed = false;
 
-  constructor(modelUrl = `${import.meta.env.BASE_URL}models/apollo-lm.glb`) {
+  constructor(modelUrl = `${import.meta.env.BASE_URL}models/apollo-lm.glb`, includeCockpit = true) {
     const cfg = LANDER_CONFIG;
 
     // Feet at the collider gear height; model +Z faces the hatch, our
@@ -44,7 +44,7 @@ export class LanderVisuals {
     this.group.add(this.exterior);
     this.loadModel(modelUrl);
 
-    this.buildCockpit();
+    if (includeCockpit) this.buildCockpit();
   }
 
   /** Only external (orbit/aftermath) cameras show the exterior model. */

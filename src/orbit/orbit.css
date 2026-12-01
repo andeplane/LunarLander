@@ -1,0 +1,534 @@
+:root {
+  font-family: Inter, system-ui, sans-serif;
+  color: #e2e6e5;
+  background: #07090c;
+  color-scheme: dark;
+  --line: #343e44;
+  --amber: #edbe77;
+  --muted: #a6afb2;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+select,
+input {
+  font: inherit;
+}
+button,
+select,
+.home {
+  color: inherit;
+  background: #1b2429;
+  border: 1px solid #424c52;
+  border-radius: 4px;
+  cursor: pointer;
+}
+button,
+select {
+  padding: 0.52rem 0.66rem;
+  font-size: 0.81rem;
+}
+button:hover,
+.home:hover {
+  background: #303b42;
+}
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+button[aria-pressed="true"] {
+  color: #161a1c;
+  background: var(--amber);
+  border-color: var(--amber);
+}
+.console {
+  min-height: 100svh;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) clamp(14.6rem, 22vw, 19.6rem);
+  height: 100dvh;
+}
+header,
+footer {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  padding: clamp(0.65rem, 1.6vw, 1.25rem);
+  gap: 1.2rem;
+  background: #12181c;
+}
+header {
+  border-bottom: 1px solid var(--line);
+}
+.home {
+  padding: 0.45rem 0.65rem;
+  text-decoration: none;
+  font-size: 0.8rem;
+}
+header h1 {
+  font-size: clamp(1.05rem, 2.1vw, 1.55rem);
+  font-weight: 560;
+  line-height: 1;
+  margin: 0;
+  letter-spacing: -0.04em;
+}
+.clock {
+  margin-left: auto;
+  display: flex;
+  gap: 0.7rem;
+  align-items: baseline;
+}
+.clock span,
+dt,
+.fuel-label,
+.lever-label,
+.timing label {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.clock output,
+dd,
+.fuel-label output,
+.lever-label output,
+#warp-limit {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.viewport {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  background: #030507;
+}
+#orbit-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.view-switch {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #0c1218df;
+}
+.view-switch button {
+  border: none;
+}
+#legend {
+  position: absolute;
+  bottom: 0.9rem;
+  left: 1.1rem;
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  background: #080e14b8;
+  border-radius: 3px;
+  padding: 0.3rem 0.4rem;
+  font:
+    0.72rem ui-monospace,
+    monospace;
+  color: #d3dcdf;
+  pointer-events: none;
+}
+#legend i {
+  margin-left: 0.4rem;
+}
+.track {
+  width: 1.15rem;
+  height: 2px;
+  background: #75ded2;
+}
+.apse,
+.impact {
+  width: 0.45rem;
+  height: 0.45rem;
+  transform: rotate(45deg);
+  border: 1px solid #bce7de;
+}
+.impact {
+  border-color: #ffaa74;
+  background: #ffaa74;
+}
+aside {
+  background: linear-gradient(120deg, #192026, #10171b);
+  border-left: 1px solid var(--line);
+  overflow: auto;
+  padding: 0.25rem clamp(0.7rem, 1.5vw, 1.35rem);
+}
+aside section {
+  padding: 0.95rem 0;
+  border-bottom: 1px solid var(--line);
+}
+aside section:last-child {
+  border: 0;
+}
+aside h2 {
+  font-size: 0.78rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin: 0 0 0.75rem;
+  color: #d4dadb;
+}
+dl {
+  margin: 0;
+  display: grid;
+  gap: 0.38rem;
+}
+dl div,
+.fuel-label,
+.lever-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+dd {
+  margin: 0;
+  font-size: 0.88rem;
+  white-space: nowrap;
+}
+meter,
+input[type="range"] {
+  display: block;
+  width: 100%;
+  accent-color: var(--amber);
+}
+meter {
+  height: 0.85rem;
+  margin: 0.08rem 0 0.65rem;
+}
+input[type="range"] {
+  margin: 0.35rem 0 0.6rem;
+  cursor: pointer;
+}
+.pair,
+.attitudes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+footer {
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+}
+.guidance {
+  display: grid;
+  gap: 0.16rem;
+  line-height: 1.4;
+}
+.guidance strong {
+  color: var(--amber);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.guidance span {
+  font-size: 0.82rem;
+  color: #c3cbcd;
+}
+.timing {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+#warp-limit {
+  font-size: 0.72rem;
+  color: var(--amber);
+}
+#warp-limit:empty {
+  display: none;
+}
+#overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #03070b8f;
+  padding: 1rem;
+}
+#overlay[hidden],
+#resume[hidden],
+#legend[hidden] {
+  display: none;
+}
+#overlay > div {
+  max-width: 26rem;
+  padding: 1.35rem;
+  background: #131c23f5;
+  border: 1px solid #53636b;
+  border-radius: 8px;
+  box-shadow: 0 12px 42px #0006;
+}
+#overlay h2 {
+  margin: 0 0 0.6rem;
+  color: var(--amber);
+  font-size: 1.4rem;
+}
+#overlay p {
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+@media (max-width: 700px) {
+  .console {
+    height: auto;
+    min-height: 100svh;
+    grid-template: auto minmax(290px, 48svh) auto auto / 1fr;
+  }
+  header,
+  footer {
+    padding: 0.65rem;
+    gap: 0.6rem;
+  }
+  .clock span {
+    display: none;
+  }
+  aside {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 0.9rem;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    overflow: visible;
+  }
+  aside section {
+    padding: 0.7rem 0;
+  }
+  aside h2 {
+    margin-bottom: 0.45rem;
+  }
+  .attitude {
+    grid-column: 1 / -1;
+  }
+  .attitudes {
+    grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
+  }
+  button,
+  select {
+    min-height: 2.5rem;
+  }
+  footer {
+    align-items: start;
+    flex-wrap: wrap;
+  }
+  .guidance {
+    flex: 1 1 15rem;
+  }
+}
+@media (max-height: 550px) and (min-width: 701px) {
+  aside section {
+    padding: 0.48rem 0;
+  }
+  header,
+  footer {
+    padding: 0.5rem 0.85rem;
+  }
+}
+
+.pitch-label {
+  margin-top: 0.75rem;
+}
+
+/* Keep the ball and its thruster controls together in both camera views. */
+.console {
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+.viewport {
+  grid-area: 2 / 1;
+}
+.flight-deck {
+  grid-area: 3 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(0.65rem, 3vw, 2.5rem);
+  padding: 0.45rem 0.8rem;
+  background: #11181d;
+  border-top: 1px solid var(--line);
+}
+aside {
+  grid-area: 2 / 2 / 4 / 3;
+}
+footer {
+  grid-row: 4;
+}
+.navball {
+  margin: 0;
+  text-align: center;
+  flex-shrink: 0;
+}
+#navball {
+  display: block;
+  width: clamp(136px, 20vh, 178px);
+  aspect-ratio: 1;
+}
+.navball figcaption {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 0.55rem;
+  color: #e3f4ed;
+  font:
+    0.87rem ui-monospace,
+    monospace;
+}
+.reference {
+  font:
+    0.65rem Inter,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #91cbbf;
+}
+.steering {
+  width: min(100%, 26rem);
+}
+.steering-head,
+.arrest {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+.steering-head h2 {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+#steering-mode,
+#spin-rate {
+  font:
+    0.72rem ui-monospace,
+    monospace;
+  color: #a2c9c2;
+}
+.axis-commands {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, auto);
+  grid-auto-flow: column;
+  gap: 0.25rem;
+  margin: 0.4rem 0;
+}
+.axis-commands button,
+#stop-spin {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.2rem;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.axis-commands button.held {
+  border-color: var(--amber);
+  background: #56452c;
+  color: #fff3da;
+}
+kbd {
+  color: #bfc9c8;
+  font:
+    0.65rem ui-monospace,
+    monospace;
+}
+#stop-spin {
+  border-color: #77664b;
+  color: #edcf9e;
+  gap: 1rem;
+}
+.turn-help {
+  margin: 0.35rem 0 0;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+@media (max-width: 900px) {
+  .flight-deck {
+    gap: 0.55rem;
+  }
+  .axis-commands button {
+    padding: 0.48rem 0.3rem;
+  }
+}
+@media (max-width: 700px) {
+  .console {
+    grid-template-rows: auto minmax(235px, 43svh) auto auto auto;
+  }
+  .flight-deck {
+    padding: 0.6rem 0.45rem;
+  }
+  .steering-head {
+    flex-wrap: wrap;
+  }
+  #navball {
+    width: clamp(110px, calc(45vw - 28px), 155px);
+  }
+  .axis-commands button {
+    justify-content: center;
+    font-size: 0.75rem;
+  }
+  .axis-commands kbd,
+  #stop-spin kbd {
+    display: none;
+  }
+  aside {
+    grid-area: 4 / 1;
+  }
+  footer {
+    grid-row: 5;
+  }
+}
+@media (max-height: 550px) and (min-width: 701px) {
+  #navball {
+    width: 108px;
+  }
+  .flight-deck {
+    padding-block: 0.18rem;
+  }
+  .axis-commands button,
+  #stop-spin {
+    padding-block: 0.25rem;
+  }
+  .turn-help {
+    margin-top: 0.2rem;
+  }
+}
+.marker-key {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 0.25rem;
+  margin: 0.25rem 0 0;
+  color: #b6c6c7;
+  font:
+    0.68rem Inter,
+    system-ui,
+    sans-serif;
+}
+.marker-key span {
+  color: #90e4c7;
+  font:
+    0.95rem ui-monospace,
+    monospace;
+}
+.marker-key span:not(:first-child),
+.marker-key b {
+  margin-left: 0.3rem;
+}
+.marker-key b {
+  color: #c9d6d4;
+  font:
+    0.62rem ui-monospace,
+    monospace;
+}
