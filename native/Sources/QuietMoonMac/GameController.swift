@@ -644,6 +644,8 @@ final class GameController: NSObject, MTKViewDelegate {
             scene.drawCockpit = false
             scene.engineThrottle = 0
         }
+        // The landing-pad beacon only means something in the lander game
+        if driving || exploring { scene.padCenter = nil }
         if front.screen == .menu {
             scene.camera = menuCamera(time: time)
             scene.drawLander = true
