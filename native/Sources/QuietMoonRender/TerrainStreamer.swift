@@ -7,6 +7,7 @@
 import Foundation
 import Metal
 import QuietMoonCore
+import simd
 
 public struct GridKey: Hashable, Sendable {
     public let x: Int
@@ -22,12 +23,18 @@ public final class TerrainChunk {
     public let indexCount: Int
     public let minHeight: Float
     public let maxHeight: Float
+    /// Rock instances (RockInstanceGPU), grouped by prototype.
+    let rocks: MTLBuffer?
+    public let rockGroups: [RockGroup]
+    public let rockCount: Int
 
     init(key: GridKey, lod: Int, positions: MTLBuffer, normals: MTLBuffer, indexBuffer: MTLBuffer,
-         indexCount: Int, minHeight: Float, maxHeight: Float) {
+         indexCount: Int, minHeight: Float, maxHeight: Float, rocks: MTLBuffer?, rockGroups: [RockGroup]) {
         self.key = key; self.lod = lod; self.positions = positions; self.normals = normals
         self.indexBuffer = indexBuffer; self.indexCount = indexCount
         self.minHeight = minHeight; self.maxHeight = maxHeight
+        self.rocks = rocks; self.rockGroups = rockGroups
+        rockCount = rockGroups.reduce(0) { $0 + $1.count }
     }
 }
 
@@ -40,10 +47,14 @@ public final class TerrainStreamer {
     private let maxInFlight: Int
     private var inFlight: Set<GridKey> = []
     private let lock = NSLock()
-    private var finished: [(GridKey, Int, ChunkMeshData)] = []
+    private var finished: [(GridKey, Int, ChunkMeshData, [RockInstance])] = []
+    /// Places rocks on every generated chunk when set.
+    public var rockPlacer: RockPlacer?
     public private(set) var chunks: [GridKey: TerrainChunk] = [:]
     private var desired: [GridKey: Int] = [:]
     public private(set) var pendingCount = 0
+    /// Increments whenever a chunk mesh is added or replaced (shadow maps re-render on change).
+    public private(set) var revision = 0
 
     public init(device: MTLDevice, config: TerrainConfig = .default, lodLevels: [Int] = defaultLodLevels) {
         self.device = device
@@ -65,12 +76,13 @@ public final class TerrainStreamer {
         let done = finished
         finished.removeAll()
         lock.unlock()
-        for (key, lod, mesh) in done {
+        for (key, lod, mesh, rocks) in done {
             inFlight.remove(key)
             guard let wanted = desired[key] else { continue }
             // Take the mesh if the chunk has none yet, or if it is the LOD wanted now
             if chunks[key] == nil || lod == wanted {
-                chunks[key] = upload(key: key, lod: lod, mesh: mesh)
+                chunks[key] = upload(key: key, lod: lod, mesh: mesh, rocks: rocks)
+                revision += 1
             }
         }
 
@@ -110,11 +122,20 @@ public final class TerrainStreamer {
             inFlight.insert(key)
             let config = self.config
             let resolution = lodLevels[lod]
+            let placer = rockPlacer
             queue.async { [weak self] in
                 let mesh = generateChunk(config: config, gridX: key.x, gridZ: key.z, resolution: resolution)
+                var rocks: [RockInstance] = []
+                if let placer {
+                    // Rocks rest on the exact cratered height function (as in ChunkWorker.ts)
+                    let sampler = TerrainHeightSampler(config: config)
+                    let posX = Double(key.x) * config.chunkWidth, posZ = Double(key.z) * config.chunkDepth
+                    rocks = placer.place(gridX: key.x, gridZ: key.z, width: config.chunkWidth, depth: config.chunkDepth,
+                                         lod: lod) { x, z in sampler.height(posX + x, posZ + z) }
+                }
                 guard let self else { return }
                 self.lock.lock()
-                self.finished.append((key, lod, mesh))
+                self.finished.append((key, lod, mesh, rocks))
                 self.lock.unlock()
             }
         }
@@ -122,7 +143,31 @@ public final class TerrainStreamer {
 
     private var indexCache: [Int: (MTLBuffer, Int)] = [:]
 
-    private func upload(key: GridKey, lod: Int, mesh: ChunkMeshData) -> TerrainChunk {
+    private func upload(key: GridKey, lod: Int, mesh: ChunkMeshData, rocks: [RockInstance]) -> TerrainChunk {
+        // Group rocks by (tier, shape), placement order kept within a group: one instanced draw each.
+        var groups: [RockGroup] = []
+        var instances: [RockInstanceGPU] = []
+        if !rocks.isEmpty {
+            instances.reserveCapacity(rocks.count)
+            let sorted = rocks.enumerated().sorted {
+                ($0.element.meshTier, $0.element.shape, $0.offset) < ($1.element.meshTier, $1.element.shape, $1.offset)
+            }
+            for (_, r) in sorted {
+                if let last = groups.last, last.tier == r.meshTier, last.shape == r.shape {
+                    groups[groups.count - 1] = RockGroup(tier: last.tier, shape: last.shape, start: last.start, count: last.count + 1)
+                } else {
+                    groups.append(RockGroup(tier: r.meshTier, shape: r.shape, start: instances.count, count: 1))
+                }
+                let m = r.matrix
+                instances.append(RockInstanceGPU(
+                    model: simd_float4x4(columns: (SIMD4(m[0], m[1], m[2], m[3]), SIMD4(m[4], m[5], m[6], m[7]),
+                                                   SIMD4(m[8], m[9], m[10], m[11]), SIMD4(m[12], m[13], m[14], m[15]))),
+                    color: SIMD4(r.color, 1)))
+            }
+        }
+        let rockBuffer = instances.isEmpty ? nil : instances.withUnsafeBytes {
+            device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+        }
         let pos = mesh.positions.withUnsafeBytes {
             device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)!
         }
@@ -141,6 +186,7 @@ public final class TerrainStreamer {
             indexCache[mesh.resolution] = index
         }
         return TerrainChunk(key: key, lod: lod, positions: pos, normals: nrm, indexBuffer: index.0,
-                            indexCount: index.1, minHeight: mesh.minHeight, maxHeight: mesh.maxHeight)
+                            indexCount: index.1, minHeight: mesh.minHeight, maxHeight: mesh.maxHeight,
+                            rocks: rockBuffer, rockGroups: rockBuffer == nil ? [] : groups)
     }
 }

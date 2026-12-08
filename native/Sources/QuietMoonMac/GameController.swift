@@ -104,6 +104,11 @@ final class GameController: NSObject, MTKViewDelegate {
         let res = Bundle.module.resourceURL?.appendingPathComponent("Resources")
         renderer.loadTextures(stars: res?.appendingPathComponent("8k_stars_milky_way.jpg"),
                               earth: res?.appendingPathComponent("2k_earth_daymap.jpg"))
+        renderer.loadDetailMaps(regolith: res?.appendingPathComponent("regolith-detail.bin"),
+                                stone: res?.appendingPathComponent("stone-detail.bin"))
+        renderer.loadLanderModel(url: res?.appendingPathComponent("apollo-lm.glb"))
+        if !options.noRocks { renderer.loadRocks(url: res?.appendingPathComponent("rocks.bin")) }
+        if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
         hud.data.autoplay = options.autoplay
     }
 
@@ -220,6 +225,10 @@ final class GameController: NSObject, MTKViewDelegate {
                 // Stay on the debrief in autoplay; R restarts
             }
             auto.cameraCycle = input.cameraCycle
+            if let name = options.camera, time >= options.cameraAt,
+               let wanted = LanderCameraMode.allCases.first(where: { "\($0)" == name }), game.cameraMode != wanted {
+                auto.cameraCycle = true
+            }
             auto.restart = input.restart
             if input.restart { autoplayLaunched = false }
             input = auto
@@ -230,7 +239,9 @@ final class GameController: NSObject, MTKViewDelegate {
         let (pos, rot) = game.body.interpolated(alpha: alpha)
         var scene = SceneState()
         scene.camera = camera(landerPosition: pos, landerOrientation: rot)
-        scene.landerPosition = game.cameraMode == .cockpit ? nil : pos
+        scene.landerPosition = pos
+        scene.drawLander = game.cameraMode != .cockpit
+        scene.drawCockpit = game.cameraMode == .cockpit
         scene.landerOrientation = rot
         scene.engineThrottle = game.phase == .flying ? game.body.lastEffectiveThrottle : 0
         scene.padCenter = SIMD3<Double>(game.pad.x, game.pad.y, game.pad.z)

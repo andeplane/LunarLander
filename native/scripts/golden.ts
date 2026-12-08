@@ -15,6 +15,8 @@ import { craterParamsFromTerrainArgs, generateCratersForRegion } from '../../src
 import { buildChunkMesh } from '../../src/terrain/chunkMesh';
 import { chunkSkirtDepth } from '../../src/terrain/chunkSkirt';
 import type { TerrainArgs } from '../../src/terrain/terrain';
+import { placeRocks } from '../../src/terrain/rockPlacement';
+import { rocksInArea } from '../../src/lander/rockQuery';
 import { getLodLevelForScreenSize, DEFAULT_LOD_LEVELS } from '../../src/terrain/LodUtils';
 import { missionParamsForIndex, fuelCapacityForMission } from '../../src/lander/mission';
 import { AttitudeController } from '../../src/lander/attitudeControl';
@@ -44,6 +46,7 @@ out.alea = aleaSeqs;
 const n2 = createNoise2D(alea(7));
 out.simplex = { seed: 7, samples: [[0.1, 0.2], [13.7, -4.2], [-100.25, 55.5], [0, 0], [3.3, 3.3]].map(([x, y]) => [x, y, n2(x, y)]) };
 
+const ROCK_CONFIG = { minDiameter: 0.33, maxDiameter: 12.0, densityConstant: 0.00048, powerLawExponent: -2.1, lodMinDiameterScale: [1.0, 1.5, 2.5, 4.5, 9.0, 18.0, 40.0] };
 const sampler = createHeightSampler(base);
 const pts: [number, number][] = [[0, 0], [12.5, -7.25], [199.9, 200.1], [-850, 433], [3000, -2500], [-6100.5, 1234.75], [57, 57]];
 out.heights = pts.map(([x, z]) => [x, z, sampler.heightAt(x, z), sampler.slopeAt(x, z)]);
@@ -99,8 +102,18 @@ out.score = scoreLanding({
 const rng = alea('lander-area', m0.seed);
 const areaAngle = rng() * Math.PI * 2;
 const cx = Math.cos(areaAngle) * 3000, cz = Math.sin(areaAngle) * 3000;
-const pad = findLandingPad({ sampler, centerX: cx, centerZ: cz, searchRadius: 350, padRadius: m0.padRadius, maxSlopeDeg: 6, maxHeightSpread: 2.5, rocks: [], rng: alea('lander-pad', m0.seed) });
-out.pad0 = { centerX: cx, centerZ: cz, pad };
+const padRocks = rocksInArea(base, ROCK_CONFIG, 30, cx - 400, cx + 400, cz - 400, cz + 400);
+const pad = findLandingPad({ sampler, centerX: cx, centerZ: cz, searchRadius: 350, padRadius: m0.padRadius, maxSlopeDeg: 6, maxHeightSpread: 2.5, rocks: padRocks, rng: alea('lander-pad', m0.seed) });
+out.pad0 = { centerX: cx, centerZ: cz, pad, rockCount: padRocks.length, blockingRocks: padRocks.filter(r => r.diameter >= 1).length };
+
+const rockConfig = ROCK_CONFIG;
+out.rocks = ([[0, 0, 0], [1, -2, 0], [1, -2, 2], [-3, 5, 1]] as const).map(([gx, gz, lod]) => {
+  const chunk = { seed: base.seed, width: base.width, depth: base.depth, posX: gx * base.width, posZ: gz * base.depth };
+  const groups = placeRocks(chunk, lod, 30, rockConfig, (x, z) => sampler.heightAt(chunk.posX + x, chunk.posZ + z));
+  const rocks: number[][] = [];
+  for (const g of groups) for (let i = 0; i < g.colors.length / 3; i++) rocks.push([g.tier, g.prototypeId, ...Array.from(g.matrices.slice(i * 16, i * 16 + 16)), ...Array.from(g.colors.slice(i * 3, i * 3 + 3))]);
+  return { gridX: gx, gridZ: gz, lod, count: rocks.length, first: rocks.slice(0, 20) };
+});
 
 writeFileSync(new URL('../Tests/QuietMoonCoreTests/Fixtures/golden.json', import.meta.url), JSON.stringify(out, null, 1));
 console.log('wrote golden.json');

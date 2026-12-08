@@ -141,10 +141,20 @@ public func siteQuality(_ sampler: TerrainHeightSampler, _ x: Double, _ z: Doubl
 /// findLandingPad without rock blocking (rocks arrive in milestone 2).
 public func findLandingPad(sampler: TerrainHeightSampler, centerX: Double, centerZ: Double, searchRadius: Double,
                            padRadius: Double, maxSlopeDeg: Double, maxHeightSpread: Double,
+                           rocks: [RockNearby] = [], blockingRockDiameter: Double = 1.0,
                            rng: inout Alea) -> PadSite? {
     let ringStep = max(padRadius, 12)
     var best: PadSite?
+    func discContainsRock(_ x: Double, _ z: Double) -> Bool {
+        for rock in rocks where rock.diameter >= blockingRockDiameter {
+            let dx = rock.x - x, dz = rock.z - z
+            let clearance = padRadius + rock.diameter / 2
+            if dx * dx + dz * dz < clearance * clearance { return true }
+        }
+        return false
+    }
     func tryCandidate(_ x: Double, _ z: Double) {
+        if discContainsRock(x, z) { return }
         let d = evaluateDisc(sampler, x, z, padRadius)
         if d.maxSlopeDeg > maxSlopeDeg || d.heightSpread > maxHeightSpread { return }
         let q = 1 - 0.6 * (d.maxSlopeDeg / maxSlopeDeg) - 0.4 * (d.heightSpread / maxHeightSpread)
