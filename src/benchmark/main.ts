@@ -487,6 +487,6 @@ function initBenchmarkPage(elements: BenchmarkElements): void {
 const elements = initElements();
 if (elements) {
   initBenchmarkPage(elements);
-  console.log('Lunar Explorer Benchmark Tool initialized');
+  console.log('Quiet Moon Benchmark Tool initialized');
   console.log('Select benchmarks and click "Run" to measure performance');
 }

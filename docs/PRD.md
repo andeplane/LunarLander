@@ -1,4 +1,4 @@
-# PRD: Lunar Explorer (Working Title)
+# PRD: Quiet Moon
 **Platform:** Web Browser (Desktop)  
 **Tech Stack:** TypeScript, Three.js  
 **Doc Owner:** (you)  

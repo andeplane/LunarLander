@@ -1,4 +1,4 @@
-# Lunar Explorer
+# Quiet Moon
 
 A browser-based Moon experience built with TypeScript and Three.js, featuring procedural terrain generation with LOD-based chunk streaming. Five modes are available from the main menu.
 

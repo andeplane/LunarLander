@@ -6,7 +6,7 @@
 
 ## Context
 
-Lunar Explorer is currently a single-experience app: `main.ts` wires the Engine,
+Quiet Moon is currently a single-experience app: `main.ts` wires the Engine,
 FlightController (free-flight camera), terrain streaming, celestial system, and
 physics, and the user is immediately dropped into free flight. We want two
 experiences behind a menu:

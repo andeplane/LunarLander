@@ -29,7 +29,7 @@ import { TerrainColliderManager } from './physics/TerrainColliderManager';
 import { BallManager } from './physics/BallManager';
 
 /**
- * Main entry point for Lunar Explorer
+ * Main entry point for Quiet Moon
  * Initializes the Three.js scene and starts the render loop
  */
 
@@ -482,7 +482,7 @@ window.addEventListener('beforeunload', () => {
 
 // Log instructions to console
 if (isTouchDevice()) {
-  console.log('Lunar Explorer - Mobile Controls:');
+  console.log('Quiet Moon - Mobile Controls:');
   console.log('  Left joystick - Move forward/backward/strafe');
   console.log('  Right side drag - Look around');
   console.log('  Up/Down buttons - Move up/down');
@@ -490,7 +490,7 @@ if (isTouchDevice()) {
   console.log('  O - Toggle debug wireframe (shows LOD chunks)');
   console.log('  Space - Shoot ball (Explore mode)');
 } else {
-  console.log('Lunar Explorer - Desktop Controls:');
+  console.log('Quiet Moon - Desktop Controls:');
   console.log('  Click to enable mouse look');
   console.log('  W/S - Forward/Backward');
   console.log('  A/D - Strafe Left/Right');

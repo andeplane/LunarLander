@@ -1,6 +1,6 @@
 # Ideas & Improvement Backlog
 
-A curated backlog for Lunar Explorer, produced from a code audit on 2026-08-27
+A curated backlog for Quiet Moon, produced from a code audit on 2026-08-27
 (HEAD `90baef7`). Each item says what exists today (with `file:line`
 pointers), what to change, and a rough effort: **S** ≈ hours, **M** ≈ 1–3
 days, **L** ≈ a week+. Items are ordered by impact ÷ effort inside each
