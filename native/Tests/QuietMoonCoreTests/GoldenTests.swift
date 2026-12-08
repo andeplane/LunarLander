@@ -172,6 +172,41 @@ final class GoldenTests: XCTestCase {
             }
         }
     }
+    func testPebbleWindow() throws {
+        let e = g["pebbles"] as! [String: Any]
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/QuietMoonMac/Resources/pebbles.bin")
+        let data = try XCTUnwrap(PebbleData(url: url))
+        XCTAssertEqual(data.stamps.count, 1200)
+        XCTAssertEqual(data.prototypes.count, 32)
+        func v3(_ k: String) -> SIMD3<Double> { let a = e[k] as! [Double]; return SIMD3(a[0], a[1], a[2]) }
+        let cam = v3("camera")
+        let view = paddedPebbleView(pebbleView(
+            x: Int(floor(cam.x / pebbleTileSize)), z: Int(floor(cam.z / pebbleTileSize)), projection: e["focal"] as! Double,
+            right: v3("right"), up: v3("up"), back: v3("back"), tanX: e["tanX"] as! Double, tanY: e["tanY"] as! Double,
+            floor: e["floor"] as! Double, ceiling: e["ceiling"] as! Double))
+        let ev = e["view"] as! [String: Any]
+        XCTAssertEqual(view.x, ev["x"] as! Int)
+        XCTAssertEqual(view.z, ev["z"] as! Int)
+        XCTAssertEqual(view.range, ev["range"] as! Double, accuracy: 1e-6)
+        for (a, b) in zip(view.support, ev["support"] as! [Double]) { XCTAssertEqual(a, b, accuracy: 1e-6) }
+        XCTAssertEqual(view.down, ev["down"] as! Double, accuracy: 1e-6)
+        XCTAssertEqual(view.up, ev["up"] as! Double, accuracy: 1e-6)
+
+        let stones = PebbleField(stamps: data.stamps).window(view)
+        XCTAssertEqual(stones.count / pebbleFieldStride, e["count"] as! Int)
+        var sumX = 0.0, sumR = 0.0
+        for at in stride(from: 0, to: stones.count, by: pebbleFieldStride) { sumX += Double(stones[at]); sumR += Double(stones[at + 3]) }
+        XCTAssertEqual(sumX, e["sumX"] as! Double, accuracy: abs(sumX) * 1e-7)
+        XCTAssertEqual(sumR, e["sumR"] as! Double, accuracy: 1e-3)
+        for (i, row) in (e["every97"] as! [[Double]]).enumerated() {
+            let at = i * 97 * pebbleFieldStride
+            guard at + pebbleFieldStride <= stones.count else { break }
+            for j in 0..<pebbleFieldStride where j != 1 {
+                XCTAssertEqual(Double(stones[at + j]), row[j], accuracy: 1e-4, "stone \(i * 97) field \(j)")
+            }
+        }
+    }
 }
 
 final class PhysicsTests: XCTestCase {

@@ -49,6 +49,9 @@ final class SunShadows {
     private let pipeline: MTLRenderPipelineState
     private let rockPipeline: MTLRenderPipelineState
     var rockLibrary: RockLibrary?
+    var pebbles: PebbleRenderer?
+    private let pebblePipeline: MTLRenderPipelineState
+    private var pebbleRevision = -1
     /// Cascades that also draw rocks (the far one leaves them out, as in the web game).
     let rockCascades = 2
     private let depthState: MTLDepthStencilState
@@ -72,6 +75,8 @@ final class SunShadows {
         pipeline = try device.makeRenderPipelineState(descriptor: pd)
         pd.vertexFunction = library.makeFunction(name: "rock_shadow_vertex")
         rockPipeline = try device.makeRenderPipelineState(descriptor: pd)
+        pd.vertexFunction = library.makeFunction(name: "pebble_shadow_vertex")
+        pebblePipeline = try device.makeRenderPipelineState(descriptor: pd)
         let dd = MTLDepthStencilDescriptor()
         dd.depthCompareFunction = .lessEqual
         dd.isDepthWriteEnabled = true
@@ -144,6 +149,9 @@ final class SunShadows {
                 || (c.revision != terrain.revision && c.framesSince >= refreshFrames[i])
             if stale { chosen = i; break }
         }
+        // Moving pebbles refresh the near cascade, but never ahead of a cascade that is stale
+        // (at most every 3rd frame: the stones move a few centimetres per frame at most)
+        if chosen == nil, let pebbles, pebbles.shadowRevision != pebbleRevision, cascades[0].framesSince >= 3 { chosen = 0 }
         if let i = chosen, sun.y > 0.01 {
             cascades[i].center = focus
             cascades[i].halfExtent = extents[i]
@@ -167,6 +175,26 @@ final class SunShadows {
                     enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: chunk.indexCount, indexType: .uint32,
                                               indexBuffer: chunk.indexBuffer, indexBufferOffset: 0)
+                }
+                // Pebbles only matter in the nearest cascade (NEAR_SHADOW_CASTER_LAYER)
+                if i == 0, let pebbles, pebbles.instanceCount > 0 {
+                    pebbleRevision = pebbles.shadowRevision
+                    enc.setRenderPipelineState(pebblePipeline)
+                    var pu = pebbles.uniforms
+                    enc.setVertexBytes(&pu, length: MemoryLayout<PebbleUniforms>.stride, index: 7)
+                    var draw = DrawUniforms(model: simd_float4x4(translation: (-cam).float3), color: .zero, emissive: .zero, flags: .zero)
+                    enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+                    for batch in pebbles.batches {
+                        let mesh = pebbles.meshes[batch.key]
+                        enc.setVertexBuffer(mesh.positions, offset: 0, index: 0)
+                        enc.setVertexBuffer(mesh.normals, offset: 0, index: 1)
+                        enc.setVertexBuffer(batch.buffer, offset: 0, index: 5)
+                        enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
+                                                  indexBuffer: mesh.indices, indexBufferOffset: 0, instanceCount: batch.count)
+                    }
+                    enc.setRenderPipelineState(pipeline)
+                } else if i == 0, let pebbles {
+                    pebbleRevision = pebbles.shadowRevision
                 }
                 if let rocks = rockLibrary, i < rockCascades {
                     enc.setRenderPipelineState(rockPipeline)

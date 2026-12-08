@@ -33,6 +33,11 @@ struct HUDData {
     var score: ScoreBreakdown?
     var stats = TouchdownStats()
     var crashReason: String?
+    var bestScore: Double?
+    var bestStars = 0
+    var isNewBest = false
+    var previousBest: MissionBest?
+    var highestUnlocked = 0
     var fps = 0.0
     var frameMs = 0.0
     var triangles = 0
@@ -64,7 +69,7 @@ final class KeyState {
 
 enum Key {
     static let a: UInt16 = 0, s: UInt16 = 1, d: UInt16 = 2, h: UInt16 = 4, x: UInt16 = 7, c: UInt16 = 8
-    static let q: UInt16 = 12, w: UInt16 = 13, e: UInt16 = 14, r: UInt16 = 15, p: UInt16 = 35
+    static let m: UInt16 = 46, q: UInt16 = 12, w: UInt16 = 13, e: UInt16 = 14, r: UInt16 = 15, p: UInt16 = 35
     static let returnKey: UInt16 = 36, space: UInt16 = 49, escape: UInt16 = 53
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
 }
@@ -88,6 +93,9 @@ final class GameController: NSObject, MTKViewDelegate {
     private var benchmarkTime = 0.0
     private var autopilot = Autopilot()
     private var autoplayLaunched = false
+    let audio: LanderAudioHost
+    private var jolt = 0.0
+    private var shakeTime = 0.0
 
     // Orbit camera
     var orbitYawOffset = 0.0
@@ -96,9 +104,13 @@ final class GameController: NSObject, MTKViewDelegate {
 
     init(device: MTLDevice, options: LaunchOptions) throws {
         self.options = options
+        // Headless and benchmark runs stay silent (they often run unattended)
+        audio = LanderAudioHost(enabled: !options.offscreen && options.benchmarkSeconds == 0 && !options.noAudio)
         renderer = try Renderer(device: device)
         renderer.terrainSampler = sampler
         game = LanderGame(sampler: sampler)
+        // Autoplay and headless runs leave the player's best scores alone
+        if !options.autoplay && !options.offscreen { game.highScores = HighScoreStore() }
         if options.mission > 0 { game.startMission(options.mission) }
         super.init()
         let res = Bundle.module.resourceURL?.appendingPathComponent("Resources")
@@ -108,6 +120,7 @@ final class GameController: NSObject, MTKViewDelegate {
                                 stone: res?.appendingPathComponent("stone-detail.bin"))
         renderer.loadLanderModel(url: res?.appendingPathComponent("apollo-lm.glb"))
         if !options.noRocks { renderer.loadRocks(url: res?.appendingPathComponent("rocks.bin")) }
+        if !options.noPebbles { renderer.loadPebbles(url: res?.appendingPathComponent("pebbles.bin")) }
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
         hud.data.autoplay = options.autoplay
     }
@@ -116,6 +129,13 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func gatherInput() -> LanderInput {
         let pressed = keys.consumePressed()
+        if pressed.contains(Key.m) { audio.toggleMuted() }
+        // Mission select on the briefing: ←/→ through the unlocked missions
+        if game.phase == .briefing, pressed.contains(Key.left) || pressed.contains(Key.right) {
+            let unlocked = (game.highScores?.highestCompletedMission() ?? 98) + 1
+            let next = game.missionIndex + (pressed.contains(Key.right) ? 1 : -1)
+            if next >= 0 && next <= unlocked { game.startMission(next) }
+        }
         var input = LanderInput()
         input.tiltForward = keys.isDown(Key.w)
         input.tiltBack = keys.isDown(Key.s)
@@ -234,7 +254,9 @@ final class GameController: NSObject, MTKViewDelegate {
             input = auto
         }
         if game.phase == .briefing && !terrainReady { input.confirm = false }
+        let previousMission = (game.missionIndex, game.phase)
         let alpha = game.update(frameDt: dt, input: input)
+        updateAudioAndFeel(dt: dt, previous: previousMission)
 
         let (pos, rot) = game.body.interpolated(alpha: alpha)
         var scene = SceneState()
@@ -289,6 +311,27 @@ final class GameController: NSObject, MTKViewDelegate {
         }
     }
 
+    /// Engine/RCS sound, touchdown thud, crash, and the cockpit camera feel (LanderMode.ts).
+    private func updateAudioAndFeel(dt: Double, previous: (Int, LanderPhase)) {
+        if game.phase == .briefing && (previous.1 != .briefing || previous.0 != game.missionIndex) {
+            audio.synth?.silence()
+        }
+        for event in game.drainEvents() {
+            switch event {
+            case let .touchdown(speed):
+                audio.synth?.touchdown(impactSpeed: speed)
+                jolt = min(1, max(0, speed) / 3)
+            case .crash:
+                audio.synth?.crash()
+            }
+        }
+        let flying = game.phase == .flying
+        audio.synth?.update(throttle: flying ? game.body.lastEffectiveThrottle : 0,
+                            rcs: flying ? game.attitudeCommandMagnitude : 0)
+        if flying { shakeTime += dt }
+        jolt = max(0, jolt - dt * 2.5)
+    }
+
     private func camera(landerPosition p: SIMD3<Double>, landerOrientation q: simd_quatd) -> Camera {
         var cam = Camera()
         cam.fovYRadians = LanderConfig.cockpitFovDeg * .pi / 180
@@ -297,6 +340,18 @@ final class GameController: NSObject, MTKViewDelegate {
             cam.position = p + q.act(LanderConfig.eyeOffset)
             cam.orientation = q * simd_quatd(angle: -LanderConfig.cockpitViewPitchRad, axis: [1, 0, 0])
             cam.near = 0.05
+            // Cockpit feel: throttle vibration, touchdown seat drop, FOV widening at full thrust
+            let throttle = game.phase == .flying ? game.body.lastEffectiveThrottle : 0
+            let t = shakeTime
+            let nx = sin(t * 31.0) * 0.6 + sin(t * 17.3) * 0.4
+            let ny = sin(t * 27.1) * 0.6 + sin(t * 13.7) * 0.4
+            let amp = 0.0035 * throttle + 0.012 * jolt
+            if amp > 0 {
+                cam.orientation = cam.orientation * simd_quatd(angle: nx * amp, axis: [1, 0, 0])
+                    * simd_quatd(angle: ny * amp, axis: [0, 1, 0])
+            }
+            if jolt > 0 { cam.position += q.act(SIMD3(0, -0.06 * jolt * sin(jolt * .pi), 0)) }
+            cam.fovYRadians = (LanderConfig.cockpitFovDeg + 1.5 * throttle) * .pi / 180
         case .belly:
             let heading = eulerYXZ(q).y
             cam.position = p + SIMD3(0, -LanderConfig.gearHeight - 0.3, 0)
@@ -318,6 +373,12 @@ final class GameController: NSObject, MTKViewDelegate {
         let body = game.body
         d.phase = game.phase
         d.missionIndex = game.missionIndex
+        let best = game.highScores?.best(mission: game.missionIndex)
+        d.bestScore = best?.score
+        d.bestStars = best?.stars ?? 0
+        d.isNewBest = game.isNewBest
+        d.previousBest = game.previousBest
+        d.highestUnlocked = (game.highScores?.highestCompletedMission() ?? 98) + 1
         d.altitudeAGL = body.altitudeAGL
         d.verticalSpeed = body.velocity.y
         d.horizontalSpeed = (body.velocity.x * body.velocity.x + body.velocity.z * body.velocity.z).squareRoot()

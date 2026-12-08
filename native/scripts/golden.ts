@@ -16,6 +16,10 @@ import { buildChunkMesh } from '../../src/terrain/chunkMesh';
 import { chunkSkirtDepth } from '../../src/terrain/chunkSkirt';
 import type { TerrainArgs } from '../../src/terrain/terrain';
 import { placeRocks } from '../../src/terrain/rockPlacement';
+import { PerspectiveCamera } from 'three';
+import { generateRegolithDetail } from '../../src/shaders/regolithDetail';
+import { FIELD_STRIDE, PebbleField } from '../../src/terrain/pebbleField';
+import { paddedPebbleView, pebbleView, PEBBLE_TILE_SIZE } from '../../src/terrain/pebbleLod';
 import { rocksInArea } from '../../src/lander/rockQuery';
 import { getLodLevelForScreenSize, DEFAULT_LOD_LEVELS } from '../../src/terrain/LodUtils';
 import { missionParamsForIndex, fuelCapacityForMission } from '../../src/lander/mission';
@@ -114,6 +118,32 @@ out.rocks = ([[0, 0, 0], [1, -2, 0], [1, -2, 2], [-3, 5, 1]] as const).map(([gx,
   for (const g of groups) for (let i = 0; i < g.colors.length / 3; i++) rocks.push([g.tier, g.prototypeId, ...Array.from(g.matrices.slice(i * 16, i * 16 + 16)), ...Array.from(g.colors.slice(i * 3, i * 3 + 3))]);
   return { gridX: gx, gridZ: gz, lod, count: rocks.length, first: rocks.slice(0, 20) };
 });
+
+// Raised pebbles: the stones of one camera window (PebbleField.window)
+{
+  const { pebbles } = generateRegolithDetail({ size: 1024, seed: 1969 });
+  const cam = new PerspectiveCamera(70, 1.6, 0.05, 1000);
+  cam.position.set(612.3, 4.1, -2771.8);
+  cam.lookAt(620, 0, -2760);
+  cam.updateMatrixWorld();
+  const focal = 1080 / Math.tan((70 * Math.PI) / 360);
+  const view = paddedPebbleView(pebbleView(Math.floor(cam.position.x / PEBBLE_TILE_SIZE), Math.floor(cam.position.z / PEBBLE_TILE_SIZE),
+    focal, cam, -6 - cam.position.y, 2 - cam.position.y));
+  const stones = new PebbleField(pebbles).window(view).stones;
+  const rows: number[][] = [];
+  for (let at = 0; at < stones.length && rows.length < 12; at += FIELD_STRIDE * 97) rows.push(Array.from(stones.slice(at, at + FIELD_STRIDE)).map(v => (Number.isNaN(v) ? 0 : v)));
+  let sumX = 0, sumR = 0;
+  for (let at = 0; at < stones.length; at += FIELD_STRIDE) { sumX += stones[at]; sumR += stones[at + 3]; }
+  out.pebbles = {
+    camera: [cam.position.x, cam.position.y, cam.position.z], focal,
+    right: [cam.matrixWorld.elements[0], cam.matrixWorld.elements[1], cam.matrixWorld.elements[2]],
+    up: [cam.matrixWorld.elements[4], cam.matrixWorld.elements[5], cam.matrixWorld.elements[6]],
+    back: [cam.matrixWorld.elements[8], cam.matrixWorld.elements[9], cam.matrixWorld.elements[10]],
+    tanX: 1 / cam.projectionMatrix.elements[0], tanY: 1 / cam.projectionMatrix.elements[5],
+    floor: -6 - cam.position.y, ceiling: 2 - cam.position.y,
+    view, count: stones.length / FIELD_STRIDE, sumX, sumR, every97: rows,
+  };
+}
 
 writeFileSync(new URL('../Tests/QuietMoonCoreTests/Fixtures/golden.json', import.meta.url), JSON.stringify(out, null, 1));
 console.log('wrote golden.json');

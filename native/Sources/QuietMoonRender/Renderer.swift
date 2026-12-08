@@ -87,6 +87,10 @@ public final class Renderer {
     private let rockPipeline: MTLRenderPipelineState
     private var rockLibrary: RockLibrary?
     private var landerModel: LanderModel?
+    private var pebbles: PebbleRenderer?
+    private let pebblePipeline: MTLRenderPipelineState
+    /// Raised regolith pebbles near the camera.
+    public var drawPebbles = true
     private let modelPipeline: MTLRenderPipelineState
     private var regolithDetail: MTLTexture?
     private var stoneDetail: MTLTexture?
@@ -162,6 +166,7 @@ public final class Renderer {
         meshPipeline = try pipeline("mesh_vertex", "mesh_fragment")
         rockPipeline = try pipeline("rock_vertex", "rock_fragment")
         modelPipeline = try pipeline("model_vertex", "model_fragment")
+        pebblePipeline = try pipeline("pebble_vertex", "pebble_fragment")
         transparentPipeline = try pipeline("mesh_vertex", "mesh_fragment", blend: true)
         skyPipeline = try pipeline("fullscreen_vertex", "sky_fragment")
 
@@ -217,6 +222,17 @@ public final class Renderer {
         regolithDetail = regolith.flatMap { loadDetailMap(device: device, queue: commandQueue, url: $0) }
         stoneDetail = stone.flatMap { loadDetailMap(device: device, queue: commandQueue, url: $0) }
         if regolithDetail == nil || stoneDetail == nil { print("detail: detail maps not found, surfaces lose fine relief") }
+    }
+
+    /// Loads the baked pebble stamps and chip meshes (scripts/bake-pebbles.ts).
+    public func loadPebbles(url: URL?) {
+        guard let url, let data = PebbleData(url: url) else {
+            print("pebbles: data not found, the ground stays flat-textured close up")
+            return
+        }
+        let p = PebbleRenderer(device: device, data: data)
+        pebbles = p
+        shadows.pebbles = p
     }
 
     /// Loads the Apollo LM exterior (falls back to the primitive placeholder).
@@ -314,6 +330,10 @@ public final class Renderer {
         guard let cmd = commandQueue.makeCommandBuffer(), let tonemapPipeline else { return nil }
         var frame = frameUniforms(scene: scene, aspect: Float(width) / Float(max(height, 1)))
 
+        if let pebbles, drawPebbles {
+            pebbles.update(camera: scene.camera, aspect: Double(width) / Double(max(height, 1)), viewportHeight: Double(height),
+                           time: scene.time, terrain: terrain)
+        }
         var landerShadow: (SIMD3<Double>, [(SimpleMesh, simd_float4x4)])?
         if let lp = scene.landerPosition {
             let base = simd_float4x4(translation: (lp - scene.camera.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
@@ -462,6 +482,25 @@ public final class Renderer {
                     drawCalls += 1
                     triangles += mesh.indexCount / 3 * group.count
                 }
+            }
+        }
+
+        // Raised pebbles: one instanced draw per (shape, detail)
+        if let pebbles, drawPebbles, pebbles.instanceCount > 0 {
+            enc.setRenderPipelineState(pebblePipeline)
+            var pu = pebbles.uniforms
+            enc.setVertexBytes(&pu, length: MemoryLayout<PebbleUniforms>.stride, index: 7)
+            var draw = DrawUniforms(model: matrix_identity_float4x4, color: .zero, emissive: .zero, flags: [1, 0, 0, 0])
+            enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+            for batch in pebbles.batches {
+                let mesh = pebbles.meshes[batch.key]
+                enc.setVertexBuffer(mesh.positions, offset: 0, index: 0)
+                enc.setVertexBuffer(mesh.normals, offset: 0, index: 1)
+                enc.setVertexBuffer(batch.buffer, offset: 0, index: 5)
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
+                                          indexBuffer: mesh.indices, indexBufferOffset: 0, instanceCount: batch.count)
+                drawCalls += 1
+                triangles += mesh.indexCount / 3 * batch.count
             }
         }
 

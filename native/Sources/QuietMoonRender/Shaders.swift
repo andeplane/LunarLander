@@ -492,6 +492,105 @@ fragment float4 mesh_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [
     return float4(lit + d.emissive.rgb, d.color.a);
 }
 
+// --- Raised pebbles (pebbleRelief.ts + MoonMaterial MOON_PEBBLE_STONE) ---
+struct PebbleUniforms {
+    float4 eye;      // world camera position
+    float4 params;   // projection, time, relief strength
+};
+
+struct PebbleVSOut {
+    float4 position [[position]];
+    float3 rel;
+    float3 viewRel;
+    float3 normal;
+    float3 world;
+    float3 chipSurface;   // albedo, exposed fraction, mineral exposure
+};
+
+static float3 chipPosition(const device float* s, float3 position, float3 normal, constant PebbleUniforms& pu,
+                           thread float3& surfaceNormal, thread float3& chipSurface) {
+    float4 ground = float4(s[0], s[1], s[2], s[3]);
+    float4 form = float4(s[4], s[5], s[6], s[7]);
+    float4 bed = float4(s[8], s[9], s[10], s[11]);
+    float3 profile = float3(s[12], s[13], s[14]);
+    float strength = pu.params.z;
+    float2x2 turn = float2x2(float2(form.y, form.z), float2(-form.z, form.y));
+    float2 axes = ground.w * profile.xy;
+    float2 delta = turn * (position.xz * axes);
+    float range = distance(ground.xyz, pu.eye.xyz);
+    float pixels = max(axes.x, axes.y) * pu.params.x / max(0.001, range);
+    // Scale lengths by the square root so projected area follows the coverage fade
+    float relief = sqrt(smoothstep(1.25, 3.0, pixels) * smoothstep(0.0, 0.30, pu.params.y - form.w));
+    delta *= relief;
+    float exposed = (position.y * strength - bed.w) * form.x * relief;
+    float ny = normal.y / max(form.x * strength, ground.w * 0.015);
+    float2 nxz = turn * (normal.xz / axes) - bed.xy * ny;
+    surfaceNormal = normalize(float3(nxz.x, ny, nxz.y));
+    chipSurface = float3(bed.z, clamp(exposed / form.x, 0.0, 1.0), profile.z);
+    return ground.xyz + float3(delta.x, dot(bed.xy, delta) + exposed, delta.y);
+}
+
+vertex PebbleVSOut pebble_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                 const device packed_float3* positions [[buffer(0)]],
+                                 const device packed_float3* normals [[buffer(1)]],
+                                 constant FrameUniforms& f [[buffer(2)]],
+                                 constant DrawUniforms& d [[buffer(3)]],
+                                 const device float* stones [[buffer(5)]],
+                                 constant PebbleUniforms& pu [[buffer(7)]]) {
+    PebbleVSOut o;
+    float3 n, surface;
+    float3 world = chipPosition(stones + iid * 15, float3(positions[vid]), float3(normals[vid]), pu, n, surface);
+    float3 rel = world - f.cameraPos.xyz;
+    o.rel = rel;
+    o.world = world;
+    o.normal = n;
+    o.chipSurface = surface;
+    o.position = curvedClip(f, rel, d.flags.x, o.viewRel);
+    return o;
+}
+
+vertex float4 pebble_shadow_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                   const device packed_float3* positions [[buffer(0)]],
+                                   const device packed_float3* normals [[buffer(1)]],
+                                   constant ShadowPassUniforms& s [[buffer(2)]],
+                                   constant DrawUniforms& d [[buffer(3)]],
+                                   const device float* stones [[buffer(5)]],
+                                   constant PebbleUniforms& pu [[buffer(7)]]) {
+    float3 n, surface;
+    float3 world = chipPosition(stones + iid * 15, float3(positions[vid]), float3(normals[vid]), pu, n, surface);
+    float3 p = world + d.model[3].xyz;   // model translation = -camera (camera-relative)
+    float2 fc = p.xz - s.warp.xy;
+    p.y -= dot(fc, fc) * s.warp.z;
+    return s.lightViewProj * float4(p, 1.0);
+}
+
+fragment float4 pebble_fragment(PebbleVSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS,
+                                texture2d<float> chipDetail [[texture(7)]], sampler detailSampler [[sampler(2)]]) {
+    float3 meshNormal = normalize(in.normal);
+    float3 planes = pow(abs(meshNormal), float3(4.0));
+    planes /= planes.x + planes.y + planes.z;
+    float exposure = in.chipSurface.z;
+    float3 p = in.world * mix(6.8, 4.0, exposure);
+    float4 sideX = chipDetail.sample(detailSampler, p.zy + float2(0.43, 0.19));
+    float4 top = chipDetail.sample(detailSampler, p.xz);
+    float4 sideZ = chipDetail.sample(detailSampler, p.xy + float2(0.12, 0.71));
+    float4 grit = sideX * planes.x + top * planes.y + sideZ * planes.z;
+    float3 bump = float3(0.0, sideX.g - 0.5, sideX.r - 0.5) * planes.x
+                + float3(top.r - 0.5, 0.0, top.g - 0.5) * planes.y + float3(sideZ.r - 0.5, sideZ.g - 0.5, 0.0) * planes.z;
+    bump -= meshNormal * dot(bump, meshNormal);
+    float3 n = normalize(meshNormal - bump * (2.0 * MOON_SLOPE_RANGE * mix(0.39, 0.91, exposure)));
+    float dust = smoothstep(0.18, 0.96, meshNormal.y) * (0.64 - 0.29 * exposure + 0.12 * (1.0 - grit.a));
+    float3 stone = mix(MOON_ROCK_COLOR * 0.95, MOON_SOIL_COLOR * 1.12, dust);
+    float3 albedo = stone * (0.81 + 0.46 * in.chipSurface.x) * (1.0 + (grit.b - 0.5) * mix(0.74, 1.25, exposure))
+        * mix(0.93, 1.0, grit.a) * mix(0.88, 1.0, smoothstep(0.0, 0.26, in.chipSurface.y));
+    float3 v = normalize(-in.viewRel);
+    float sunVis = dot(meshNormal, f.sunDir.xyz) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, meshNormal) : 1.0;
+    float3 lit = shadeRegolith(f, albedo, n, v, sunVis, meshNormal);
+    // Sunlit dust reflects a little light onto the neighbour-facing rock faces
+    lit += albedo / PI_F * float3(1.0, 0.95, 0.88) * (max(f.sunDir.y, 0.0) * f.params1.z) * (0.30 - 0.18 * max(meshNormal.y, 0.0));
+    return float4(lit, 1.0);
+}
+
 // --- Lander model (CurvedStandardMaterial: matte, roughness 0.9, no metal) ---
 struct ModelVSOut {
     float4 position [[position]];
