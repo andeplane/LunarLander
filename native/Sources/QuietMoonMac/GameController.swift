@@ -120,6 +120,7 @@ final class GameController: NSObject, MTKViewDelegate {
                                 stone: res?.appendingPathComponent("stone-detail.bin"))
         renderer.loadLanderModel(url: res?.appendingPathComponent("apollo-lm.glb"))
         if !options.noRocks { renderer.loadRocks(url: res?.appendingPathComponent("rocks.bin")) }
+        if !options.noPebbles { renderer.loadPebbles(url: res?.appendingPathComponent("pebbles.bin")) }
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
         hud.data.autoplay = options.autoplay
     }
