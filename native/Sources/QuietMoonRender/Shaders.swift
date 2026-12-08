@@ -633,6 +633,60 @@ fragment float4 model_fragment(ModelVSOut in [[stage_in]], bool front [[front_fa
     return float4(lit, 1.0);
 }
 
+// --- Apollo rover (MeshStandardMaterial finishes: GGX metal/rough, alpha-tested wire mesh) ---
+struct RoverMaterial {
+    float4 pbr;       // metalness, roughness, alphaTest, has alpha map
+    float4 repeats;   // map repeat xy, alpha map repeat zw
+};
+
+fragment float4 rover_fragment(ModelVSOut in [[stage_in]], bool front [[front_facing]],
+                               constant FrameUniforms& f [[buffer(2)]], constant DrawUniforms& d [[buffer(3)]],
+                               constant RoverMaterial& m [[buffer(5)]], SHADOW_ARGS,
+                               texture2d<float> albedoMap [[texture(8)]], texture2d<float> alphaMap [[texture(9)]],
+                               sampler linearRepeat [[sampler(2)]]) {
+    // three.js UVs start at the bottom of the image
+    if (m.pbr.w > 0.5) {
+        float2 uv = in.uv * m.repeats.zw;
+        if (alphaMap.sample(linearRepeat, float2(uv.x, 1.0 - uv.y)).g < m.pbr.z) discard_fragment();
+    }
+    float3 albedo = d.color.rgb;
+    if (d.flags.z > 0.5) {
+        float2 uv = in.uv * m.repeats.xy;
+        albedo *= albedoMap.sample(linearRepeat, float2(uv.x, 1.0 - uv.y)).rgb;
+    }
+    float3 n = normalize(in.normal) * (front ? 1.0 : -1.0);
+    float3 v = normalize(-in.viewRel);
+    float3 l = f.sunDir.xyz;
+    float metal = m.pbr.x;
+    float rough = clamp(m.pbr.y, 0.06, 1.0);
+    float a = rough * rough;
+    float3 diffuse = albedo * (1.0 - metal);
+    float3 f0 = mix(float3(0.04), albedo, metal);
+    float nv = max(dot(n, v), 1e-3);
+    float nl = max(dot(n, l), 0.0);
+    float3 h = normalize(l + v);
+    float nh = max(dot(n, h), 0.0);
+    float a2 = a * a;
+    float dd = nh * nh * (a2 - 1.0) + 1.0;
+    float D = a2 / (PI_F * dd * dd);
+    float k = a * 0.5;
+    float G = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    float3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    float3 spec = D * G * F / max(4.0 * nv * nl, 1e-3);
+    float sunVis = nl > 0.0 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
+    float3 lit = (diffuse / PI_F + spec) * f.sunDir.w * sunVis * nl;
+    // Sunlit regolith below is the only big light source besides the sun: diffuse bounce
+    // on down-facing surfaces and a grey horizon in reflections; the sky above is black.
+    float3 groundRadiance = MOON_SOIL_COLOR * f.sunDir.w * max(f.sunDir.y, 0.0) / PI_F;
+    lit += diffuse * groundRadiance * (0.5 - 0.5 * n.y);
+    lit += diffuse / PI_F * (f.earthDir.w * max(dot(n, f.earthDir.xyz), 0.0) + f.params0.y * f.params1.z + 0.02);
+    float3 r = reflect(-v, n);
+    float3 fr = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+    float below = smoothstep(0.05, -0.25 - rough, r.y);
+    lit += fr * groundRadiance * below;
+    return float4(lit, 1.0);
+}
+
 // --- Fullscreen passes ---
 struct FSOut { float4 position [[position]]; float2 ndc; float2 uv; };
 
