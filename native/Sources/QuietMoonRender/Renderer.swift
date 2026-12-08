@@ -500,6 +500,18 @@ public final class Renderer {
             drawCalls += 1
             triangles += chunk.indexCount / 3
         }
+        // Far terrain out to the horizon (its own skirt walls hide the seam to the chunks)
+        if let far = terrain.far, let farIndices = far.indexBuffer, far.indexCount > 0 {
+            let rel = (SIMD3<Double>(far.centerX, 0, far.centerZ) - cam.position).float3
+            var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero, flags: [1, 0, 0, 0])
+            enc.setVertexBuffer(far.positions, offset: 0, index: 0)
+            enc.setVertexBuffer(far.normals, offset: 0, index: 1)
+            enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: far.indexCount, indexType: .uint32,
+                                      indexBuffer: farIndices, indexBufferOffset: 0)
+            drawCalls += 1
+            triangles += far.indexCount / 3
+        }
 
         // Rocks: one instanced draw per (chunk, prototype)
         if let rocks = rockLibrary, drawRocks {

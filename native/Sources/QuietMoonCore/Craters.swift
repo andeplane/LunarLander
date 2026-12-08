@@ -250,7 +250,7 @@ private func populationSplitRadius(_ w: Double, _ d: Double, _ cutoff: Double) -
     min(w, d) / (10 * cutoff)
 }
 
-private func sizeBands(_ w: Double, _ d: Double, _ p: CraterParams) -> [(String, Double, Double)] {
+func sizeBands(_ w: Double, _ d: Double, _ p: CraterParams) -> [(String, Double, Double)] {
     let cutoff = 1 + max(p.rimWidth, minEjectaExtent)
     let split = min(max(populationSplitRadius(w, d, cutoff), p.minRadius), p.maxRadius)
     let giant = min(max(min(w, d) / maxInfluenceFactor(p), split), p.maxRadius)
