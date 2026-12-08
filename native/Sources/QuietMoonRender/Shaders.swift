@@ -655,9 +655,10 @@ fragment float4 sky_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[
     float4 h = f.invViewProj * float4(in.ndc, 1.0, 1.0);
     float3 dir = normalize(h.xyz / h.w);
 
-    // Milky Way sphere rotated PI/2 about X (CelestialSystem), three.js sphere UVs.
-    float3 sd = float3(dir.x, -dir.z, dir.y);
-    float u = atan2(sd.z, -sd.x) / (2.0 * PI_F) + 0.5;
+    // Milky Way sphere rotated PI/2 about X (CelestialSystem): world = Rx(PI/2) * local,
+    // so local = (x, z, -y). three.js SphereGeometry UVs: phi = atan2(z, -x) in [0, 2PI).
+    float3 sd = float3(dir.x, dir.z, -dir.y);
+    float u = atan2(sd.z, -sd.x) / (2.0 * PI_F);  // repeat addressing wraps negatives
     float v = acos(clamp(sd.y, -1.0, 1.0)) / PI_F;
     float3 color = srgbToLinear(stars.sample(s, float2(u, v)).rgb) * f.params1.w;
 

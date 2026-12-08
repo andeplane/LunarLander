@@ -7,7 +7,7 @@ import Foundation
 
 public struct FarTerrainConfig: Sendable {
     /// Grid spacing in metres; a multiple of reliefLatticeSpacing.
-    public var spacing: Double = 100
+    public var spacing: Double = 50  // web: 100; finer relief and craters toward the horizon
     /// Distance from the grid centre to its edge in metres.
     public var halfExtent: Double = 24_000  // web: 16_800; the Mac can afford a wider horizon
     /// The grid is recentred once the camera is this far (x0.75) from its centre.
