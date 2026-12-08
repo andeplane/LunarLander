@@ -38,8 +38,8 @@ struct ShadowPassUniforms {
 }
 
 final class SunShadows {
-    let mapSize = 2048
-    let movingMapSize = 1024
+    let mapSize = 4096  // web: 2048; sharper rock and pebble shadows on the Mac
+    let movingMapSize = 2048
     let baseHalfExtent = 40.0
     let cascadeRatio = 7.0
     let maxHalfExtent = 4000.0
@@ -80,8 +80,8 @@ final class SunShadows {
             d.storageMode = .private
             return device.makeTexture(descriptor: d)!
         }
-        maps = (0..<3).map { _ in depthTexture(2048) }
-        movingMap = depthTexture(1024)
+        maps = (0..<3).map { _ in depthTexture(4096) }
+        movingMap = depthTexture(2048)
         let pd = MTLRenderPipelineDescriptor()
         pd.vertexFunction = library.makeFunction(name: "shadow_vertex")
         pd.fragmentFunction = nil

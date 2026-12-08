@@ -182,7 +182,7 @@ public final class Renderer {
         let sd = MTLSamplerDescriptor()
         sd.minFilter = .linear; sd.magFilter = .linear; sd.mipFilter = .linear
         sd.sAddressMode = .repeat; sd.tAddressMode = .clampToEdge
-        sd.maxAnisotropy = 8
+        sd.maxAnisotropy = 16  // web: 8; crisper regolith at grazing angles
         sampler = device.makeSamplerState(descriptor: sd)!
         sd.tAddressMode = .repeat
         detailSampler = device.makeSamplerState(descriptor: sd)!
