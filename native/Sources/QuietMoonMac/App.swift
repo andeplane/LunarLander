@@ -11,6 +11,7 @@
 //   --snapshot-dir DIR  where snapshots go (default /tmp)
 //   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
 //   --quit-after S      with --offscreen: quit after S seconds
+//   --explore           start in Explore (free flight); Tab switches between it and the lander
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -38,6 +39,7 @@ struct LaunchOptions {
     var camera: String?
     var cameraAt = 0.0
     var poses: [CameraPose] = []
+    var explore = false
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -45,6 +47,7 @@ struct LaunchOptions {
         while i < args.count {
             switch args[i] {
             case "--autoplay": o.autoplay = true
+            case "--explore": o.explore = true
             case "--fullscreen": o.fullscreen = true
             case "--mission": i += 1; o.mission = Int(args[safe: i] ?? "") ?? 0
             case "--benchmark": i += 1; o.benchmarkSeconds = Double(args[safe: i] ?? "") ?? 10
@@ -189,17 +192,32 @@ final class GameMTKView: MTKView {
         controller?.keys.keyDown(event.keyCode, isRepeat: event.isARepeat)
     }
     override func keyUp(with event: NSEvent) { controller?.keys.keyUp(event.keyCode) }
+    override func flagsChanged(with event: NSEvent) {
+        // Shift arrives as a modifier change, not a key press
+        if event.modifierFlags.contains(.shift) { controller?.keys.keyDown(Key.shift, isRepeat: true) }
+        else { controller?.keys.keyUp(Key.shift); controller?.keys.keyUp(Key.rightShift) }
+    }
     override func resignFirstResponder() -> Bool { controller?.keys.releaseAll(); return true }
     override func mouseDown(with event: NSEvent) { lastDrag = event.locationInWindow; window?.makeFirstResponder(self) }
     override func mouseDragged(with event: NSEvent) {
         guard let controller, let last = lastDrag else { return }
         let p = event.locationInWindow
+        if controller.exploring {
+            controller.exploreYaw -= Double(p.x - last.x) * 0.004
+            controller.explorePitch = min(max(controller.explorePitch + Double(p.y - last.y) * 0.004, -1.55), 1.55)
+            lastDrag = p
+            return
+        }
         controller.orbitYawOffset -= Double(p.x - last.x) * 0.005
         controller.orbitPitch = min(max(controller.orbitPitch - Double(p.y - last.y) * 0.005, -0.2), 1.4)
         lastDrag = p
     }
     override func scrollWheel(with event: NSEvent) {
         guard let controller else { return }
+        if controller.exploring {
+            controller.exploreSpeed = min(max(controller.exploreSpeed * (1 + Double(event.scrollingDeltaY) * 0.02), 1), 2000)
+            return
+        }
         controller.orbitDistance = min(max(controller.orbitDistance * (1 - Double(event.scrollingDeltaY) * 0.01), 6), 200)
     }
 }
