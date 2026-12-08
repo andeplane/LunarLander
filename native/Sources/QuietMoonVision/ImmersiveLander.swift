@@ -71,6 +71,8 @@ final class VisionLanderEngine {
     private var lastFrameTime = CACurrentMediaTime()
     private let startTime = CACurrentMediaTime()
     private var lastLogTime = 0.0
+    /// Head position at the first tracked frame: the player's seated eye, mapped onto the cockpit eye point.
+    private var seatOrigin: SIMD3<Double>?
 
     init(layerRenderer: LayerRenderer) throws {
         self.layerRenderer = layerRenderer
@@ -137,8 +139,12 @@ final class VisionLanderEngine {
         let alpha = 1.0
         let (landerPos, landerRot) = game.body.interpolated(alpha: alpha)
         let cockpit = landerPos + landerRot.act(LanderConfig.eyeOffset)
-        // Tracking origin sits at floor level; seat the player's head at the eye point
-        let seatedHeight = 1.2
+        // Map the head's first tracked position onto the cockpit eye. Assuming a fixed head height
+        // put the eye outside the cockpit shell whenever the tracked height differed (the simulator reports ~0 m).
+        if seatOrigin == nil, anchor != nil {
+            seatOrigin = SIMD3(Double(head.columns.3.x), Double(head.columns.3.y), Double(head.columns.3.z))
+        }
+        let seat = seatOrigin ?? SIMD3(0, 1.2, 0)
 
         var scene = SceneState()
         scene.landerPosition = landerPos
@@ -154,8 +160,8 @@ final class VisionLanderEngine {
         for (index, view) in drawable.views.enumerated() {
             let eyeFromOrigin = head * view.transform           // tracking origin <- eye
             let local = SIMD3<Double>(Double(eyeFromOrigin.columns.3.x),
-                                      Double(eyeFromOrigin.columns.3.y) - seatedHeight,
-                                      Double(eyeFromOrigin.columns.3.z))
+                                      Double(eyeFromOrigin.columns.3.y),
+                                      Double(eyeFromOrigin.columns.3.z)) - seat
             var camera = Camera()
             camera.position = cockpit + landerRot.act(local)
             let eyeRotation = simd_quatf(simd_float3x3(
