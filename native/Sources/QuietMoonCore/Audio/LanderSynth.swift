@@ -131,9 +131,10 @@ public final class LanderSynth: @unchecked Sendable {
             s *= master.value
             s = compressor.process(s)
             // Soft limit above 0.8: the compressor has no look-ahead, so the crash's opening
-            // transient would otherwise hit the hard clamp
+            // transient would otherwise hit the hard clamp. The ceiling is 0.98, not 1: tanh
+            // rounds to exactly 1 for large inputs, so a 0.2 range still produced full-scale samples.
             let a = abs(s)
-            if a > 0.8 { s = (s < 0 ? -1 : 1) * (0.8 + 0.2 * tanh((a - 0.8) / 0.2)) }
+            if a > 0.8 { s = (s < 0 ? -1 : 1) * (0.8 + 0.18 * tanh((a - 0.8) / 0.18)) }
             out[i] = Float(s)
             time += dt
         }
