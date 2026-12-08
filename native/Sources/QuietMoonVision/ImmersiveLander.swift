@@ -55,7 +55,8 @@ public struct QuietMoonImmersiveContent: ImmersiveSpaceContent {
 @available(visionOS 2.0, *)
 final class VisionLanderEngine {
     static let farZ: Float = 100_000
-    static let nearZ: Float = 0.05
+    /// Compositor Services rejects a near plane under 0.1 m (cp_drawable_set_depth_range aborts).
+    static let nearZ: Float = 0.1
 
     let layerRenderer: LayerRenderer
     let renderer: Renderer
