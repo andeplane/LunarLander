@@ -33,6 +33,8 @@ public struct SceneState {
     public var landerOrientation = simd_quatd(angle: 0, axis: [0, 1, 0])
     /// False in the cockpit view: the lander still casts its shadow but is not drawn.
     public var drawLander = true
+    /// Draw the cockpit interior shell (window frame) around the eye.
+    public var drawCockpit = false
     public var engineThrottle: Double = 0
     public var padCenter: SIMD3<Double>? = nil
     public var padRadius: Double = 10
@@ -489,6 +491,18 @@ public final class Renderer {
             }
         }
 
+        // Cockpit shell: unlit dark panels and window struts (LanderVisuals.buildCockpit)
+        if let lp = scene.landerPosition, scene.drawCockpit {
+            let base = simd_float4x4(translation: (lp - cam.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
+                * simd_float4x4(translation: LanderConfig.eyeOffset.float3)
+                * simd_float4x4(rotationX: Float(-LanderConfig.cockpitViewPitchRad))
+            for part in cockpitParts() {
+                var draw = DrawUniforms(model: base * part.model, color: [0, 0, 0, 1], emissive: part.emissive, flags: [0, 1, 0, 0])
+                drawMesh(enc, part.mesh, &draw, &frame)
+                drawCalls += 1
+            }
+        }
+
         // Pad ring + beacon (transparent, no depth write)
         if let pc = scene.padCenter {
             if padRingCenter != pc {
@@ -568,6 +582,40 @@ public final class Renderer {
             parts.append(Part(mesh: cylinder, model: simd_float4x4(translation: [0, -2.4 - length, 0]) * simd_float4x4(scale: [0.55, length, 0.55]),
                               color: [0, 0, 0, 1], emissive: [4 * t, 3.2 * t, 2.2 * t, 0]))
         }
+        return parts
+    }
+
+    /// The cockpit interior of src/lander/LanderVisuals.ts, in eye space (window at -Z).
+    private func cockpitParts() -> [Part] {
+        let shell: SIMD4<Float> = [0.0030, 0.0030, 0.0037, 0]     // 0x0a0a0c, linear
+        let strut: SIMD4<Float> = [0.0103, 0.0116, 0.0144, 0]     // 0x1a1c20
+        let glow: SIMD4<Float> = [0.0091 * 0.85, 0.0319 * 0.85, 0.0685 * 0.85, 0]   // 0x18324a at 85 %
+        let d: Float = 0.75, w: Float = 1.7, h: Float = 1.3
+        let winW: Float = 1.15, winH: Float = 0.78, winCY: Float = 0.02
+        var parts: [Part] = []
+        func panel(_ pw: Float, _ ph: Float, _ x: Float, _ y: Float, _ z: Float, ry: Float = 0, rx: Float = 0,
+                   color: SIMD4<Float>? = nil) {
+            let m = simd_float4x4(translation: [x, y, z]) * simd_float4x4(rotationX: rx) * simd_float4x4(rotationY: ry)
+                * simd_float4x4(scale: [pw, ph, 0.004])
+            parts.append(Part(mesh: box, model: m, color: .zero, emissive: color ?? shell))
+        }
+        let sideW = (w - winW) / 2
+        panel(w, h / 2 - (winCY + winH / 2), 0, (h / 2 + winCY + winH / 2) / 2, -d)
+        panel(w, h / 2 + (winCY - winH / 2), 0, (winCY - winH / 2 - h / 2) / 2, -d)
+        panel(sideW, winH, -(winW + sideW) / 2, winCY, -d)
+        panel(sideW, winH, (winW + sideW) / 2, winCY, -d)
+        panel(2 * d, h, -w / 2, 0, 0, ry: .pi / 2)
+        panel(2 * d, h, w / 2, 0, 0, ry: -.pi / 2)
+        panel(w, 2 * d, 0, -h / 2, 0, rx: -.pi / 2)
+        panel(w, 2 * d, 0, h / 2, 0, rx: .pi / 2)
+        panel(w, h, 0, 0, d, ry: .pi)
+        for x in [-winW / 6, winW / 6] {
+            parts.append(Part(mesh: box, model: simd_float4x4(translation: [x, winCY, -d + 0.005]) * simd_float4x4(scale: [0.025, winH, 0.02]),
+                              color: .zero, emissive: strut))
+        }
+        parts.append(Part(mesh: box, model: simd_float4x4(translation: [0, winCY - winH / 2 + 0.015, -d + 0.01]) * simd_float4x4(scale: [winW, 0.03, 0.04]),
+                          color: .zero, emissive: strut))
+        panel(winW * 0.9, 0.18, 0, winCY - winH / 2 - 0.14, -d + 0.02, rx: 0.5, color: glow)
         return parts
     }
 

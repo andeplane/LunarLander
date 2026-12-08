@@ -22,6 +22,12 @@ public extension simd_float4x4 {
         self = simd_float4x4(diagonal: SIMD4<Float>(s.x, s.y, s.z, 1))
     }
 
+    init(rotationX a: Float) {
+        let c = cos(a), s = sin(a)
+        self = simd_float4x4(columns: (SIMD4<Float>(1, 0, 0, 0), SIMD4<Float>(0, c, s, 0),
+                                       SIMD4<Float>(0, -s, c, 0), SIMD4<Float>(0, 0, 0, 1)))
+    }
+
     init(rotationY a: Float) {
         let c = cos(a), s = sin(a)
         self = simd_float4x4(columns: (SIMD4<Float>(c, 0, -s, 0), SIMD4<Float>(0, 1, 0, 0),
