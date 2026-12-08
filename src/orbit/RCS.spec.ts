@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
+import { HOLD_RATE } from './attitude';
 import { advanceFlight, type FlightControls, killRotation, launch } from './flight';
 import { RCS_CAPACITY } from './RCS';
 import { RCSJets } from './RCSJets';
@@ -88,5 +89,40 @@ describe('reaction control system', () => {
     advanceFlight(s, { ...free, lever: 0.5 }, 0.5);
     expect(s.throttle).toBe(0.5);
     expect(s.fuel).toBeLessThan(initialMain);
+  });
+
+  describe('attitude hold', () => {
+    const hold: FlightControls = { ...free, hold: true };
+
+    it('turns at a fixed rate while a key is held and stops at the release angle', () => {
+      const s = launch();
+      advanceFlight(s, { ...hold, pitchInput: 1 }, 3);
+      expect(s.angularVelocity.x).toBeCloseTo(HOLD_RATE, 8);
+      expect(Math.hypot(s.angularVelocity.y, s.angularVelocity.z)).toBeLessThan(1e-12);
+      advanceFlight(s, hold, 1);
+      expect(s.angularVelocity.length()).toBe(0);
+      const stopped = s.orientation.clone();
+      const fuel = s.rcsFuel;
+      advanceFlight(s, hold, 5);
+      expect(stopped.angleTo(s.orientation)).toBeLessThan(1e-12);
+      expect(s.rcsFuel).toBe(fuel);
+      expect(s.rcsFiring.every((duty) => duty === 0)).toBe(true);
+    });
+
+    it('damps an existing tumble on every axis and pays for it from the RCS tank', () => {
+      const s = launch();
+      s.angularVelocity.set(0.3, -0.2, 0.4);
+      advanceFlight(s, hold, 3);
+      expect(s.angularVelocity.length()).toBe(0);
+      expect(s.rcsFuel).toBeLessThan(RCS_CAPACITY);
+    });
+
+    it('cancels cross-axis drift while turning on one axis', () => {
+      const s = launch();
+      s.angularVelocity.set(0, 0.2, 0);
+      advanceFlight(s, { ...hold, yawInput: 1 }, 3);
+      expect(s.angularVelocity.z).toBeCloseTo(-HOLD_RATE, 8);
+      expect(Math.abs(s.angularVelocity.y)).toBeLessThan(1e-12);
+    });
   });
 });

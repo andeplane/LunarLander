@@ -56,9 +56,12 @@ const overlay = byId('overlay'),
   pauseButton = byId<HTMLButtonElement>('pause');
 const brake = byId<HTMLButtonElement>('stop-spin');
 const hud = byId('hud');
+const holdButton = byId<HTMLButtonElement>('hold');
+const HOLD_KEY = 'quiet-moon.attitude-hold';
+let attitudeHold = localStorage.getItem(HOLD_KEY) !== 'off';
 
 let state = launch();
-let controls: FlightControls = { attitude: 'inertial', lever: 0 };
+let controls: FlightControls = { attitude: 'inertial', lever: 0, hold: attitudeHold };
 let camera: 'map' | 'flight' = 'flight';
 let warp = 1;
 let paused = false;
@@ -83,6 +86,13 @@ function brakeSpin() {
   killRotation(state);
   refreshIn = 0;
 }
+function setAttitudeHold(on: boolean) {
+  attitudeHold = controls.hold = on;
+  localStorage.setItem(HOLD_KEY, on ? 'on' : 'off');
+  holdButton.setAttribute('aria-pressed', String(on));
+  refreshIn = 0;
+}
+setAttitudeHold(attitudeHold);
 function chooseView(next: typeof camera) {
   camera = next;
   for (const b of viewButtons) b.setAttribute('aria-pressed', String(b.dataset.view === next));
@@ -114,6 +124,7 @@ function updateOverlay() {
     lever,
     warpSelect,
     brake,
+    holdButton,
     ...rotation.buttons,
     byId<HTMLButtonElement>('cut'),
     byId<HTMLButtonElement>('full'),
@@ -144,7 +155,7 @@ function pause() {
 }
 function restart() {
   state = launch();
-  controls = { attitude: 'inertial', lever: 0 };
+  controls = { attitude: 'inertial', lever: 0, hold: attitudeHold };
   rotation.clear();
   paused = false;
   setWarp(1);
@@ -164,6 +175,7 @@ lever.oninput = () => setThrottle(Number(lever.value) / 100);
 byId('cut').onclick = () => setThrottle(0);
 byId('full').onclick = () => setThrottle(1);
 brake.onclick = brakeSpin;
+holdButton.onclick = () => setAttitudeHold(!attitudeHold);
 pauseButton.onclick = pause;
 byId('resume').onclick = pause;
 byId('retry').onclick = restart;
@@ -230,6 +242,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (key === 'z' && !event.repeat) brakeSpin();
+  if (key === 't' && !event.repeat) setAttitudeHold(!attitudeHold);
   if (key === 'arrowup' || key === 'arrowdown') {
     event.preventDefault();
     setThrottle(controls.lever + (key === 'arrowup' ? 0.05 : -0.05));

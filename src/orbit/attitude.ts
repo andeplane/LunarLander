@@ -10,6 +10,8 @@ const requested = new Vector3();
 const current = new Vector3();
 const MAX_RATE = 1.2; // rad/s
 const PRESET_SLEW = 0.65; // rad/s
+/** Body rate commanded by a held key while attitude hold is on (about 23°/s). */
+export const HOLD_RATE = 0.4; // rad/s
 
 /** Request opposing jet thrust until the body comes to rest. */
 export function killRotation(state: FlightState) {
@@ -26,7 +28,16 @@ export function rotateCraft(
   const orientation = state.orientation;
   const rates = state.angularVelocity;
   oldRate.copy(rates);
-  if (controls.attitude === 'inertial') {
+  if (controls.attitude === 'inertial' && controls.hold) {
+    // Stability assist: keys command a body rate, and every axis without input
+    // is driven to rest, so the craft stops at the angle where a key is released.
+    // The RCS jets pay for this, so corrections draw from the RCS tank.
+    state.arrestingSpin = false;
+    requested
+      .set(controls.pitchInput ?? 0, controls.rollInput ?? 0, -(controls.yawInput ?? 0))
+      .multiplyScalar(HOLD_RATE)
+      .sub(rates);
+  } else if (controls.attitude === 'inertial') {
     requested.set(controls.pitchInput ?? 0, controls.rollInput ?? 0, -(controls.yawInput ?? 0));
     if (requested.lengthSq() > 0) {
       state.arrestingSpin = false;
