@@ -5,6 +5,11 @@
 //   --mission N         start at mission N (0-based)
 //   --benchmark S       run S seconds after a 3 s warm-up, print fps, quit
 //   --fullscreen        start in full screen
+//   --offscreen [WxH]   render headless into an offscreen texture (works with the
+//                       screen locked); default 2880x1800
+//   --snapshot T1,T2    with --offscreen: write PNGs at these run times (seconds)
+//   --snapshot-dir DIR  where snapshots go (default /tmp)
+//   --quit-after S      with --offscreen: quit after S seconds
 
 import AppKit
 import MetalKit
@@ -15,6 +20,12 @@ struct LaunchOptions {
     var mission = 0
     var benchmarkSeconds = 0.0
     var fullscreen = false
+    var offscreen = false
+    var offscreenWidth = 2880
+    var offscreenHeight = 1800
+    var snapshotTimes: [Double] = []
+    var snapshotDir = "/tmp"
+    var quitAfter = 0.0
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -25,6 +36,15 @@ struct LaunchOptions {
             case "--fullscreen": o.fullscreen = true
             case "--mission": i += 1; o.mission = Int(args[safe: i] ?? "") ?? 0
             case "--benchmark": i += 1; o.benchmarkSeconds = Double(args[safe: i] ?? "") ?? 10
+            case "--offscreen":
+                o.offscreen = true
+                if let next = args[safe: i + 1], !next.hasPrefix("--") {
+                    let parts = next.split(separator: "x").compactMap { Int($0) }
+                    if parts.count == 2 { o.offscreenWidth = parts[0]; o.offscreenHeight = parts[1]; i += 1 }
+                }
+            case "--snapshot": i += 1; o.snapshotTimes = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
+            case "--snapshot-dir": i += 1; o.snapshotDir = args[safe: i] ?? "/tmp"
+            case "--quit-after": i += 1; o.quitAfter = Double(args[safe: i] ?? "") ?? 0
             default: break
             }
             i += 1
@@ -86,7 +106,10 @@ final class ControllerHolder: ObservableObject {
             return
         }
         do {
-            controller = try GameController(device: device, options: LaunchOptions.parse(CommandLine.arguments))
+            let options = LaunchOptions.parse(CommandLine.arguments)
+            let c = try GameController(device: device, options: options)
+            controller = c
+            if options.offscreen { DispatchQueue.main.async { c.startHeadless() } }
         } catch {
             self.error = "Failed to start renderer: \(error)"
             print(self.error!)

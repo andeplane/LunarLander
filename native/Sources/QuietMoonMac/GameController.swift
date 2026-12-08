@@ -7,6 +7,7 @@ import Foundation
 import MetalKit
 import QuietMoonCore
 import QuietMoonRender
+import ImageIO
 import simd
 
 struct HUDData {
@@ -135,6 +136,73 @@ final class GameController: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
+        if options.offscreen { return }
+        tick { scene, ground in
+            if let drawable = view.currentDrawable {
+                renderer.render(scene: scene, drawable: drawable, groundHeight: ground)
+            }
+        }
+    }
+
+    // MARK: Headless (offscreen) runs: work with the screen locked or the display asleep.
+
+    private var offscreenTarget: MTLTexture?
+    private var headlessTimer: Timer?
+    private var pendingSnapshots: [Double] = []
+    private var headlessActivity: NSObjectProtocol?
+
+    func startHeadless() {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: options.offscreenWidth,
+                                                         height: options.offscreenHeight, mipmapped: false)
+        d.usage = [.renderTarget]
+        d.storageMode = .shared
+        offscreenTarget = renderer.device.makeTexture(descriptor: d)
+        pendingSnapshots = options.snapshotTimes.sorted()
+        // Without a visible window macOS App Naps the process and throttles the timer to a few Hz.
+        headlessActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
+                                                                 reason: "Headless render")
+        print("HEADLESS \(options.offscreenWidth)x\(options.offscreenHeight) snapshots=\(pendingSnapshots)")
+        fflush(stdout)
+        let timer = Timer(timeInterval: 1.0 / 240, repeats: true) { [weak self] _ in self?.headlessFrame() }
+        RunLoop.main.add(timer, forMode: .common)
+        headlessTimer = timer
+    }
+
+    private func headlessFrame() {
+        guard let target = offscreenTarget else { return }
+        let time = CACurrentMediaTime() - startTime
+        tick { scene, ground in
+            renderer.render(scene: scene, target: target, groundHeight: ground)?.waitUntilCompleted()
+        }
+        if let next = pendingSnapshots.first, time >= next {
+            pendingSnapshots.removeFirst()
+            let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(String(format: "qm_%03.0f.png", next))
+            writePNG(target, to: url)
+            print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
+            fflush(stdout)
+        }
+        if options.quitAfter > 0 && time > options.quitAfter {
+            headlessTimer?.invalidate()
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func writePNG(_ texture: MTLTexture, to url: URL) {
+        let w = texture.width, h = texture.height, rowBytes = w * 4
+        var bytes = [UInt8](repeating: 0, count: rowBytes * h)
+        texture.getBytes(&bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes, space: space,
+                                  bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationFinalize(dest)
+    }
+
+    /// Advances the game one display frame and hands the scene to `render`.
+    private func tick(_ render: (SceneState, Double) -> Void) {
         let now = CACurrentMediaTime()
         let dt = min(now - lastTime, 0.1)
         lastTime = now
@@ -169,10 +237,7 @@ final class GameController: NSObject, MTKViewDelegate {
         scene.padRadius = game.mission.padRadius
         scene.time = time
 
-        if let drawable = view.currentDrawable {
-            let ground = sampler.height(scene.camera.position.x, scene.camera.position.z)
-            renderer.render(scene: scene, drawable: drawable, groundHeight: ground)
-        }
+        render(scene, sampler.height(scene.camera.position.x, scene.camera.position.z))
 
         // Stats
         frameCount += 1
