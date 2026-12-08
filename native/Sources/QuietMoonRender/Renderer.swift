@@ -31,6 +31,8 @@ public struct SceneState {
     public var camera = Camera()
     public var landerPosition: SIMD3<Double>? = nil
     public var landerOrientation = simd_quatd(angle: 0, axis: [0, 1, 0])
+    /// False in the cockpit view: the lander still casts its shadow but is not drawn.
+    public var drawLander = true
     public var engineThrottle: Double = 0
     public var padCenter: SIMD3<Double>? = nil
     public var padRadius: Double = 10
@@ -90,6 +92,7 @@ public final class Renderer {
     private let depthOff: MTLDepthStencilState
     private let sampler: MTLSamplerState
     private let library: MTLLibrary
+    private var shadows: SunShadows!
 
     private var starsTexture: MTLTexture?
     private var earthTexture: MTLTexture?
@@ -102,6 +105,11 @@ public final class Renderer {
     private var hdrMSAA: MTLTexture?
     private var hdrResolved: MTLTexture?
     private var depthMSAA: MTLTexture?
+    private var bloomLevels: [MTLTexture] = []
+    private var bloomPrefilter: MTLRenderPipelineState!
+    private var bloomDown: MTLRenderPipelineState!
+    private var bloomUp: MTLRenderPipelineState!
+    public var bloomThreshold: Float = 0.85
 
     public private(set) var lastDrawCalls = 0
     public private(set) var lastTriangles = 0
@@ -152,6 +160,22 @@ public final class Renderer {
         sampler = device.makeSamplerState(descriptor: sd)!
 
         box = SimpleMesh.box(device: device)
+        shadows = try SunShadows(device: device, library: lib)
+        func post(_ fs: String, additive: Bool) throws -> MTLRenderPipelineState {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = lib.makeFunction(name: "fullscreen_vertex")
+            d.fragmentFunction = lib.makeFunction(name: fs)
+            d.colorAttachments[0].pixelFormat = .rgba16Float
+            if additive {
+                d.colorAttachments[0].isBlendingEnabled = true
+                d.colorAttachments[0].sourceRGBBlendFactor = .one
+                d.colorAttachments[0].destinationRGBBlendFactor = .one
+            }
+            return try device.makeRenderPipelineState(descriptor: d)
+        }
+        bloomPrefilter = try post("bloom_prefilter", additive: false)
+        bloomDown = try post("bloom_down", additive: false)
+        bloomUp = try post("bloom_up", additive: true)
         cylinder = SimpleMesh.cylinder(device: device)
         beaconMesh = SimpleMesh.cylinder(device: device, segments: 12, topRadius: 0.5 / 0.9)
     }
@@ -182,6 +206,13 @@ public final class Renderer {
         dd.usage = [.renderTarget]
         dd.storageMode = .memoryless
         depthMSAA = device.makeTexture(descriptor: dd)
+        bloomLevels = (1...5).map { level in
+            let bd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: hdrFormat, width: max(1, width >> level),
+                                                              height: max(1, height >> level), mipmapped: false)
+            bd.usage = [.renderTarget, .shaderRead]
+            bd.storageMode = .private
+            return device.makeTexture(descriptor: bd)!
+        }
     }
 
     private func makeTonemapPipeline(format: MTLPixelFormat) throws -> MTLRenderPipelineState {
@@ -236,7 +267,17 @@ public final class Renderer {
         guard let cmd = commandQueue.makeCommandBuffer(), let tonemapPipeline else { return nil }
         var frame = frameUniforms(scene: scene, aspect: Float(width) / Float(max(height, 1)))
 
-        encodeScene(cmd: cmd, scene: scene, frame: &frame)
+        var landerShadow: (SIMD3<Double>, [(SimpleMesh, simd_float4x4)])?
+        if let lp = scene.landerPosition {
+            let base = simd_float4x4(translation: (lp - scene.camera.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
+            landerShadow = (lp, landerParts(throttle: 0).map { ($0.mesh, base * $0.model) })
+        }
+        var shadowFrame = shadows.update(cmd: cmd, cameraPosition: scene.camera.position, groundHeight: groundHeight,
+                                         sun: lighting.sunDirection, planetRadius: lighting.planetRadius,
+                                         terrain: terrain, lander: landerShadow)
+        encodeScene(cmd: cmd, scene: scene, frame: &frame, shadow: &shadowFrame)
+
+        encodeBloom(cmd: cmd)
 
         // Tone map into the drawable
         let pass = MTLRenderPassDescriptor()
@@ -247,6 +288,7 @@ public final class Renderer {
             enc.setRenderPipelineState(tonemapPipeline)
             enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 2)
             enc.setFragmentTexture(hdrResolved, index: 0)
+            enc.setFragmentTexture(bloomLevels.first, index: 1)
             enc.setFragmentSamplerState(sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
@@ -254,7 +296,42 @@ public final class Renderer {
         return cmd
     }
 
-    private func encodeScene(cmd: MTLCommandBuffer, scene: SceneState, frame: inout FrameUniforms) {
+    /// Threshold + downsample chain, then tent upsample adding each level into the next larger one.
+    private func encodeBloom(cmd: MTLCommandBuffer) {
+        guard let hdrResolved, !bloomLevels.isEmpty else { return }
+        func pass(_ target: MTLTexture, _ pipeline: MTLRenderPipelineState, _ source: MTLTexture, load: MTLLoadAction,
+                  params: SIMD4<Float>) {
+            let d = MTLRenderPassDescriptor()
+            d.colorAttachments[0].texture = target
+            d.colorAttachments[0].loadAction = load
+            d.colorAttachments[0].storeAction = .store
+            guard let enc = cmd.makeRenderCommandEncoder(descriptor: d) else { return }
+            var p = params
+            enc.setRenderPipelineState(pipeline)
+            enc.setFragmentTexture(source, index: 0)
+            enc.setFragmentSamplerState(clampSampler, index: 0)
+            enc.setFragmentBytes(&p, length: 16, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+        }
+        pass(bloomLevels[0], bloomPrefilter, hdrResolved, load: .dontCare, params: [bloomThreshold, 0, 0, 0])
+        for i in 1..<bloomLevels.count {
+            pass(bloomLevels[i], bloomDown, bloomLevels[i - 1], load: .dontCare, params: .zero)
+        }
+        // Radius 0.4: larger levels weigh a little less as they climb back up
+        for i in stride(from: bloomLevels.count - 1, to: 0, by: -1) {
+            pass(bloomLevels[i - 1], bloomUp, bloomLevels[i], load: .load, params: [0.8, 0, 0, 0])
+        }
+    }
+
+    private lazy var clampSampler: MTLSamplerState = {
+        let d = MTLSamplerDescriptor()
+        d.minFilter = .linear; d.magFilter = .linear
+        d.sAddressMode = .clampToEdge; d.tAddressMode = .clampToEdge
+        return device.makeSamplerState(descriptor: d)!
+    }()
+
+    private func encodeScene(cmd: MTLCommandBuffer, scene: SceneState, frame: inout FrameUniforms, shadow: inout ShadowFrame) {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = hdrMSAA
         pass.colorAttachments[0].resolveTexture = hdrResolved
@@ -277,6 +354,12 @@ public final class Renderer {
         enc.setFragmentSamplerState(sampler, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         drawCalls += 1
+
+        // Shadow maps for every lit pass
+        enc.setFragmentBytes(&shadow, length: MemoryLayout<ShadowFrame>.stride, index: 4)
+        for (i, map) in shadows.maps.enumerated() { enc.setFragmentTexture(map, index: 2 + i) }
+        enc.setFragmentTexture(shadows.movingMap, index: 5)
+        enc.setFragmentSamplerState(shadows.compareSampler, index: 1)
 
         // Terrain
         enc.setRenderPipelineState(terrainPipeline)
@@ -305,7 +388,7 @@ public final class Renderer {
 
         // Lander
         enc.setRenderPipelineState(meshPipeline)
-        if let lp = scene.landerPosition {
+        if let lp = scene.landerPosition, scene.drawLander {
             let base = simd_float4x4(translation: (lp - cam.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
             for part in landerParts(throttle: scene.engineThrottle) {
                 var draw = DrawUniforms(model: base * part.model, color: part.color, emissive: part.emissive, flags: [1, 0, 0, 0])

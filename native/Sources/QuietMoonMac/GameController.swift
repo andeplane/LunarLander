@@ -230,7 +230,8 @@ final class GameController: NSObject, MTKViewDelegate {
         let (pos, rot) = game.body.interpolated(alpha: alpha)
         var scene = SceneState()
         scene.camera = camera(landerPosition: pos, landerOrientation: rot)
-        scene.landerPosition = game.cameraMode == .cockpit ? nil : pos
+        scene.landerPosition = pos
+        scene.drawLander = game.cameraMode != .cockpit
         scene.landerOrientation = rot
         scene.engineThrottle = game.phase == .flying ? game.body.lastEffectiveThrottle : 0
         scene.padCenter = SIMD3<Double>(game.pad.x, game.pad.y, game.pad.z)

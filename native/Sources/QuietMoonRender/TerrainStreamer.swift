@@ -44,6 +44,8 @@ public final class TerrainStreamer {
     public private(set) var chunks: [GridKey: TerrainChunk] = [:]
     private var desired: [GridKey: Int] = [:]
     public private(set) var pendingCount = 0
+    /// Increments whenever a chunk mesh is added or replaced (shadow maps re-render on change).
+    public private(set) var revision = 0
 
     public init(device: MTLDevice, config: TerrainConfig = .default, lodLevels: [Int] = defaultLodLevels) {
         self.device = device
@@ -71,6 +73,7 @@ public final class TerrainStreamer {
             // Take the mesh if the chunk has none yet, or if it is the LOD wanted now
             if chunks[key] == nil || lod == wanted {
                 chunks[key] = upload(key: key, lod: lod, mesh: mesh)
+                revision += 1
             }
         }
 

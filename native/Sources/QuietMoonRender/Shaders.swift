@@ -22,6 +22,17 @@ struct DrawUniforms {
     float4 flags;           // x = curvature on, y = unlit
 };
 
+struct ShadowFrame {
+    float4x4 matrix[4];     // camera-relative world -> shadow texture space (3 terrain cascades + moving map)
+    float4 warp[4];         // xy = curvature centre (camera-relative xz), z = 1/(2R) or 0, w = active
+    float4 texel;           // world size of a texel per cascade (x, y, z) and the moving map (w)
+};
+
+struct ShadowPassUniforms {
+    float4x4 lightViewProj; // camera-relative world -> light clip
+    float4 warp;            // xy = curvature centre, z = 1/(2R)
+};
+
 constant float3 MOON_SOIL_COLOR = float3(0.122, 0.110, 0.094);
 constant float PI_F = 3.14159265358979;
 
@@ -54,6 +65,66 @@ vertex VSOut mesh_vertex(uint vid [[vertex_id]],
     return o;
 }
 
+// --- Sun shadows (port of SunShadows.ts) ---
+vertex float4 shadow_vertex(uint vid [[vertex_id]],
+                            const device packed_float3* positions [[buffer(0)]],
+                            constant ShadowPassUniforms& s [[buffer(2)]],
+                            constant DrawUniforms& d [[buffer(3)]]) {
+    float3 p = (d.model * float4(float3(positions[vid]), 1.0)).xyz;
+    float2 fc = p.xz - s.warp.xy;
+    p.y -= dot(fc, fc) * s.warp.z;
+    return s.lightViewProj * float4(p, 1.0);
+}
+
+static float3 shadowCoord(float4x4 m, float4 warp, float3 p, float3 n, float texel) {
+    p += n * (texel * 1.5);
+    float2 fc = p.xz - warp.xy;
+    p.y -= dot(fc, fc) * warp.z;
+    float4 c = m * float4(p, 1.0);
+    return c.xyz;
+}
+
+static float shadowPcf(depth2d<float> map, sampler cmp, float3 c) {
+    float2 o = float2(0.75 / float(map.get_width()));
+    return 0.25 * (map.sample_compare(cmp, c.xy + float2(-o.x, -o.y), c.z)
+                 + map.sample_compare(cmp, c.xy + float2(o.x, -o.y), c.z)
+                 + map.sample_compare(cmp, c.xy + float2(-o.x, o.y), c.z)
+                 + map.sample_compare(cmp, c.xy + float2(o.x, o.y), c.z));
+}
+
+static float shadowEdge(float3 c) {
+    float2 fc = abs(c.xy - 0.5) * 2.0;
+    return (c.z >= 1.0 || c.z <= 0.0) ? 1.0 : max(fc.x, fc.y);
+}
+
+static float sunVisibility(constant ShadowFrame& sf, depth2d<float> m0, depth2d<float> m1, depth2d<float> m2,
+                           depth2d<float> mm, sampler cmp, float3 p, float3 n) {
+    float vis = 1.0;
+    float blendOut = 1.0;   // how much of the result still comes from coarser cascades
+    float accumulated = 0.0;
+    for (int i = 0; i < 3; i++) {
+        if (sf.warp[i].w < 0.5) continue;
+        float texel = sf.texel[i];
+        float3 c = shadowCoord(sf.matrix[i], sf.warp[i], p, n, texel);
+        float edge = shadowEdge(c);
+        if (edge >= 1.0) continue;
+        float v = i == 0 ? shadowPcf(m0, cmp, c) : (i == 1 ? shadowPcf(m1, cmp, c) : shadowPcf(m2, cmp, c));
+        float w = 1.0 - smoothstep(0.85, 1.0, edge);
+        accumulated += blendOut * w * v;
+        blendOut *= (1.0 - w);
+        if (blendOut < 0.001) break;
+    }
+    vis = accumulated + blendOut;
+    if (sf.warp[3].w > 0.5 && vis > 0.0) {
+        float3 c = (sf.matrix[3] * float4(p + n * (2.6 * sf.texel.w), 1.0)).xyz;
+        if (all(c > 0.0) && all(c < 1.0)) {
+            c.z -= 0.0005;
+            vis = min(vis, shadowPcf(mm, cmp, c));
+        }
+    }
+    return vis;
+}
+
 // --- Regolith lighting (MoonMaterial.ts moonRegolithResponse) ---
 static float regolithResponse(float3 n, float3 v, float3 l, float backscatter, float surgeAmount) {
     float nl = max(dot(n, l), 0.0);
@@ -65,12 +136,12 @@ static float regolithResponse(float3 n, float3 v, float3 l, float backscatter, f
     return mix(1.0, seeliger, backscatter) * surge * phase;
 }
 
-static float3 shadeRegolith(constant FrameUniforms& f, float3 albedo, float3 n, float3 v) {
+static float3 shadeRegolith(constant FrameUniforms& f, float3 albedo, float3 n, float3 v, float sunVis) {
     float3 l = f.sunDir.xyz;
     float3 e = f.earthDir.xyz;
     float backscatter = f.params0.z, surge = f.params0.w;
     float3 brdf = albedo / PI_F;
-    float3 sun = float3(1.0) * f.sunDir.w * max(dot(n, l), 0.0) * regolithResponse(n, v, l, backscatter, surge);
+    float3 sun = float3(1.0) * (f.sunDir.w * sunVis) * max(dot(n, l), 0.0) * regolithResponse(n, v, l, backscatter, surge);
     float3 earth = float3(0.667, 0.733, 0.8) * f.earthDir.w * max(dot(n, e), 0.0) * regolithResponse(n, v, e, backscatter, surge);
     float3 ambient = float3(1.0, 0.96, 0.9) * (f.params0.y * f.params1.z);
     return brdf * (sun + earth + ambient);
@@ -101,7 +172,9 @@ static float mottle(float2 g, float footprint) {
     return tone;
 }
 
-fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]]) {
+#define SHADOW_ARGS constant ShadowFrame& sf [[buffer(4)]], depth2d<float> sm0 [[texture(2)]], depth2d<float> sm1 [[texture(3)]], depth2d<float> sm2 [[texture(4)]], depth2d<float> smm [[texture(5)]], sampler cmp [[sampler(1)]]
+
+fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS) {
     float3 n = normalize(in.normal);
     float2 ground = in.rel.xz + f.cameraPos.xz;
     float2 gdx = dfdx(ground), gdy = dfdy(ground);
@@ -109,11 +182,12 @@ fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& 
     float tone = mottle(ground, footprint);
     float3 albedo = MOON_SOIL_COLOR * max(1.0 + tone, 0.15);
     float3 v = normalize(-in.viewRel);
-    return float4(shadeRegolith(f, albedo, n, v), 1.0);
+    float sunVis = dot(n, f.sunDir.xyz) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
+    return float4(shadeRegolith(f, albedo, n, v, sunVis), 1.0);
 }
 
 fragment float4 mesh_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]],
-                              constant DrawUniforms& d [[buffer(3)]], bool front [[front_facing]]) {
+                              constant DrawUniforms& d [[buffer(3)]], SHADOW_ARGS) {
     if (d.flags.y > 0.5) {
         return float4(d.emissive.rgb, d.color.a);
     }
@@ -121,7 +195,8 @@ fragment float4 mesh_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [
     float3 v = normalize(-in.viewRel);
     float3 l = f.sunDir.xyz;
     float3 brdf = d.color.rgb / PI_F;
-    float3 lit = brdf * (f.sunDir.w * max(dot(n, l), 0.0)
+    float sunVis = dot(n, l) > 0.0 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
+    float3 lit = brdf * (f.sunDir.w * sunVis * max(dot(n, l), 0.0)
                          + f.earthDir.w * max(dot(n, f.earthDir.xyz), 0.0)
                          + f.params0.y * f.params1.z + 0.02);
     return float4(lit + d.emissive.rgb, d.color.a);
@@ -186,6 +261,36 @@ fragment float4 sky_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[
     return float4(color, 1.0);
 }
 
+// --- Bloom (stand-in for three's UnrealBloomPass: threshold 0.85, strength 0.5) ---
+fragment float4 bloom_prefilter(FSOut in [[stage_in]], texture2d<float> src [[texture(0)]], sampler s [[sampler(0)]],
+                                constant float4& p [[buffer(0)]]) {
+    float2 t = 1.0 / float2(src.get_width(), src.get_height());
+    float3 c = 0.25 * (src.sample(s, in.uv + t * float2(-0.5, -0.5)).rgb + src.sample(s, in.uv + t * float2(0.5, -0.5)).rgb
+                     + src.sample(s, in.uv + t * float2(-0.5, 0.5)).rgb + src.sample(s, in.uv + t * float2(0.5, 0.5)).rgb);
+    float lum = dot(c, float3(0.299, 0.587, 0.114));
+    float a = smoothstep(p.x, p.x + 0.01, lum);
+    return float4(min(c * a, float3(64.0)), 1.0);
+}
+
+fragment float4 bloom_down(FSOut in [[stage_in]], texture2d<float> src [[texture(0)]], sampler s [[sampler(0)]]) {
+    float2 t = 1.0 / float2(src.get_width(), src.get_height());
+    float3 c = src.sample(s, in.uv).rgb * 0.5
+        + 0.125 * (src.sample(s, in.uv + t * float2(-1, -1)).rgb + src.sample(s, in.uv + t * float2(1, -1)).rgb
+                 + src.sample(s, in.uv + t * float2(-1, 1)).rgb + src.sample(s, in.uv + t * float2(1, 1)).rgb);
+    return float4(c, 1.0);
+}
+
+fragment float4 bloom_up(FSOut in [[stage_in]], texture2d<float> src [[texture(0)]], sampler s [[sampler(0)]],
+                         constant float4& p [[buffer(0)]]) {
+    float2 t = 1.0 / float2(src.get_width(), src.get_height());
+    float3 c = src.sample(s, in.uv).rgb * 4.0;
+    c += 2.0 * (src.sample(s, in.uv + t * float2(-1, 0)).rgb + src.sample(s, in.uv + t * float2(1, 0)).rgb
+              + src.sample(s, in.uv + t * float2(0, -1)).rgb + src.sample(s, in.uv + t * float2(0, 1)).rgb);
+    c += src.sample(s, in.uv + t * float2(-1, -1)).rgb + src.sample(s, in.uv + t * float2(1, -1)).rgb
+       + src.sample(s, in.uv + t * float2(-1, 1)).rgb + src.sample(s, in.uv + t * float2(1, 1)).rgb;
+    return float4(c / 16.0 * p.x, 1.0);
+}
+
 static float3 RRTAndODTFit(float3 v) {
     float3 a = v * (v + 0.0245786) - 0.000090537;
     float3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
@@ -193,8 +298,9 @@ static float3 RRTAndODTFit(float3 v) {
 }
 
 fragment float4 tonemap_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]],
-                                 texture2d<float> hdr [[texture(0)]], sampler s [[sampler(0)]]) {
-    float3 color = hdr.sample(s, in.uv).rgb;
+                                 texture2d<float> hdr [[texture(0)]], texture2d<float> bloom [[texture(1)]],
+                                 sampler s [[sampler(0)]]) {
+    float3 color = hdr.sample(s, in.uv).rgb + bloom.sample(s, in.uv).rgb * 0.5;
     const float3x3 ACESInputMat = float3x3(float3(0.59719, 0.07600, 0.02840),
                                            float3(0.35458, 0.90834, 0.13383),
                                            float3(0.04823, 0.01566, 0.83777));
