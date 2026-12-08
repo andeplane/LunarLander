@@ -376,9 +376,10 @@ final class GameController: NSObject, MTKViewDelegate {
         case .explore:
             // High over the plains, looking out to the horizon
             var p = a + SIMD3(sin(orbit), 0, cos(orbit)) * 120
-            p.y = sampler.height(p.x, p.z) + 320
+            p.y = sampler.height(p.x, p.z) + 650
             cam.position = p
-            cam.orientation = simd_quatd(angle: orbit, axis: [0, 1, 0]) * simd_quatd(angle: -0.3, axis: [1, 0, 0])
+            // Pitched well down so the crater field below gives the height away
+            cam.orientation = simd_quatd(angle: orbit, axis: [0, 1, 0]) * simd_quatd(angle: -0.55, axis: [1, 0, 0])
             cam.fovYRadians = 65 * .pi / 180
         case .lander:
             let target = a + SIMD3(0, LanderConfig.gearHeight + 0.5, 0)
