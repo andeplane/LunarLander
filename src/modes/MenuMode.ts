@@ -73,7 +73,7 @@ export class MenuMode implements GameMode {
 
     const title = document.createElement('div');
     title.className = 'menu-title';
-    title.textContent = 'LUNAR EXPLORER';
+    title.textContent = 'QUIET MOON';
 
     const subtitle = document.createElement('div');
     subtitle.className = 'menu-subtitle';

@@ -2,7 +2,7 @@
 alwaysApply: true
 ---
 
-# Lunar Explorer Project Context
+# Quiet Moon Project Context
 
 A browser-based Moon exploration experience built with TypeScript and Three.js, featuring procedural terrain generation with LOD-based chunk streaming, delivering a visually compelling lunar surface you can fly over freely.
 

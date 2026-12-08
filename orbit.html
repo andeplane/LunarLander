@@ -4,14 +4,14 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <meta name="theme-color" content="#080b0e">
-    <link rel="icon" href="./favicon.svg"><title>Orbital descent · Lunar Explorer</title>
+    <link rel="icon" href="./favicon.svg"><title>Orbital descent · Quiet Moon</title>
   </head>
   <body>
     <main class="flight-screen" aria-label="Orbital descent">
       <canvas id="orbit-canvas" aria-label="Three-dimensional lunar flight. Drag to orbit the camera and scroll to zoom."></canvas>
       <div id="hud" class="hud">
         <section class="mission instrument" aria-label="Time and camera controls">
-          <div class="mission-row"><a class="home" href="./" title="Return to Lunar Explorer" aria-label="Return to Lunar Explorer">‹</a><span class="met" title="Mission elapsed time">MET</span><output id="time">00:00:00</output><button id="pause" aria-label="Pause flight" title="Pause (Esc)">Ⅱ</button></div>
+          <div class="mission-row"><a class="home" href="./" title="Return to Quiet Moon" aria-label="Return to Quiet Moon">‹</a><span class="met" title="Mission elapsed time">MET</span><output id="time">00:00:00</output><button id="pause" aria-label="Pause flight" title="Pause (Esc)">Ⅱ</button></div>
           <div class="view-switch" role="group" aria-label="Camera"><button data-view="flight" aria-pressed="true">Flight</button><button data-view="map" aria-pressed="false">Orbit map</button></div>
           <div class="warp-row"><label for="warp">Warp</label><select id="warp" aria-label="Requested time warp" title="Select time warp (keys 1–9)" aria-describedby="warp-limit"></select><output id="warp-limit" title="Active time warp limited by radar altitude"></output></div>
         </section>
