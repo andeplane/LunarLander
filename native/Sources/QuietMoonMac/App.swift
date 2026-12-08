@@ -12,6 +12,8 @@
 //   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
 //   --quit-after S      with --offscreen: quit after S seconds
 //   --explore           start in Explore (free flight); Tab switches between it and the lander
+//   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
+//                       and --camera cab[@T] switches to the driver's seat
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -40,6 +42,7 @@ struct LaunchOptions {
     var cameraAt = 0.0
     var poses: [CameraPose] = []
     var explore = false
+    var drive = false
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -48,6 +51,7 @@ struct LaunchOptions {
             switch args[i] {
             case "--autoplay": o.autoplay = true
             case "--explore": o.explore = true
+            case "--drive": o.drive = true
             case "--fullscreen": o.fullscreen = true
             case "--mission": i += 1; o.mission = Int(args[safe: i] ?? "") ?? 0
             case "--benchmark": i += 1; o.benchmarkSeconds = Double(args[safe: i] ?? "") ?? 10
@@ -205,6 +209,13 @@ final class GameMTKView: MTKView {
         if controller.exploring {
             controller.exploreYaw -= Double(p.x - last.x) * 0.004
             controller.explorePitch = min(max(controller.explorePitch + Double(p.y - last.y) * 0.004, -1.55), 1.55)
+            lastDrag = p
+            return
+        }
+        if controller.driving && !controller.roverCab {
+            controller.roverAzimuth -= Double(p.x - last.x) * 0.008
+            controller.roverElevation = min(max(controller.roverElevation - Double(p.y - last.y) * 0.005, 0.03), 0.98)
+            controller.roverTouchedOrbit = true
             lastDrag = p
             return
         }

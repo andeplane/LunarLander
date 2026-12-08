@@ -11,14 +11,15 @@ struct HUDView: View {
     var body: some View {
         ZStack {
             if d.explore { exploreOverlay }
-            if !d.explore && (d.phase == .flying || d.phase == .landed || d.phase == .crashed) {
+            if d.driving { roverOverlay }
+            if !d.explore && !d.driving && (d.phase == .flying || d.phase == .landed || d.phase == .crashed) {
                 instruments
             }
-            if !d.explore && d.phase == .briefing { briefing }
-            if !d.explore && d.phase == .crashed, let reason = d.crashReason {
+            if !d.explore && !d.driving && d.phase == .briefing { briefing }
+            if !d.explore && !d.driving && d.phase == .crashed, let reason = d.crashReason {
                 banner(reason, color: .red)
             }
-            if !d.explore && d.phase == .debrief { debrief }
+            if !d.explore && !d.driving && d.phase == .debrief { debrief }
             VStack {
                 HStack {
                     Spacer()
@@ -50,6 +51,32 @@ struct HUDView: View {
             }
             Spacer()
             Text("W A S D fly · Q / E down / up · Shift boost · drag to look · scroll speed · Tab lander")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.6))
+                .padding(.bottom, 10)
+        }
+        .padding(12)
+    }
+
+    private var roverOverlay: some View {
+        VStack {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("LUNAR ROVER").font(.system(size: 13, weight: .semibold)).tracking(3)
+                    Text(String(format: "SPD %4.1f km/h   HDG %03.0f°   ODO %.0f m", abs(d.roverSpeed) * 3.6, d.roverBearingDeg, d.roverDistance))
+                        .font(.system(size: 12, design: .monospaced))
+                    if d.roverWheelsDown < 4 {
+                        Text(d.roverWheelsDown == 0 ? "AIRBORNE" : "\(d.roverWheelsDown) WHEELS DOWN")
+                            .font(.system(size: 11, design: .monospaced)).foregroundColor(.orange)
+                    }
+                }
+                .padding(10)
+                .background(Color.black.opacity(0.35))
+                .cornerRadius(6)
+                Spacer()
+            }
+            Spacer()
+            Text("W / S drive · A / D steer · Space brake · C \(d.roverCab ? "chase view" : "driver's seat") · R recover · drag to orbit · V lander · Tab explore")
                 .font(.system(size: 11))
                 .foregroundColor(.white.opacity(0.6))
                 .padding(.bottom, 10)

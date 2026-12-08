@@ -37,6 +37,8 @@ public struct SceneState {
     public var drawCockpit = false
     public var engineThrottle: Double = 0
     public var padCenter: SIMD3<Double>? = nil
+    /// The Apollo rover, when driving.
+    public var rover: RoverPose? = nil
     public var padRadius: Double = 10
     public var time: Double = 0
     public init() {}
@@ -88,6 +90,8 @@ public final class Renderer {
     private var rockLibrary: RockLibrary?
     private lazy var heroRocks = HeroRocks(device: device)
     private var landerModel: LanderModel?
+    private var roverModel: RoverModel?
+    private let roverPipeline: MTLRenderPipelineState
     private var pebbles: PebbleRenderer?
     private let pebblePipeline: MTLRenderPipelineState
     /// Raised regolith pebbles near the camera.
@@ -167,6 +171,7 @@ public final class Renderer {
         meshPipeline = try pipeline("mesh_vertex", "mesh_fragment")
         rockPipeline = try pipeline("rock_vertex", "rock_fragment")
         modelPipeline = try pipeline("model_vertex", "model_fragment")
+        roverPipeline = try pipeline("model_vertex", "rover_fragment")
         pebblePipeline = try pipeline("pebble_vertex", "pebble_fragment")
         transparentPipeline = try pipeline("mesh_vertex", "mesh_fragment", blend: true)
         skyPipeline = try pipeline("fullscreen_vertex", "sky_fragment")
@@ -214,6 +219,7 @@ public final class Renderer {
         loadTextures(stars: url("8k_stars_milky_way.jpg"), earth: url("2k_earth_daymap.jpg"))
         loadDetailMaps(regolith: url("regolith-detail.bin"), stone: url("stone-detail.bin"))
         loadLanderModel(url: url("apollo-lm.glb"))
+        loadRoverModel(url: url("rover.json"))
         if rocks { loadRocks(url: url("rocks.bin")) }
         if pebbles { loadPebbles(url: url("pebbles.bin")) }
     }
@@ -249,6 +255,12 @@ public final class Renderer {
     public func loadLanderModel(url: URL?) {
         landerModel = url.flatMap { LanderModel(device: device, url: $0) }
         if landerModel == nil { print("lander: model not found, drawing the placeholder") }
+    }
+
+    /// Loads the Apollo rover baked by scripts/bake-rover.cjs.
+    public func loadRoverModel(url: URL?) {
+        roverModel = url.flatMap { RoverModel(device: device, url: $0) }
+        if roverModel == nil { print("rover: model not found, rover mode draws nothing") }
     }
 
     /// Loads the baked rock prototypes and starts placing rocks on terrain chunks.
@@ -375,6 +387,11 @@ public final class Renderer {
             var casters = landerParts(throttle: 0).map { ($0.mesh, base * $0.model) }
             if let model = landerModel { casters += model.parts.map { ($0.mesh, base * model.mount) } }
             landerShadow = (lp, casters)
+        }
+        // The rover takes the moving shadow map while driving (the parked lander is far away).
+        if let rover = scene.rover, let model = roverModel {
+            let base = simd_float4x4(translation: (rover.position - scene.camera.position).float3) * simd_float4x4(rover.orientation.floatQuat)
+            landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
         }
         let shadowFrame = shadows.update(cmd: cmd, cameraPosition: scene.camera.position, groundHeight: groundHeight,
                                          sun: lighting.sunDirection, planetRadius: lighting.planetRadius,
@@ -577,6 +594,25 @@ public final class Renderer {
                                         flags: [1, 0, part.texture == nil ? 0 : 1, 0])
                 enc.setVertexBuffer(part.uvs, offset: 0, index: 6)
                 enc.setFragmentTexture(part.texture, index: 8)
+                drawMesh(enc, part.mesh, &draw, &frame)
+                drawCalls += 1
+                triangles += part.mesh.indexCount / 3
+            }
+            enc.setCullMode(.back)
+        }
+        // Rover
+        if let rover = scene.rover, let model = roverModel {
+            let base = simd_float4x4(translation: (rover.position - cam.position).float3) * simd_float4x4(rover.orientation.floatQuat)
+            enc.setRenderPipelineState(roverPipeline)
+            enc.setCullMode(.none)
+            for (part, local) in model.instances(rover, includeCrew: rover.drawCrew) {
+                var draw = DrawUniforms(model: base * local, color: part.color, emissive: .zero,
+                                        flags: [1, 0, part.map == nil ? 0 : 1, 0])
+                var material = part.material
+                enc.setFragmentBytes(&material, length: MemoryLayout<RoverMaterialUniforms>.stride, index: 5)
+                enc.setVertexBuffer(part.uvs, offset: 0, index: 6)
+                enc.setFragmentTexture(part.map, index: 8)
+                enc.setFragmentTexture(part.alphaMap, index: 9)
                 drawMesh(enc, part.mesh, &draw, &frame)
                 drawCalls += 1
                 triangles += part.mesh.indexCount / 3

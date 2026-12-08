@@ -49,6 +49,13 @@ struct HUDData {
     var explore = false
     var exploreSpeed = 0.0
     var exploreAltitude = 0.0
+    // Rover
+    var driving = false
+    var roverSpeed = 0.0
+    var roverDistance = 0.0
+    var roverBearingDeg = 0.0
+    var roverCab = false
+    var roverWheelsDown = 0
 }
 
 final class HUDModel: ObservableObject {
@@ -73,7 +80,7 @@ final class KeyState {
 }
 
 enum Key {
-    static let a: UInt16 = 0, s: UInt16 = 1, d: UInt16 = 2, h: UInt16 = 4, x: UInt16 = 7, c: UInt16 = 8
+    static let a: UInt16 = 0, s: UInt16 = 1, d: UInt16 = 2, h: UInt16 = 4, x: UInt16 = 7, c: UInt16 = 8, v: UInt16 = 9
     static let m: UInt16 = 46, q: UInt16 = 12, w: UInt16 = 13, e: UInt16 = 14, r: UInt16 = 15, p: UInt16 = 35
     static let returnKey: UInt16 = 36, space: UInt16 = 49, escape: UInt16 = 53, tab: UInt16 = 48
     static let shift: UInt16 = 56, rightShift: UInt16 = 60
@@ -113,6 +120,20 @@ final class GameController: NSObject, MTKViewDelegate {
     private var explorePlaced = false
     private var exploreShownSpeed = 0.0, exploreShownAltitude = 0.0
 
+    // Rover (web RoverMode): V toggles driving the Apollo LRV.
+    var driving = false
+    private(set) var rover: RoverBody?
+    private lazy var roverGround = TerrainRoverGround(sampler: sampler)
+    private var roverAccumulator = 0.0
+    var roverCab = false
+    /// Chase camera orbit around the rover (drag to turn it).
+    var roverAzimuth = 2.2
+    var roverElevation = 0.22
+    var roverTouchedOrbit = false
+    private var roverCamera = SIMD3<Double>(repeating: 0)
+    private var roverCameraSnap = true
+    private var viewAspect = 1.6
+
     // Orbit camera
     var orbitYawOffset = 0.0
     var orbitPitch = 0.35
@@ -130,6 +151,7 @@ final class GameController: NSObject, MTKViewDelegate {
         if options.mission > 0 { game.startMission(options.mission) }
         exploring = options.explore
         super.init()
+        if options.drive { toggleDriving() }
         renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
         hud.data.autoplay = options.autoplay
@@ -140,6 +162,12 @@ final class GameController: NSObject, MTKViewDelegate {
     private func gatherInput() -> LanderInput {
         let pressed = keys.consumePressed()
         if pressed.contains(Key.tab) { toggleExplore() }
+        if pressed.contains(Key.v) { toggleDriving() }
+        if driving && !exploring {
+            if pressed.contains(Key.c) { toggleRoverCab() }
+            if pressed.contains(Key.r) { recoverRover() }
+            return LanderInput()
+        }
         if exploring { return LanderInput() }
         if pressed.contains(Key.m) { audio.toggleMuted() }
         // Mission select on the briefing: ←/→ through the unlocked missions
@@ -172,6 +200,127 @@ final class GameController: NSObject, MTKViewDelegate {
         return input
     }
 
+    // MARK: Rover
+
+    private func toggleDriving() {
+        driving.toggle()
+        guard driving else { return }
+        exploring = false
+        audio.synth?.silence()
+        roverCameraSnap = true
+        if rover == nil {
+            // Park beside wherever the lander is (or will touch down)
+            let p = game.body.position
+            let h = game.body.heading
+            let side = SIMD3(cos(h), 0, -sin(h)) * 14
+            let spot = findParking(p.x + side.x, p.z + side.z) ?? SIMD3(p.x + side.x, sampler.height(p.x + side.x, p.z + side.z) + 0.9, p.z + side.z)
+            rover = RoverBody(ground: roverGround, spawn: spot, yaw: h)
+        }
+    }
+
+    private func toggleRoverCab() {
+        roverCab.toggle()
+        roverCameraSnap = true
+        roverAzimuth = 0.38
+        roverElevation = 0.22
+        roverTouchedOrbit = false
+    }
+
+    /// Flattest nearby patch under all four wheels (RoverMode.findParking, without boulders).
+    private func findParking(_ x: Double, _ z: Double) -> SIMD3<Double>? {
+        let offsets: [(Double, Double)] = [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3), (4, 4), (-4, -4), (-4, 4), (4, -4),
+                                           (12, 0), (-12, 0), (0, 12), (0, -12)]
+        var best: SIMD3<Double>?, bestScore = Double.infinity
+        for (ox, oz) in offsets {
+            let px = x + ox, pz = z + oz
+            let heights = [sampler.height(px, pz)] + RoverConfig.wheels.map { sampler.height(px + $0.x, pz + $0.z) }
+            let low = heights.min()!, high = heights.max()!
+            let score = high - low + 0.025 * (ox * ox + oz * oz).squareRoot()
+            if score < bestScore { bestScore = score; best = SIMD3(px, high + 0.67, pz) }
+        }
+        return best
+    }
+
+    private func recoverRover() {
+        guard let rover else { return }
+        let p = rover.position
+        if let spot = findParking(p.x, p.z) {
+            rover.reset(spawn: spot, yaw: -rover.bearing)
+            roverCameraSnap = true
+        }
+    }
+
+    private func updateRover(dt: Double, time: Double) -> Double {
+        guard let rover else { return 1 }
+        var throttle = (keys.isDown(Key.w) || keys.isDown(Key.up) ? 1.0 : 0) - (keys.isDown(Key.s) || keys.isDown(Key.down) ? 1.0 : 0)
+        var steer = (keys.isDown(Key.a) || keys.isDown(Key.left) ? 1.0 : 0) - (keys.isDown(Key.d) || keys.isDown(Key.right) ? 1.0 : 0)
+        var brake = keys.isDown(Key.space)
+        if options.autoplay {
+            // Unattended runs: an easy slalom once the ground under the rover has streamed in
+            let ready = renderer.terrain.isReady(at: rover.position.x, rover.position.z)
+            throttle = ready && time > 3 ? 1 : 0
+            steer = sin(time * 0.35) * 0.6
+            brake = !ready
+        }
+        rover.throttle = throttle
+        rover.steer = steer
+        rover.brake = brake
+        let step = 1.0 / 60
+        roverAccumulator = min(roverAccumulator + dt, step * 6)
+        while roverAccumulator >= step {
+            rover.step(dt: step)
+            roverAccumulator -= step
+        }
+        if rover.position.y < sampler.height(rover.position.x, rover.position.z) - 2 { recoverRover() }
+        return roverAccumulator / step
+    }
+
+    private func roverPose(alpha: Double) -> RoverPose? {
+        guard let rover else { return nil }
+        return RoverPose(position: rover.interpolatedPosition(alpha), orientation: rover.interpolatedOrientation(alpha),
+                         lengths: rover.lengths, angles: rover.angles, spins: rover.spins, drawCrew: !roverCab)
+    }
+
+    private static func lookRotation(_ d: SIMD3<Double>) -> simd_quatd {
+        let n = simd_normalize(d)
+        return simd_quatd(angle: atan2(-n.x, -n.z), axis: [0, 1, 0]) * simd_quatd(angle: asin(min(max(n.y, -1), 1)), axis: [1, 0, 0])
+    }
+
+    /// Chase and cab cameras (RoverMode.updateCamera).
+    private func roverCameraFor(_ pose: RoverPose, speed: Double, dt: Double) -> Camera {
+        var cam = Camera()
+        cam.fovYRadians = 60 * .pi / 180
+        cam.near = 0.05
+        let q = pose.orientation
+        if roverCab {
+            cam.position = pose.position + q.act(RoverConfig.driverEye)
+            cam.orientation = q * simd_quatd(angle: RoverConfig.cabRestPitch, axis: [1, 0, 0])
+            roverCamera = cam.position
+            roverCameraSnap = false
+            return cam
+        }
+        let fwd = q.act(SIMD3<Double>(0, 0, -1))
+        let bearing = atan2(fwd.x, -fwd.z)
+        if !roverTouchedOrbit && abs(speed) > 0.35 {
+            roverAzimuth += (0.21 - roverAzimuth) * (1 - exp(-1.25 * dt))
+        }
+        let distance = 4.15 * max(1, 0.95 / viewAspect)
+        let az = roverAzimuth - bearing
+        let target = pose.position + SIMD3(0, 0.46, 0)
+        let dir = SIMD3(sin(az) * cos(roverElevation), sin(roverElevation), cos(az) * cos(roverElevation))
+        var goal = target + dir * distance
+        // Shorten the boom at hills instead of putting the camera inside them
+        if let hit = roverGround.raycast(origin: target, direction: dir, maxDistance: distance) {
+            goal = target + dir * max(0.35, hit.t - 0.22)
+        }
+        roverCamera = roverCameraSnap ? goal : roverCamera + (goal - roverCamera) * (1 - exp(-7 * dt))
+        roverCamera.y = max(roverCamera.y, sampler.height(roverCamera.x, roverCamera.z) + 0.2)
+        roverCameraSnap = false
+        cam.position = roverCamera
+        cam.orientation = Self.lookRotation(target - roverCamera)
+        return cam
+    }
+
     private func toggleExplore() {
         exploring.toggle()
         if exploring {
@@ -189,6 +338,10 @@ final class GameController: NSObject, MTKViewDelegate {
             explorePitch = -0.15
             explorePosition = p + SIMD3(sin(exploreYaw) * 12, 6, cos(exploreYaw) * 12)
             explorePlaced = true
+            if driving, let rover {
+                exploreYaw = -rover.bearing
+                explorePosition = rover.position + SIMD3(sin(exploreYaw) * 12, 6, cos(exploreYaw) * 12)
+            }
         }
         var cam = Camera()
         cam.fovYRadians = 70 * .pi / 180
@@ -219,6 +372,7 @@ final class GameController: NSObject, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         if options.offscreen { return }
+        if view.drawableSize.height > 0 { viewAspect = Double(view.drawableSize.width / view.drawableSize.height) }
         tick { scene, ground in
             if let drawable = view.currentDrawable {
                 renderer.render(scene: scene, drawable: drawable, groundHeight: ground)
@@ -239,6 +393,7 @@ final class GameController: NSObject, MTKViewDelegate {
         d.usage = [.renderTarget]
         d.storageMode = .shared
         offscreenTarget = renderer.device.makeTexture(descriptor: d)
+        viewAspect = Double(options.offscreenWidth) / Double(max(options.offscreenHeight, 1))
         pendingSnapshots = options.snapshotTimes.sorted()
         // Without a visible window macOS App Naps the process and throttles the timer to a few Hz.
         headlessActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
@@ -300,7 +455,7 @@ final class GameController: NSObject, MTKViewDelegate {
 
         var input = gatherInput()
         let terrainReady = renderer.terrain.isReady(at: game.body.position.x, game.body.position.z)
-        if options.autoplay {
+        if options.autoplay && !driving {
             var auto = game.phase == .flying ? autopilot.input(for: game) : LanderInput()
             if game.phase == .briefing && terrainReady && time > 2 && !autoplayLaunched {
                 auto.confirm = true
@@ -320,8 +475,10 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         if game.phase == .briefing && !terrainReady { input.confirm = false }
         let previousMission = (game.missionIndex, game.phase)
-        let alpha = exploring ? 1 : game.update(frameDt: dt, input: input)
-        if !exploring { updateAudioAndFeel(dt: dt, previous: previousMission) }
+        // The lander game pauses while exploring or driving
+        let alpha = exploring || driving ? 1 : game.update(frameDt: dt, input: input)
+        if !exploring && !driving { updateAudioAndFeel(dt: dt, previous: previousMission) }
+        let roverAlpha = driving && !exploring ? updateRover(dt: dt, time: time) : 1
 
         let (pos, rot) = game.body.interpolated(alpha: alpha)
         var scene = SceneState()
@@ -334,6 +491,16 @@ final class GameController: NSObject, MTKViewDelegate {
         scene.padCenter = SIMD3<Double>(game.pad.x, game.pad.y, game.pad.z)
         scene.padRadius = game.mission.padRadius
         scene.time = time
+        if driving, let pose = roverPose(alpha: roverAlpha) {
+            scene.rover = pose
+            if options.camera == "cab", time >= options.cameraAt, !roverCab { toggleRoverCab() }
+            scene.camera = roverCameraFor(pose, speed: rover?.speed ?? 0, dt: dt)
+            // The lander stays where it is; only draw it once it is on the ground
+            scene.drawLander = game.body.altitudeAGL < 1.5
+            if !scene.drawLander { scene.landerPosition = nil }
+            scene.drawCockpit = false
+            scene.engineThrottle = 0
+        }
         if exploring {
             scene.camera = exploreCamera(dt: dt)
             scene.drawLander = true
@@ -388,7 +555,13 @@ final class GameController: NSObject, MTKViewDelegate {
             }
             fflush(stdout)
         }
-        if now - lastHUD >= 0.1 || game.phase != hud.data.phase || exploring != hud.data.explore {
+        if driving, let rover, now - lastLog < dt {
+            print(String(format: "ROVER pos=%.1f,%.1f,%.1f speed=%.2f wheels=%d chassis=%d dist=%.1f",
+                         rover.position.x, rover.position.y, rover.position.z, rover.speed, rover.grounded,
+                         rover.chassisContact ? 1 : 0, rover.distance))
+            fflush(stdout)
+        }
+        if now - lastHUD >= 0.1 || game.phase != hud.data.phase || exploring != hud.data.explore || (driving && !exploring) != hud.data.driving {
             lastHUD = now
             publishHUD(terrainReady: terrainReady)
         }
@@ -492,6 +665,16 @@ final class GameController: NSObject, MTKViewDelegate {
         d.explore = exploring
         d.exploreSpeed = exploreShownSpeed
         d.exploreAltitude = exploreShownAltitude
+        d.driving = driving && !exploring
+        if let rover {
+            d.roverSpeed = rover.speed
+            d.roverDistance = rover.distance
+            var b = rover.bearing * 180 / .pi
+            if b < 0 { b += 360 }
+            d.roverBearingDeg = b
+            d.roverWheelsDown = rover.grounded
+        }
+        d.roverCab = roverCab
         hud.data = d
     }
 }
