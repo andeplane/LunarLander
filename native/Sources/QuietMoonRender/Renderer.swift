@@ -1,0 +1,419 @@
+// Metal renderer: sky, streamed terrain, lander and mission markers into an
+// HDR multisampled target, then ACES tone mapping into the drawable.
+// The scene pass takes any colour target, so the visionOS host can reuse it
+// per eye.
+
+import Foundation
+import Metal
+import MetalKit
+import simd
+import QuietMoonCore
+
+struct FrameUniforms {
+    var viewProj: simd_float4x4
+    var invViewProj: simd_float4x4
+    var cameraPos: SIMD4<Float>
+    var sunDir: SIMD4<Float>
+    var earthDir: SIMD4<Float>
+    var params0: SIMD4<Float>
+    var params1: SIMD4<Float>
+}
+
+struct DrawUniforms {
+    var model: simd_float4x4
+    var color: SIMD4<Float>
+    var emissive: SIMD4<Float>
+    var flags: SIMD4<Float>
+}
+
+/// Everything the renderer needs to draw one frame.
+public struct SceneState {
+    public var camera = Camera()
+    public var landerPosition: SIMD3<Double>? = nil
+    public var landerOrientation = simd_quatd(angle: 0, axis: [0, 1, 0])
+    public var engineThrottle: Double = 0
+    public var padCenter: SIMD3<Double>? = nil
+    public var padRadius: Double = 10
+    public var time: Double = 0
+    public init() {}
+}
+
+public struct Lighting {
+    public var sunAzimuth = Double.pi * 0.25
+    public var sunElevation = Double.pi * 0.35
+    public var earthAzimuth = Double.pi * 1.2
+    public var earthElevation = Double.pi * 0.3
+    public var sunIntensity = 3.0
+    public var earthshineMultiplier = 0.15
+    public var ambientFill = 0.08
+    public var backscatter = 0.6
+    public var oppositionSurge = 0.35
+    public var starBrightness = 2.6
+    public var planetRadius = 30_000.0
+    public init() {}
+
+    static func direction(_ az: Double, _ el: Double) -> SIMD3<Double> {
+        [sin(az) * cos(el), sin(el), cos(az) * cos(el)]
+    }
+    public var sunDirection: SIMD3<Double> { Self.direction(sunAzimuth, sunElevation) }
+    public var earthDirection: SIMD3<Double> { Self.direction(earthAzimuth, earthElevation) }
+}
+
+/// src/rendering/exposure.ts
+public func exposureForSun(sunElevationSin: Double, sunHorizonFade: Double) -> Double {
+    func smoothstep(_ a: Double, _ b: Double, _ x: Double) -> Double {
+        let t = min(max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t)
+    }
+    let height = smoothstep(0.08, 0.75, sunElevationSin)
+    let day = 1.25 + (0.8 - 1.25) * height
+    let fade = min(max(sunHorizonFade, 0), 1)
+    return 1.4 + (day - 1.4) * fade
+}
+
+public final class Renderer {
+    public let device: MTLDevice
+    public let commandQueue: MTLCommandQueue
+    public let terrain: TerrainStreamer
+    public var lighting = Lighting()
+    public let sampleCount = 4
+    public let hdrFormat: MTLPixelFormat = .rgba16Float
+    public let depthFormat: MTLPixelFormat = .depth32Float
+
+    private let terrainPipeline: MTLRenderPipelineState
+    private let meshPipeline: MTLRenderPipelineState
+    private let transparentPipeline: MTLRenderPipelineState
+    private let skyPipeline: MTLRenderPipelineState
+    private var tonemapPipeline: MTLRenderPipelineState?
+    private var tonemapFormat: MTLPixelFormat = .invalid
+    private let depthWrite: MTLDepthStencilState
+    private let depthReadOnly: MTLDepthStencilState
+    private let depthOff: MTLDepthStencilState
+    private let sampler: MTLSamplerState
+    private let library: MTLLibrary
+
+    private var starsTexture: MTLTexture?
+    private var earthTexture: MTLTexture?
+    private let box: SimpleMesh
+    private let cylinder: SimpleMesh
+    private let beaconMesh: SimpleMesh
+    private var padRing: SimpleMesh?
+    private var padRingCenter: SIMD3<Double>?
+
+    private var hdrMSAA: MTLTexture?
+    private var hdrResolved: MTLTexture?
+    private var depthMSAA: MTLTexture?
+
+    public private(set) var lastDrawCalls = 0
+    public private(set) var lastTriangles = 0
+
+    public init(device: MTLDevice, terrainConfig: TerrainConfig = .default) throws {
+        self.device = device
+        commandQueue = device.makeCommandQueue()!
+        terrain = TerrainStreamer(device: device, config: terrainConfig)
+        library = try device.makeLibrary(source: shaderSource, options: nil)
+
+        func pipeline(_ vs: String, _ fs: String, blend: Bool = false, depth: Bool = true) throws -> MTLRenderPipelineState {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = library.makeFunction(name: vs)
+            d.fragmentFunction = library.makeFunction(name: fs)
+            d.colorAttachments[0].pixelFormat = .rgba16Float
+            if blend {
+                let c = d.colorAttachments[0]!
+                c.isBlendingEnabled = true
+                c.rgbBlendOperation = .add
+                c.sourceRGBBlendFactor = .sourceAlpha
+                c.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                c.sourceAlphaBlendFactor = .one
+                c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            }
+            d.depthAttachmentPixelFormat = .depth32Float
+            d.rasterSampleCount = 4
+            return try device.makeRenderPipelineState(descriptor: d)
+        }
+        terrainPipeline = try pipeline("mesh_vertex", "terrain_fragment")
+        meshPipeline = try pipeline("mesh_vertex", "mesh_fragment")
+        transparentPipeline = try pipeline("mesh_vertex", "mesh_fragment", blend: true)
+        skyPipeline = try pipeline("fullscreen_vertex", "sky_fragment")
+
+        let dw = MTLDepthStencilDescriptor()
+        dw.depthCompareFunction = .greater   // reversed Z
+        dw.isDepthWriteEnabled = true
+        depthWrite = device.makeDepthStencilState(descriptor: dw)!
+        dw.isDepthWriteEnabled = false
+        depthReadOnly = device.makeDepthStencilState(descriptor: dw)!
+        dw.depthCompareFunction = .always
+        depthOff = device.makeDepthStencilState(descriptor: dw)!
+
+        let sd = MTLSamplerDescriptor()
+        sd.minFilter = .linear; sd.magFilter = .linear; sd.mipFilter = .linear
+        sd.sAddressMode = .repeat; sd.tAddressMode = .clampToEdge
+        sd.maxAnisotropy = 8
+        sampler = device.makeSamplerState(descriptor: sd)!
+
+        box = SimpleMesh.box(device: device)
+        cylinder = SimpleMesh.cylinder(device: device)
+        beaconMesh = SimpleMesh.cylinder(device: device, segments: 12, topRadius: 0.5 / 0.9)
+    }
+
+    /// Loads sky textures (equirectangular Milky Way, Earth day map).
+    public func loadTextures(stars: URL?, earth: URL?) {
+        let loader = MTKTextureLoader(device: device)
+        let opts: [MTKTextureLoader.Option: Any] = [.SRGB: false, .generateMipmaps: true,
+                                                    .textureStorageMode: MTLStorageMode.private.rawValue]
+        if let stars { starsTexture = try? loader.newTexture(URL: stars, options: opts) }
+        if let earth { earthTexture = try? loader.newTexture(URL: earth, options: opts) }
+    }
+
+    private func ensureTargets(width: Int, height: Int) {
+        if let t = hdrResolved, t.width == width, t.height == height { return }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: hdrFormat, width: width, height: height, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .private
+        hdrResolved = device.makeTexture(descriptor: d)
+        d.textureType = .type2DMultisample
+        d.sampleCount = sampleCount
+        d.usage = [.renderTarget]
+        d.storageMode = .memoryless
+        hdrMSAA = device.makeTexture(descriptor: d)
+        let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: depthFormat, width: width, height: height, mipmapped: false)
+        dd.textureType = .type2DMultisample
+        dd.sampleCount = sampleCount
+        dd.usage = [.renderTarget]
+        dd.storageMode = .memoryless
+        depthMSAA = device.makeTexture(descriptor: dd)
+    }
+
+    private func makeTonemapPipeline(format: MTLPixelFormat) throws -> MTLRenderPipelineState {
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = library.makeFunction(name: "fullscreen_vertex")
+        d.fragmentFunction = library.makeFunction(name: "tonemap_fragment")
+        d.colorAttachments[0].pixelFormat = format
+        return try device.makeRenderPipelineState(descriptor: d)
+    }
+
+    private func frameUniforms(scene: SceneState, aspect: Float) -> FrameUniforms {
+        let cam = scene.camera
+        let viewProj = cam.projection(aspect: aspect) * cam.viewRotation
+        let sun = lighting.sunDirection
+        // Sun elevation relative to the local horizon (curvature tilts the sky as you travel)
+        let fade = smoothstepD(-0.1, 0.1, sun.y)
+        let exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade)
+        return FrameUniforms(
+            viewProj: viewProj,
+            invViewProj: viewProj.inverse,
+            cameraPos: SIMD4<Float>(cam.position.float3, 0),
+            sunDir: SIMD4<Float>(sun.float3, Float(lighting.sunIntensity * fade)),
+            earthDir: SIMD4<Float>(lighting.earthDirection.float3, Float(lighting.sunIntensity * lighting.earthshineMultiplier)),
+            params0: [Float(lighting.planetRadius), Float(lighting.ambientFill), Float(lighting.backscatter), Float(lighting.oppositionSurge)],
+            params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness)])
+    }
+
+    /// Updates streaming and renders one frame into `drawable`.
+    public func render(scene: SceneState, drawable: CAMetalDrawable, groundHeight: Double) {
+        let target = drawable.texture
+        let width = target.width, height = target.height
+        terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: Double(height))
+        ensureTargets(width: width, height: height)
+        if tonemapPipeline == nil || tonemapFormat != target.pixelFormat {
+            tonemapPipeline = try? makeTonemapPipeline(format: target.pixelFormat)
+            tonemapFormat = target.pixelFormat
+        }
+        guard let cmd = commandQueue.makeCommandBuffer(), let tonemapPipeline else { return }
+        var frame = frameUniforms(scene: scene, aspect: Float(width) / Float(max(height, 1)))
+
+        encodeScene(cmd: cmd, scene: scene, frame: &frame)
+
+        // Tone map into the drawable
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        if let enc = cmd.makeRenderCommandEncoder(descriptor: pass) {
+            enc.setRenderPipelineState(tonemapPipeline)
+            enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 2)
+            enc.setFragmentTexture(hdrResolved, index: 0)
+            enc.setFragmentSamplerState(sampler, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+        }
+        cmd.present(drawable)
+        cmd.commit()
+    }
+
+    private func encodeScene(cmd: MTLCommandBuffer, scene: SceneState, frame: inout FrameUniforms) {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = hdrMSAA
+        pass.colorAttachments[0].resolveTexture = hdrResolved
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        pass.colorAttachments[0].storeAction = .multisampleResolve
+        pass.depthAttachment.texture = depthMSAA
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 0
+        pass.depthAttachment.storeAction = .dontCare
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+        var drawCalls = 0, triangles = 0
+
+        // Sky
+        enc.setRenderPipelineState(skyPipeline)
+        enc.setDepthStencilState(depthOff)
+        enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 2)
+        enc.setFragmentTexture(starsTexture, index: 0)
+        enc.setFragmentTexture(earthTexture, index: 1)
+        enc.setFragmentSamplerState(sampler, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        drawCalls += 1
+
+        // Terrain
+        enc.setRenderPipelineState(terrainPipeline)
+        enc.setDepthStencilState(depthWrite)
+        enc.setFrontFacing(.counterClockwise)
+        enc.setCullMode(.back)
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 2)
+        enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 2)
+        let cam = scene.camera
+        let viewProj = frame.viewProj
+        let cw = terrain.config.chunkWidth
+        for chunk in terrain.chunks.values {
+            let center = SIMD3<Double>(Double(chunk.key.x) * cw, 0, Double(chunk.key.z) * terrain.config.chunkDepth)
+            let rel = (center - cam.position).float3
+            if !chunkVisible(rel: rel, halfSize: Float(cw / 2), minY: chunk.minHeight, maxY: chunk.maxHeight,
+                             viewProj: viewProj, planetRadius: Float(lighting.planetRadius)) { continue }
+            var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero, flags: [1, 0, 0, 0])
+            enc.setVertexBuffer(chunk.positions, offset: 0, index: 0)
+            enc.setVertexBuffer(chunk.normals, offset: 0, index: 1)
+            enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: chunk.indexCount, indexType: .uint32,
+                                      indexBuffer: chunk.indexBuffer, indexBufferOffset: 0)
+            drawCalls += 1
+            triangles += chunk.indexCount / 3
+        }
+
+        // Lander
+        enc.setRenderPipelineState(meshPipeline)
+        if let lp = scene.landerPosition {
+            let base = simd_float4x4(translation: (lp - cam.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
+            for part in landerParts(throttle: scene.engineThrottle) {
+                var draw = DrawUniforms(model: base * part.model, color: part.color, emissive: part.emissive, flags: [1, 0, 0, 0])
+                drawMesh(enc, part.mesh, &draw, &frame)
+                drawCalls += 1
+            }
+        }
+
+        // Pad ring + beacon (transparent, no depth write)
+        if let pc = scene.padCenter {
+            if padRingCenter != pc {
+                padRing = SimpleMesh.groundRing(device: device, inner: Float(scene.padRadius * 0.82),
+                                                outer: Float(scene.padRadius)) { [terrainSampler = self.terrainSampler] x, z in
+                    Float(terrainSampler.height(pc.x + Double(x), pc.z + Double(z)) - pc.y)
+                }
+                padRingCenter = pc
+            }
+            enc.setRenderPipelineState(transparentPipeline)
+            enc.setDepthStencilState(depthReadOnly)
+            enc.setCullMode(.none)
+            let rel = (pc - cam.position).float3
+            if let ring = padRing {
+                var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: [0, 0, 0, 0.95],
+                                        emissive: [0.18 * 3, 1.0 * 3, 0.48 * 3, 0], flags: [1, 1, 0, 0])
+                drawMesh(enc, ring, &draw, &frame)
+            }
+            let pulse = Float(1.6 + 0.9 * sin(scene.time * 3.5))
+            var beacon = DrawUniforms(model: simd_float4x4(translation: rel) * simd_float4x4(scale: [0.9, 130, 0.9]),
+                                      color: [0, 0, 0, 0.55], emissive: [0.33 * pulse, 1.0 * pulse, 0.63 * pulse, 0],
+                                      flags: [1, 1, 0, 0])
+            drawMesh(enc, beaconMesh, &beacon, &frame)
+            drawCalls += 2
+        }
+        enc.endEncoding()
+        lastDrawCalls = drawCalls
+        lastTriangles = triangles
+    }
+
+    /// Height sampler for markers (set by the host).
+    public var terrainSampler = TerrainHeightSampler()
+
+    private func drawMesh(_ enc: MTLRenderCommandEncoder, _ mesh: SimpleMesh, _ draw: inout DrawUniforms, _ frame: inout FrameUniforms) {
+        enc.setVertexBuffer(mesh.positions, offset: 0, index: 0)
+        enc.setVertexBuffer(mesh.normals, offset: 0, index: 1)
+        enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+        enc.setFragmentBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+        enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
+                                  indexBuffer: mesh.indices, indexBufferOffset: 0)
+    }
+
+    private struct Part { let mesh: SimpleMesh; let model: simd_float4x4; let color: SIMD4<Float>; let emissive: SIMD4<Float> }
+
+    /// Placeholder lander built from primitives (the Apollo LM model arrives in milestone 2).
+    private func landerParts(throttle: Double) -> [Part] {
+        var parts: [Part] = []
+        let gold: SIMD4<Float> = [0.55, 0.42, 0.16, 1]
+        let gray: SIMD4<Float> = [0.45, 0.45, 0.46, 1]
+        let dark: SIMD4<Float> = [0.12, 0.12, 0.13, 1]
+        let h = LanderConfig.bodyHalfExtents.float3
+        // Descent stage (gold foil) and ascent stage (gray)
+        parts.append(Part(mesh: box, model: simd_float4x4(translation: [0, -0.35, 0]) * simd_float4x4(scale: [h.x * 2, 1.5, h.z * 2]),
+                          color: gold, emissive: .zero))
+        parts.append(Part(mesh: box, model: simd_float4x4(translation: [0, 0.75, 0.1]) * simd_float4x4(scale: [2.4, 1.1, 2.2]),
+                          color: gray, emissive: .zero))
+        // Engine bell
+        parts.append(Part(mesh: cylinder, model: simd_float4x4(translation: [0, -2.35, 0]) * simd_float4x4(scale: [0.7, 1.25, 0.7]),
+                          color: dark, emissive: .zero))
+        // Legs and feet
+        for i in 0..<4 {
+            let foot = LanderPhysics.footOffset(i).float3
+            let hip = SIMD3<Float>(foot.x * 0.55, -0.2, foot.z * 0.55)
+            parts.append(Part(mesh: box, model: Self.beam(from: hip, to: foot, thickness: 0.14), color: gold, emissive: .zero))
+            parts.append(Part(mesh: box, model: simd_float4x4(translation: foot) * simd_float4x4(scale: [0.5, 0.12, 0.5]),
+                              color: gray, emissive: .zero))
+        }
+        // Exhaust glow
+        if throttle > 0.01 {
+            let t = Float(throttle)
+            let length = 1.5 * t + 0.2
+            parts.append(Part(mesh: cylinder, model: simd_float4x4(translation: [0, -2.4 - length, 0]) * simd_float4x4(scale: [0.55, length, 0.55]),
+                              color: [0, 0, 0, 1], emissive: [4 * t, 3.2 * t, 2.2 * t, 0]))
+        }
+        return parts
+    }
+
+    private static func beam(from a: SIMD3<Float>, to b: SIMD3<Float>, thickness: Float) -> simd_float4x4 {
+        let d = b - a
+        let len = simd_length(d)
+        let y = d / len
+        let x = simd_normalize(simd_cross(y, abs(y.z) < 0.9 ? [0, 0, 1] : [1, 0, 0]))
+        let z = simd_cross(x, y)
+        let rot = simd_float4x4(columns: (SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(0, 0, 0, 1)))
+        return simd_float4x4(translation: (a + b) / 2) * rot * simd_float4x4(scale: [thickness, len, thickness])
+    }
+
+    /// Conservative frustum test of a chunk's box (with curvature drop applied).
+    private func chunkVisible(rel: SIMD3<Float>, halfSize: Float, minY: Float, maxY: Float,
+                              viewProj: simd_float4x4, planetRadius: Float) -> Bool {
+        var corners: [SIMD4<Float>] = []
+        for sx in [-1, 1] as [Float] {
+            for sz in [-1, 1] as [Float] {
+                let x = rel.x + sx * halfSize, z = rel.z + sz * halfSize
+                let drop = (x * x + z * z) / (2 * planetRadius)
+                // The drop is largest at the far corner; use the nearest-point drop as the upper bound
+                let nx = max(rel.x - halfSize, min(rel.x + halfSize, 0)), nz = max(rel.z - halfSize, min(rel.z + halfSize, 0))
+                let nearDrop = (nx * nx + nz * nz) / (2 * planetRadius)
+                for y in [rel.y + minY - drop - 1, rel.y + maxY - nearDrop + 1] {
+                    corners.append(viewProj * SIMD4<Float>(x, y, z, 1))
+                }
+            }
+        }
+        // Reject if all corners lie outside one clip plane (left/right/bottom/top/near).
+        if corners.allSatisfy({ $0.x < -$0.w }) { return false }
+        if corners.allSatisfy({ $0.x > $0.w }) { return false }
+        if corners.allSatisfy({ $0.y < -$0.w }) { return false }
+        if corners.allSatisfy({ $0.y > $0.w }) { return false }
+        if corners.allSatisfy({ $0.w < 0 }) { return false }
+        return true
+    }
+}
+
+@inline(__always) func smoothstepD(_ a: Double, _ b: Double, _ x: Double) -> Double {
+    let t = min(max((x - a) / (b - a), 0), 1)
+    return t * t * (3 - 2 * t)
+}

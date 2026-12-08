@@ -1,0 +1,178 @@
+// Compares the Swift core against values generated from the TypeScript web
+// engine (native/scripts/golden.ts). A failure here means the native moon,
+// missions or flight model would differ from the web build.
+
+import XCTest
+import simd
+@testable import QuietMoonCore
+
+final class GoldenTests: XCTestCase {
+    static let golden: [String: Any] = {
+        let url = Bundle.module.url(forResource: "golden", withExtension: "json", subdirectory: "Fixtures")!
+        let data = try! Data(contentsOf: url)
+        return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    }()
+
+    var g: [String: Any] { Self.golden }
+
+    func testAlea() {
+        for entry in g["alea"] as! [[String: Any]] {
+            let seed = entry["seed"] as! [String]
+            var rng = Alea(strings: seed)
+            for expected in entry["values"] as! [Double] {
+                XCTAssertEqual(rng.next(), expected, "seed \(seed)")
+            }
+        }
+    }
+
+    func testSimplex() {
+        let s = g["simplex"] as! [String: Any]
+        let noise = SimplexNoise2D(alea: Alea(s["seed"] as! Int))
+        for sample in s["samples"] as! [[Double]] {
+            XCTAssertEqual(noise(sample[0], sample[1]), sample[2], accuracy: 1e-12)
+        }
+    }
+
+    func testCratersRegion() {
+        let c = g["cratersRegion00"] as! [String: Any]
+        let craters = generateCratersForRegion(gridX: 0, gridZ: 0, chunkWidth: 400, chunkDepth: 400,
+                                               params: TerrainConfig.default.crater)
+        XCTAssertEqual(craters.count, c["count"] as! Int)
+        for (i, e) in (c["first"] as! [[Double]]).enumerated() {
+            XCTAssertEqual(craters[i].centerX, e[0], accuracy: 1e-9)
+            XCTAssertEqual(craters[i].centerZ, e[1], accuracy: 1e-9)
+            XCTAssertEqual(craters[i].radius, e[2], accuracy: 1e-9)
+            XCTAssertEqual(craters[i].depth, e[3], accuracy: 1e-9)
+            XCTAssertEqual(craters[i].rimHeight, e[4], accuracy: 1e-9)
+            XCTAssertEqual(craters[i].freshness, e[5], accuracy: 1e-9)
+        }
+    }
+
+    func testHeights() {
+        let sampler = TerrainHeightSampler()
+        for e in g["heights"] as! [[Double]] {
+            XCTAssertEqual(sampler.height(e[0], e[1]), e[2], accuracy: 1e-6, "height at \(e[0]), \(e[1])")
+            XCTAssertEqual(sampler.slope(e[0], e[1]), e[3], accuracy: 1e-4, "slope at \(e[0]), \(e[1])")
+        }
+    }
+
+    func testChunkMesh() {
+        let m = g["chunkMesh"] as! [String: Any]
+        let mesh = generateChunk(config: .default, gridX: m["gridX"] as! Int, gridZ: m["gridZ"] as! Int,
+                                 resolution: m["resolution"] as! Int)
+        let positions = m["positions"] as! [Double]
+        let normals = m["normals"] as! [Double]
+        XCTAssertEqual(mesh.positions.count, positions.count)
+        for i in 0..<min(positions.count, mesh.positions.count) {
+            XCTAssertEqual(Double(mesh.positions[i]), positions[i], accuracy: 1e-3, "position \(i)")
+            XCTAssertEqual(Double(mesh.normals[i]), normals[i], accuracy: 1e-4, "normal \(i)")
+        }
+    }
+
+    func testLod() {
+        for e in g["lod"] as! [[Double]] {
+            let lod = lodLevelForScreenSize(distance: e[0], chunkWidth: 400, fovRadians: 70 * .pi / 180,
+                                            screenHeight: 1080, targetPixels: 4)
+            XCTAssertEqual(lod, Int(e[1]), "distance \(e[0])")
+        }
+    }
+
+    func testMissions() {
+        for e in g["missions"] as! [[String: Any]] {
+            let m = missionParams(index: e["index"] as! Int)
+            XCTAssertEqual(m.seed, e["seed"] as! Double)
+            XCTAssertEqual(m.spawnDistance, e["spawnDistance"] as! Double, accuracy: 1e-9)
+            XCTAssertEqual(m.spawnAltitudeAGL, e["spawnAltitudeAGL"] as! Double, accuracy: 1e-9)
+            XCTAssertEqual(m.spawnHorizontalSpeed, e["spawnHorizontalSpeed"] as! Double, accuracy: 1e-9)
+            XCTAssertEqual(m.spawnDescentRate, e["spawnDescentRate"] as! Double, accuracy: 1e-9)
+            XCTAssertEqual(m.spawnBearingError, e["spawnBearingError"] as! Double, accuracy: 1e-9)
+            XCTAssertEqual(m.padRadius, e["padRadius"] as! Double, accuracy: 1e-9)
+            XCTAssertEqual(fuelCapacity(for: m), e["fuel"] as! Double, accuracy: 1e-9)
+        }
+    }
+
+    func testAttitude() {
+        let a = g["attitude"] as! [String: Any]
+        let q = a["quat"] as! [Double], w = a["angVel"] as! [Double], cmd = a["cmd"] as! [Double]
+        var ctl = AttitudeController()
+        ctl.reset(yawHeading: a["initialYaw"] as! Double)
+        let quat = simd_quatd(ix: q[0], iy: q[1], iz: q[2], r: q[3])
+        for expected in a["outputs"] as! [[Double]] {
+            let out = ctl.update(dt: 1.0 / 60, cmd: AttitudeCommand(tiltX: cmd[0], tiltY: cmd[1], yaw: cmd[2]),
+                                 current: quat, angularVelocity: [w[0], w[1], w[2]])
+            for k in 0..<3 { XCTAssertEqual(out[k], expected[k], accuracy: 1e-9) }
+        }
+    }
+
+    func testEngine() {
+        var eng = EngineModel(fuelCapacityKg: 900)
+        let expected = g["engine"] as! [[Double]]
+        let inputs = [EngineInput(throttleHeld: 1), EngineInput(fullThrust: true), EngineInput(throttleHeld: -1)]
+        for (i, inp) in inputs.enumerated() {
+            let r = eng.step(dt: 1.0 / 60, input: inp, massKg: 4900, cosTilt: 0.95, verticalSpeed: -3)
+            XCTAssertEqual(r.thrustN, expected[i][0], accuracy: 1e-9)
+            XCTAssertEqual(r.burnedKg, expected[i][1], accuracy: 1e-12)
+            XCTAssertEqual(eng.fuelKg, expected[i][3], accuracy: 1e-9)
+        }
+        eng.toggleHoverHold()
+        let r = eng.step(dt: 1.0 / 60, input: EngineInput(), massKg: 4900, cosTilt: 0.95, verticalSpeed: -3)
+        XCTAssertEqual(r.effectiveThrottle, expected[3][2], accuracy: 1e-12)
+    }
+
+    func testScore() {
+        let e = g["score"] as! [String: Any]
+        var s = TouchdownStats()
+        s.maxVerticalSpeed = 0.8; s.maxDriftSpeed = 0.3; s.maxTiltDeg = 3; s.slopeDeg = 2
+        s.distanceToPadCenter = 2.5; s.onPad = true; s.siteQuality = 0.9; s.fuelFraction = 0.4
+        let r = scoreLanding(s, mission: missionParams(index: 0))
+        XCTAssertEqual(r.grade.rawValue, e["grade"] as! String)
+        XCTAssertEqual(r.total, e["total"] as! Double)
+        XCTAssertEqual(r.stars, e["stars"] as! Int)
+    }
+
+    func testPadSearch() {
+        let p = g["pad0"] as! [String: Any]
+        let m = missionParams(index: 0)
+        let (cx, cz, _) = LanderGame.landingArea(for: m)
+        XCTAssertEqual(cx, p["centerX"] as! Double, accuracy: 1e-9)
+        XCTAssertEqual(cz, p["centerZ"] as! Double, accuracy: 1e-9)
+        guard let expected = p["pad"] as? [String: Any] else { return }
+        var rng = Alea(strings: ["lander-pad", jsNumberString(m.seed)])
+        let pad = findLandingPad(sampler: TerrainHeightSampler(), centerX: cx, centerZ: cz, searchRadius: 350,
+                                 padRadius: m.padRadius, maxSlopeDeg: 6, maxHeightSpread: 2.5, rng: &rng)
+        XCTAssertNotNil(pad)
+        XCTAssertEqual(pad!.x, expected["x"] as! Double, accuracy: 1e-6)
+        XCTAssertEqual(pad!.z, expected["z"] as! Double, accuracy: 1e-6)
+    }
+}
+
+final class PhysicsTests: XCTestCase {
+    /// A lander dropped from a few metres with no thrust lands on its feet and comes to rest upright.
+    func testDropSettlesOnLegs() {
+        let sampler = TerrainHeightSampler()
+        let body = LanderPhysics(sampler: sampler)
+        let ground = sampler.height(0, 0)
+        body.spawn(position: [0, ground + LanderConfig.gearHeight + 2, 0], yawHeading: 0, velocity: .zero, fuelCapacityKg: 500)
+        body.launch()
+        for _ in 0..<(60 * 6) {
+            body.step(dt: 1.0 / 60, command: AttitudeCommand(), engineInput: EngineInput(), toggleHoverHold: false)
+        }
+        XCTAssertGreaterThanOrEqual(body.legContactCount, 3)
+        XCTAssertLessThan(simd_length(body.velocity), 0.2)
+        XCTAssertLessThan(body.tiltDeg, 8)
+        XCTAssertEqual(body.altitudeAGL, 0, accuracy: 0.5)
+    }
+
+    /// Hover throttle holds altitude roughly constant.
+    func testHoverHold() {
+        let sampler = TerrainHeightSampler()
+        let body = LanderPhysics(sampler: sampler)
+        body.spawn(position: [0, sampler.height(0, 0) + 100, 0], yawHeading: 0, velocity: .zero, fuelCapacityKg: 1000)
+        body.launch()
+        body.step(dt: 1.0 / 60, command: AttitudeCommand(), engineInput: EngineInput(), toggleHoverHold: true)
+        for _ in 0..<(60 * 10) {
+            body.step(dt: 1.0 / 60, command: AttitudeCommand(), engineInput: EngineInput(), toggleHoverHold: false)
+        }
+        XCTAssertEqual(body.velocity.y, 0, accuracy: 0.3)
+    }
+}
