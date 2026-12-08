@@ -194,4 +194,12 @@ final class VisionControllerInput {
         return input
     }
 }
+
+private extension Duration {
+    /// Seconds as TimeInterval (Apple's samples define this helper; the SDK has none).
+    var timeInterval: TimeInterval {
+        let c = components
+        return TimeInterval(c.seconds) + TimeInterval(c.attoseconds) * 1e-18
+    }
+}
 #endif
