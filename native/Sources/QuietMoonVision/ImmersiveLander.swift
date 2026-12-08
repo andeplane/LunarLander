@@ -70,6 +70,7 @@ final class VisionLanderEngine {
     private let autopilot = Autopilot()
     private var lastFrameTime = CACurrentMediaTime()
     private let startTime = CACurrentMediaTime()
+    private var lastLogTime = 0.0
 
     init(layerRenderer: LayerRenderer) throws {
         self.layerRenderer = layerRenderer
@@ -112,6 +113,10 @@ final class VisionLanderEngine {
             frameInput = game.phase == .flying ? autopilot.input(for: game) : LanderInput()
             frameInput.confirm = game.phase == .briefing && now - startTime > 3
             frameInput.restart = restart
+        }
+        if game.phase == .briefing,
+           !renderer.terrain.isReady(at: game.body.position.x, game.body.position.z) {
+            frameInput.confirm = false
         }
         _ = game.update(frameDt: dt, input: frameInput)
         _ = game.drainEvents()   // sound and jolts arrive with the audio milestone
@@ -170,6 +175,13 @@ final class VisionLanderEngine {
         }
 
         guard let cmd = renderer.commandQueue.makeCommandBuffer() else { frame.endSubmission(); return }
+        if autoplay, now - lastLogTime > 2 {
+            lastLogTime = now
+            let c = scene.camera.position
+            NSLog("QuietMoon t=%.1f phase=%@ lander=(%.1f, %.1f, %.1f) ground=%.1f camera=(%.1f, %.1f, %.1f) anchor=%@",
+                  now - startTime, "\(game.phase)", landerPos.x, landerPos.y, landerPos.z,
+                  sampler.height(landerPos.x, landerPos.z), c.x, c.y, c.z, anchor == nil ? "none" : "tracked")
+        }
         renderer.encode(scene: scene, views: views, groundHeight: sampler.height(landerPos.x, landerPos.z), into: cmd)
         drawable.encodePresent(commandBuffer: cmd)
         cmd.commit()
