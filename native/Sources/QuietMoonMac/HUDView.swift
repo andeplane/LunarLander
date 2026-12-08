@@ -10,14 +10,15 @@ struct HUDView: View {
 
     var body: some View {
         ZStack {
-            if d.phase == .flying || d.phase == .landed || d.phase == .crashed {
+            if d.explore { exploreOverlay }
+            if !d.explore && (d.phase == .flying || d.phase == .landed || d.phase == .crashed) {
                 instruments
             }
-            if d.phase == .briefing { briefing }
-            if d.phase == .crashed, let reason = d.crashReason {
+            if !d.explore && d.phase == .briefing { briefing }
+            if !d.explore && d.phase == .crashed, let reason = d.crashReason {
                 banner(reason, color: .red)
             }
-            if d.phase == .debrief { debrief }
+            if !d.explore && d.phase == .debrief { debrief }
             VStack {
                 HStack {
                     Spacer()
@@ -32,6 +33,28 @@ struct HUDView: View {
             }
         }
         .foregroundColor(.white)
+    }
+
+    private var exploreOverlay: some View {
+        VStack {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("EXPLORE").font(.system(size: 13, weight: .semibold)).tracking(3)
+                    Text(String(format: "ALT %.0f m   SPD %.0f m/s", d.exploreAltitude, d.exploreSpeed))
+                        .font(.system(size: 12, design: .monospaced))
+                }
+                .padding(10)
+                .background(Color.black.opacity(0.35))
+                .cornerRadius(6)
+                Spacer()
+            }
+            Spacer()
+            Text("W A S D fly · Q / E down / up · Shift boost · drag to look · scroll speed · Tab lander")
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.6))
+                .padding(.bottom, 10)
+        }
+        .padding(12)
     }
 
     private var vsColor: Color {

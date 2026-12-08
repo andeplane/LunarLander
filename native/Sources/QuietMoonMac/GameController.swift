@@ -45,6 +45,10 @@ struct HUDData {
     var chunks = 0
     var pendingChunks = 0
     var autoplay = false
+    // Explore (free flight)
+    var explore = false
+    var exploreSpeed = 0.0
+    var exploreAltitude = 0.0
 }
 
 final class HUDModel: ObservableObject {
@@ -71,7 +75,8 @@ final class KeyState {
 enum Key {
     static let a: UInt16 = 0, s: UInt16 = 1, d: UInt16 = 2, h: UInt16 = 4, x: UInt16 = 7, c: UInt16 = 8
     static let m: UInt16 = 46, q: UInt16 = 12, w: UInt16 = 13, e: UInt16 = 14, r: UInt16 = 15, p: UInt16 = 35
-    static let returnKey: UInt16 = 36, space: UInt16 = 49, escape: UInt16 = 53
+    static let returnKey: UInt16 = 36, space: UInt16 = 49, escape: UInt16 = 53, tab: UInt16 = 48
+    static let shift: UInt16 = 56, rightShift: UInt16 = 60
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
 }
 
@@ -98,6 +103,16 @@ final class GameController: NSObject, MTKViewDelegate {
     private var jolt = 0.0
     private var shakeTime = 0.0
 
+    // Explore: free flight over the surface (web ExploreMode). Tab toggles it.
+    var exploring = false
+    var exploreYaw = 0.0
+    var explorePitch = -0.15
+    /// Base flight speed in m/s; the scroll wheel scales it, Shift multiplies it by 3.
+    var exploreSpeed = 12.0
+    private var explorePosition = SIMD3<Double>(0, 0, 0)
+    private var explorePlaced = false
+    private var exploreShownSpeed = 0.0, exploreShownAltitude = 0.0
+
     // Orbit camera
     var orbitYawOffset = 0.0
     var orbitPitch = 0.35
@@ -113,6 +128,7 @@ final class GameController: NSObject, MTKViewDelegate {
         // Autoplay and headless runs leave the player's best scores alone
         if !options.autoplay && !options.offscreen { game.highScores = HighScoreStore() }
         if options.mission > 0 { game.startMission(options.mission) }
+        exploring = options.explore
         super.init()
         renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
@@ -123,6 +139,8 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func gatherInput() -> LanderInput {
         let pressed = keys.consumePressed()
+        if pressed.contains(Key.tab) { toggleExplore() }
+        if exploring { return LanderInput() }
         if pressed.contains(Key.m) { audio.toggleMuted() }
         // Mission select on the briefing: ←/→ through the unlocked missions
         if game.phase == .briefing, pressed.contains(Key.left) || pressed.contains(Key.right) {
@@ -152,6 +170,51 @@ final class GameController: NSObject, MTKViewDelegate {
             input.throttleAbsolute = max(game.body.engine.lever - LanderConfig.throttleStep, 0)
         }
         return input
+    }
+
+    private func toggleExplore() {
+        exploring.toggle()
+        if exploring {
+            audio.synth?.silence()
+            explorePlaced = false
+        }
+    }
+
+    /// Free-flight camera: WASD fly along the view, Q/E down/up, Shift boost, drag to look.
+    private func exploreCamera(dt: Double) -> Camera {
+        if !explorePlaced {
+            // Start just behind and above wherever the lander is
+            let p = game.body.position
+            exploreYaw = game.body.heading
+            explorePitch = -0.15
+            explorePosition = p + SIMD3(sin(exploreYaw) * 12, 6, cos(exploreYaw) * 12)
+            explorePlaced = true
+        }
+        var cam = Camera()
+        cam.fovYRadians = 70 * .pi / 180
+        cam.orientation = simd_quatd(angle: exploreYaw, axis: [0, 1, 0]) * simd_quatd(angle: explorePitch, axis: [1, 0, 0])
+        let forward = cam.forward
+        let right = cam.orientation.act(SIMD3<Double>(1, 0, 0))
+        var move = SIMD3<Double>.zero
+        if keys.isDown(Key.w) || keys.isDown(Key.up) { move += forward }
+        if keys.isDown(Key.s) || keys.isDown(Key.down) { move -= forward }
+        if keys.isDown(Key.d) || keys.isDown(Key.right) { move += right }
+        if keys.isDown(Key.a) || keys.isDown(Key.left) { move -= right }
+        if keys.isDown(Key.e) || keys.isDown(Key.space) { move.y += 1 }
+        if keys.isDown(Key.q) { move.y -= 1 }
+        let ground = sampler.height(explorePosition.x, explorePosition.z)
+        // Speed grows with height so climbing out to orbit-like views is quick
+        let altitude = max(explorePosition.y - ground, 0)
+        let boost = keys.isDown(Key.shift) || keys.isDown(Key.rightShift) ? 3.0 : 1.0
+        let speed = exploreSpeed * boost * max(1, altitude / 40)
+        if simd_length(move) > 0 { explorePosition += simd_normalize(move) * speed * dt }
+        let newGround = sampler.height(explorePosition.x, explorePosition.z)
+        explorePosition.y = max(explorePosition.y, newGround + 0.6)
+        cam.position = explorePosition
+        cam.near = 0.05
+        exploreShownSpeed = simd_length(move) > 0 ? speed : 0
+        exploreShownAltitude = explorePosition.y - newGround
+        return cam
     }
 
     func draw(in view: MTKView) {
@@ -257,8 +320,8 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         if game.phase == .briefing && !terrainReady { input.confirm = false }
         let previousMission = (game.missionIndex, game.phase)
-        let alpha = game.update(frameDt: dt, input: input)
-        updateAudioAndFeel(dt: dt, previous: previousMission)
+        let alpha = exploring ? 1 : game.update(frameDt: dt, input: input)
+        if !exploring { updateAudioAndFeel(dt: dt, previous: previousMission) }
 
         let (pos, rot) = game.body.interpolated(alpha: alpha)
         var scene = SceneState()
@@ -271,6 +334,12 @@ final class GameController: NSObject, MTKViewDelegate {
         scene.padCenter = SIMD3<Double>(game.pad.x, game.pad.y, game.pad.z)
         scene.padRadius = game.mission.padRadius
         scene.time = time
+        if exploring {
+            scene.camera = exploreCamera(dt: dt)
+            scene.drawLander = true
+            scene.drawCockpit = false
+            scene.engineThrottle = 0
+        }
         if let pose = currentPose(time: time) {
             var cam = Camera()
             cam.position = SIMD3(pose.x, sampler.height(pose.x, pose.z) + pose.height, pose.z)
@@ -319,7 +388,7 @@ final class GameController: NSObject, MTKViewDelegate {
             }
             fflush(stdout)
         }
-        if now - lastHUD >= 0.1 || game.phase != hud.data.phase {
+        if now - lastHUD >= 0.1 || game.phase != hud.data.phase || exploring != hud.data.explore {
             lastHUD = now
             publishHUD(terrainReady: terrainReady)
         }
@@ -420,6 +489,9 @@ final class GameController: NSObject, MTKViewDelegate {
         d.triangles = renderer.lastTriangles
         d.chunks = renderer.terrain.chunks.count
         d.pendingChunks = renderer.terrain.pendingCount
+        d.explore = exploring
+        d.exploreSpeed = exploreShownSpeed
+        d.exploreAltitude = exploreShownAltitude
         hud.data = d
     }
 }
