@@ -30,11 +30,20 @@ final class HeroRocks {
     /// Rock positions in `buffer` are relative to this point.
     private(set) var origin = SIMD3<Double>.zero
     private let device: MTLDevice
+    private var lastEye = SIMD3<Double>(repeating: .infinity)
+    private var lastFocal = 0.0
+    private var lastRevision = -1
 
     init(device: MTLDevice) { self.device = device }
 
     func update(camera: Camera, viewportHeight: Double, terrain: TerrainStreamer, library: RockLibrary) {
         let focal = viewportHeight / (2 * tan(camera.fovYRadians / 2))
+        // Detail choices only change once the camera has moved a little: skip the regroup otherwise
+        if simd_distance(camera.position, lastEye) < 0.25, abs(focal / max(lastFocal, 1) - 1) < 0.02,
+           terrain.revision == lastRevision { return }
+        lastEye = camera.position
+        lastFocal = focal
+        lastRevision = terrain.revision
         let cw = terrain.config.chunkWidth, cd = terrain.config.chunkDepth
         let eye = camera.position
         let ladder = library.ladder
