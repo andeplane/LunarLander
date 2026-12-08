@@ -123,7 +123,7 @@ public final class Renderer {
                 c.isBlendingEnabled = true
                 c.rgbBlendOperation = .add
                 c.sourceRGBBlendFactor = .sourceAlpha
-                c.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                c.destinationRGBBlendFactor = .one   // additive glow for markers
                 c.sourceAlphaBlendFactor = .one
                 c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             }
@@ -333,10 +333,13 @@ public final class Renderer {
                 drawMesh(enc, ring, &draw, &frame)
             }
             let pulse = Float(1.6 + 0.9 * sin(scene.time * 3.5))
+            // Fade the beacon out on final approach so it never fills the view
+            let horizontal = Float(((pc.x - cam.position.x) * (pc.x - cam.position.x) + (pc.z - cam.position.z) * (pc.z - cam.position.z)).squareRoot())
+            let beaconAlpha = 0.55 * Float(smoothstepD(20, 90, Double(horizontal)))
             var beacon = DrawUniforms(model: simd_float4x4(translation: rel) * simd_float4x4(scale: [0.9, 130, 0.9]),
-                                      color: [0, 0, 0, 0.55], emissive: [0.33 * pulse, 1.0 * pulse, 0.63 * pulse, 0],
+                                      color: [0, 0, 0, beaconAlpha], emissive: [0.33 * pulse, 1.0 * pulse, 0.63 * pulse, 0],
                                       flags: [1, 1, 0, 0])
-            drawMesh(enc, beaconMesh, &beacon, &frame)
+            if beaconAlpha > 0.001 { drawMesh(enc, beaconMesh, &beacon, &frame) }
             drawCalls += 2
         }
         enc.endEncoding()
