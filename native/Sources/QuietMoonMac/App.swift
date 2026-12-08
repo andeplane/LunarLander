@@ -29,6 +29,7 @@ struct LaunchOptions {
     var quitAfter = 0.0
     var sunElevationDeg: Double?
     var noRocks = false
+    var noAudio = false
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
     var camera: String?
     var cameraAt = 0.0
@@ -52,6 +53,7 @@ struct LaunchOptions {
             case "--snapshot-dir": i += 1; o.snapshotDir = args[safe: i] ?? "/tmp"
             case "--sun-elevation": i += 1; o.sunElevationDeg = Double(args[safe: i] ?? "")
             case "--no-rocks": o.noRocks = true
+            case "--no-audio": o.noAudio = true
             case "--camera":
                 i += 1
                 let parts = (args[safe: i] ?? "").split(separator: "@")

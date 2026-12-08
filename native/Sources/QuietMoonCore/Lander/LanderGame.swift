@@ -6,6 +6,13 @@ import Foundation
 import simd
 
 public enum LanderPhase: String, Sendable { case briefing, flying, landed, crashed, debrief }
+
+/// One-off moments the host turns into sound and camera jolts.
+public enum LanderGameEvent: Sendable, Equatable {
+    /// First leg contact; impact speed in m/s, positive down.
+    case touchdown(impactSpeed: Double)
+    case crash
+}
 public enum LanderCameraMode: Int, Sendable, CaseIterable { case cockpit, belly, orbit }
 
 /// Keyboard state for one frame (host fills it).
@@ -37,6 +44,16 @@ public final class LanderGame {
     public private(set) var fuelCapacityKg = 0.0
 
     private var usedExternalCam = false
+    private var legsWereDown = false
+    private var events: [LanderGameEvent] = []
+    /// Attitude command magnitude 0...1 of the last step (drives the RCS hiss).
+    public private(set) var attitudeCommandMagnitude = 0.0
+
+    /// Events since the last call, oldest first.
+    public func drainEvents() -> [LanderGameEvent] {
+        defer { events.removeAll() }
+        return events
+    }
     private var windowOpen = false
     private var worstVSpeed = 0.0, worstDrift = 0.0, worstTilt = 0.0
     private var restTime = 0.0
@@ -98,6 +115,8 @@ public final class LanderGame {
         crashReason = nil
         usedExternalCam = cameraMode != .cockpit
         windowOpen = false
+        legsWereDown = false
+        attitudeCommandMagnitude = 0
         worstVSpeed = 0; worstDrift = 0; worstTilt = 0
         restTime = 0
         accumulator = 0
@@ -143,6 +162,8 @@ public final class LanderGame {
             let engineInput = EngineInput(throttleHeld: (input.throttleUp ? 1 : 0) - (input.throttleDown ? 1 : 0),
                                           throttleAbsolute: input.throttleAbsolute,
                                           fullThrust: input.fullThrust, cut: pendingCut)
+            attitudeCommandMagnitude = phase == .flying
+                ? min(1, (cmd.tiltX * cmd.tiltX + cmd.tiltY * cmd.tiltY).squareRoot() + abs(cmd.yaw)) : 0
             let flying = phase == .flying || phase == .crashed || phase == .landed
             let sample = body.step(dt: fixedDt, command: phase == .flying ? cmd : AttitudeCommand(),
                                    engineInput: phase == .flying ? engineInput : EngineInput(cut: true),
@@ -163,7 +184,10 @@ public final class LanderGame {
                 : String(format: "Tipped over, %.0f° from upright", s.tiltDeg))
             return
         }
-        if s.legContactCount > 0 {
+        let legsDown = s.legContactCount > 0
+        if legsDown && !legsWereDown { events.append(.touchdown(impactSpeed: s.impactVerticalSpeed)) }
+        legsWereDown = legsDown
+        if legsDown {
             windowOpen = true
             worstVSpeed = max(worstVSpeed, s.impactVerticalSpeed)
             worstDrift = max(worstDrift, s.impactDriftSpeed)
@@ -216,6 +240,7 @@ public final class LanderGame {
     private func beginCrash(_ reason: String) {
         crashReason = reason
         phase = .crashed
+        events.append(.crash)
         aftermathTime = 0
         if cameraMode == .cockpit { cameraMode = .orbit }
     }

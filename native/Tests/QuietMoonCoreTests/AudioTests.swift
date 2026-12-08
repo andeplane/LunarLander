@@ -1,0 +1,50 @@
+import XCTest
+@testable import QuietMoonCore
+
+final class AudioTests: XCTestCase {
+    private func render(_ synth: LanderSynth, seconds: Double) -> [Float] {
+        var out = [Float](repeating: 0, count: Int(seconds * synth.sampleRate))
+        out.withUnsafeMutableBufferPointer { p in
+            var at = 0
+            while at < p.count {
+                let n = min(512, p.count - at)
+                synth.render(into: p.baseAddress! + at, frames: n)
+                at += n
+            }
+        }
+        return out
+    }
+
+    private func rms(_ s: ArraySlice<Float>) -> Double {
+        (s.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(max(s.count, 1))).squareRoot()
+    }
+
+    func testEngineFollowsThrottle() {
+        let synth = LanderSynth(sampleRate: 48_000)
+        XCTAssertLessThan(rms(render(synth, seconds: 0.2)[...]), 1e-4, "idle synth is silent")
+        synth.update(throttle: 0.2, rcs: 0)
+        let low = rms(render(synth, seconds: 0.6).suffix(9600))
+        synth.update(throttle: 1, rcs: 0)
+        let high = rms(render(synth, seconds: 0.6).suffix(9600))
+        XCTAssertGreaterThan(low, 0.005)
+        XCTAssertGreaterThan(high, low * 1.3, "more throttle is louder")
+        synth.silence()
+        XCTAssertLessThan(rms(render(synth, seconds: 0.3).suffix(4800)), 0.01, "silence cuts the engine")
+    }
+
+    func testCrashIsLoudBoundedAndDecays() {
+        let synth = LanderSynth(sampleRate: 48_000)
+        synth.crash()
+        let out = render(synth, seconds: 3.5)
+        XCTAssertFalse(out.contains { !$0.isFinite })
+        XCTAssertLessThanOrEqual(out.map { abs($0) }.max() ?? 0, 1)
+        XCTAssertGreaterThan(rms(out.prefix(9600)), 0.1, "the bang is loud")
+        XCTAssertLessThan(rms(out.suffix(4800)), 0.01, "and gone after the tail")
+    }
+
+    func testMuteSilencesTouchdown() {
+        let synth = LanderSynth(sampleRate: 48_000, muted: true)
+        synth.touchdown(impactSpeed: 2)
+        XCTAssertLessThan(rms(render(synth, seconds: 0.5)[...]), 1e-4)
+    }
+}
