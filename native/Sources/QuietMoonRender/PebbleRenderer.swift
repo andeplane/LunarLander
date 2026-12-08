@@ -200,16 +200,19 @@ final class PebbleRenderer {
         while at < stones.count {
             defer { at += pebbleFieldStride }
             let x = Double(stones[at]), z = Double(stones[at + 2]), radius = Double(stones[at + 3])
+            let dx = x - eye.x, dz = z - eye.z
+            let width = radius * Double(max(stones[at + 12], stones[at + 13]))
+            let reach = width * projection / pebbleTexturePx + moveStep
+            // Most of the window is out of reach: skip those before touching the terrain
+            if dx * dx + dz * dz > reach * reach { continue }
             if groundChanged || !stones[at + 1].isFinite {
                 guard let g = sampleGround(x, z, terrain) else { stones[at + 1] = .nan; continue }
                 stones[at + 1] = Float(g.height)
                 stones[at + 8] = Float(g.slopeX)
                 stones[at + 9] = Float(g.slopeZ)
             }
-            let dx = x - eye.x, dy = Double(stones[at + 1]) - eye.y, dz = z - eye.z
-            let width = radius * Double(max(stones[at + 12], stones[at + 13]))
+            let dy = Double(stones[at + 1]) - eye.y
             let distanceSq = dx * dx + dy * dy + dz * dz
-            let reach = width * projection / pebbleTexturePx + moveStep
             if distanceSq > reach * reach { continue }
             let distance = distanceSq.squareRoot()
             let pixels = width * projection / max(distance, 0.001)

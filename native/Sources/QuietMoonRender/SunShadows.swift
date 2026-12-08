@@ -150,7 +150,8 @@ final class SunShadows {
             if stale { chosen = i; break }
         }
         // Moving pebbles refresh the near cascade, but never ahead of a cascade that is stale
-        if chosen == nil, let pebbles, pebbles.shadowRevision != pebbleRevision { chosen = 0 }
+        // (at most every 3rd frame: the stones move a few centimetres per frame at most)
+        if chosen == nil, let pebbles, pebbles.shadowRevision != pebbleRevision, cascades[0].framesSince >= 3 { chosen = 0 }
         if let i = chosen, sun.y > 0.01 {
             cascades[i].center = focus
             cascades[i].halfExtent = extents[i]
