@@ -53,6 +53,8 @@ export interface FlightControls {
   pitchInput?: number;
   yawInput?: number;
   rollInput?: number;
+  /** Inertial mode only: hold attitude when no rotation key is pressed. */
+  hold?: boolean;
 }
 export interface FlightPath {
   points: OrbitPoint[];

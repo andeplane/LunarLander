@@ -29,12 +29,12 @@
           <div class="panel-head"><h2>Flight controls</h2><button id="close-guide" aria-label="Close flight controls">×</button></div>
           <dl class="keys">
             <div><dt>Pitch</dt><dd>W / S</dd></div><div><dt>Yaw</dt><dd>A / D</dd></div><div><dt>Roll</dt><dd>Q / E</dd></div>
-            <div><dt>Brake spin</dt><dd>Z</dd></div><div><dt>Throttle</dt><dd>↑ / ↓</dd></div><div><dt>Full / cut</dt><dd>F / X</dd></div>
+            <div><dt>Attitude hold</dt><dd>T</dd></div><div><dt>Brake spin</dt><dd>Z</dd></div><div><dt>Throttle</dt><dd>↑ / ↓</dd></div><div><dt>Full / cut</dt><dd>F / X</dd></div>
             <div><dt>Time warp</dt><dd>1–9</dd></div><div><dt>Switch camera</dt><dd>M</dd></div><div><dt>Orbit / zoom</dt><dd>Drag / wheel</dd></div>
           </dl>
           <p>Press <kbd>1</kbd> for real time or <kbd>9</kbd> for 256× in orbit. Warp steps down near terrain and returns to your selected rate as you climb.</p>
           <p><span class="pro">⊙</span> Prograde points along your velocity. Follow the <span class="retro">⊗</span> retrograde marker to slow down. If it says <b>AFT</b>, follow its rim arrow. Directly aft, either turn direction works. Center it in the amber reticle, then burn.</p>
-          <p>Release a rotation key to coast. Brake spin with <kbd>Z</kbd>. For touchdown, center the blue <span class="up">◇</span> UP marker. Ease down below 3 m/s with less than 1.5 m/s of sideways speed.</p>
+          <p>Attitude hold is on by default: release a rotation key and the RCS stops the turn and holds that angle. Press <kbd>T</kbd> to turn it off and coast freely, then brake spin with <kbd>Z</kbd>. For touchdown, center the blue <span class="up">◇</span> UP marker. Ease down below 3 m/s with less than 1.5 m/s of sideways speed.</p>
         </section>
 
         <section class="map-data instrument" id="map-data" aria-label="Orbit information" hidden>
@@ -59,7 +59,7 @@
 
         <section class="piloting instrument" aria-label="Attitude thrusters">
           <div class="panel-head"><h2>Rotation</h2><output id="spin-rate" aria-live="off"></output></div>
-          <div class="steering-actions"><button id="stop-spin" title="Fire opposing RCS jets to brake spin">Brake spin <kbd>Z</kbd></button><button id="show-turns" aria-expanded="false" aria-controls="turns" title="Open rotation controls">Steer</button></div>
+          <div class="steering-actions"><button id="hold" aria-pressed="true" title="Attitude hold: stop rotating when you release a rotation key (T)">Hold <kbd>T</kbd></button><button id="stop-spin" title="Fire opposing RCS jets to brake spin">Brake spin <kbd>Z</kbd></button><button id="show-turns" aria-expanded="false" aria-controls="turns" title="Open rotation controls">Steer</button></div>
           <div id="turns" class="axis-commands" hidden>
             <button data-turn="w" aria-label="Pitch up (W)">Pitch ↑ <kbd>W</kbd></button><button data-turn="s" aria-label="Pitch down (S)">Pitch ↓ <kbd>S</kbd></button>
             <button data-turn="a" aria-label="Yaw left (A)">Yaw ← <kbd>A</kbd></button><button data-turn="d" aria-label="Yaw right (D)">Yaw → <kbd>D</kbd></button>
