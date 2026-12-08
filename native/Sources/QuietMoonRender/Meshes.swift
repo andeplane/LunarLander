@@ -20,6 +20,14 @@ public struct SimpleMesh {
         indexCount = i.count
     }
 
+    /// From flat xyz arrays (already packed).
+    init(device: MTLDevice, packedPositions pf: [Float], packedNormals nf: [Float], indices i: [UInt32]) {
+        positions = device.makeBuffer(bytes: pf, length: pf.count * 4, options: .storageModeShared)!
+        normals = device.makeBuffer(bytes: nf, length: nf.count * 4, options: .storageModeShared)!
+        indices = device.makeBuffer(bytes: i, length: i.count * 4, options: .storageModeShared)!
+        indexCount = i.count
+    }
+
     /// Unit cube centered at the origin (half extent 0.5), flat normals.
     static func box(device: MTLDevice) -> SimpleMesh {
         var p: [SIMD3<Float>] = [], n: [SIMD3<Float>] = [], idx: [UInt32] = []

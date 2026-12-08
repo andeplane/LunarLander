@@ -84,6 +84,8 @@ public final class Renderer {
     private let terrainPipeline: MTLRenderPipelineState
     private let rockPipeline: MTLRenderPipelineState
     private var rockLibrary: RockLibrary?
+    private var landerModel: LanderModel?
+    private let modelPipeline: MTLRenderPipelineState
     private var regolithDetail: MTLTexture?
     private var stoneDetail: MTLTexture?
     private let detailSampler: MTLSamplerState
@@ -157,6 +159,7 @@ public final class Renderer {
         terrainPipeline = try pipeline("mesh_vertex", "terrain_fragment")
         meshPipeline = try pipeline("mesh_vertex", "mesh_fragment")
         rockPipeline = try pipeline("rock_vertex", "rock_fragment")
+        modelPipeline = try pipeline("model_vertex", "model_fragment")
         transparentPipeline = try pipeline("mesh_vertex", "mesh_fragment", blend: true)
         skyPipeline = try pipeline("fullscreen_vertex", "sky_fragment")
 
@@ -212,6 +215,12 @@ public final class Renderer {
         regolithDetail = regolith.flatMap { loadDetailMap(device: device, queue: commandQueue, url: $0) }
         stoneDetail = stone.flatMap { loadDetailMap(device: device, queue: commandQueue, url: $0) }
         if regolithDetail == nil || stoneDetail == nil { print("detail: detail maps not found, surfaces lose fine relief") }
+    }
+
+    /// Loads the Apollo LM exterior (falls back to the primitive placeholder).
+    public func loadLanderModel(url: URL?) {
+        landerModel = url.flatMap { LanderModel(device: device, url: $0) }
+        if landerModel == nil { print("lander: model not found, drawing the placeholder") }
     }
 
     /// Loads the baked rock prototypes and starts placing rocks on terrain chunks.
@@ -306,7 +315,9 @@ public final class Renderer {
         var landerShadow: (SIMD3<Double>, [(SimpleMesh, simd_float4x4)])?
         if let lp = scene.landerPosition {
             let base = simd_float4x4(translation: (lp - scene.camera.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
-            landerShadow = (lp, landerParts(throttle: 0).map { ($0.mesh, base * $0.model) })
+            var casters = landerParts(throttle: 0).map { ($0.mesh, base * $0.model) }
+            if let model = landerModel { casters += model.parts.map { ($0.mesh, base * model.mount) } }
+            landerShadow = (lp, casters)
         }
         var shadowFrame = shadows.update(cmd: cmd, cameraPosition: scene.camera.position, groundHeight: groundHeight,
                                          sun: lighting.sunDirection, planetRadius: lighting.planetRadius,
@@ -453,6 +464,21 @@ public final class Renderer {
         }
 
         // Lander
+        if let lp = scene.landerPosition, scene.drawLander, let model = landerModel {
+            let base = simd_float4x4(translation: (lp - cam.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
+            enc.setRenderPipelineState(modelPipeline)
+            enc.setCullMode(.none)
+            for part in model.parts {
+                var draw = DrawUniforms(model: base * model.mount, color: part.color, emissive: .zero,
+                                        flags: [1, 0, part.texture == nil ? 0 : 1, 0])
+                enc.setVertexBuffer(part.uvs, offset: 0, index: 6)
+                enc.setFragmentTexture(part.texture, index: 8)
+                drawMesh(enc, part.mesh, &draw, &frame)
+                drawCalls += 1
+                triangles += part.mesh.indexCount / 3
+            }
+            enc.setCullMode(.back)
+        }
         enc.setRenderPipelineState(meshPipeline)
         if let lp = scene.landerPosition, scene.drawLander {
             let base = simd_float4x4(translation: (lp - cam.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
@@ -510,13 +536,14 @@ public final class Renderer {
 
     private struct Part { let mesh: SimpleMesh; let model: simd_float4x4; let color: SIMD4<Float>; let emissive: SIMD4<Float> }
 
-    /// Placeholder lander built from primitives (the Apollo LM model arrives in milestone 2).
+    /// Placeholder lander built from primitives when the LM model is missing, plus the exhaust glow.
     private func landerParts(throttle: Double) -> [Part] {
         var parts: [Part] = []
         let gold: SIMD4<Float> = [0.55, 0.42, 0.16, 1]
         let gray: SIMD4<Float> = [0.45, 0.45, 0.46, 1]
         let dark: SIMD4<Float> = [0.12, 0.12, 0.13, 1]
         let h = LanderConfig.bodyHalfExtents.float3
+        if landerModel == nil {
         // Descent stage (gold foil) and ascent stage (gray)
         parts.append(Part(mesh: box, model: simd_float4x4(translation: [0, -0.35, 0]) * simd_float4x4(scale: [h.x * 2, 1.5, h.z * 2]),
                           color: gold, emissive: .zero))
@@ -532,6 +559,7 @@ public final class Renderer {
             parts.append(Part(mesh: box, model: Self.beam(from: hip, to: foot, thickness: 0.14), color: gold, emissive: .zero))
             parts.append(Part(mesh: box, model: simd_float4x4(translation: foot) * simd_float4x4(scale: [0.5, 0.12, 0.5]),
                               color: gray, emissive: .zero))
+        }
         }
         // Exhaust glow
         if throttle > 0.01 {

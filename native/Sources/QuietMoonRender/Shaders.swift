@@ -492,6 +492,48 @@ fragment float4 mesh_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [
     return float4(lit + d.emissive.rgb, d.color.a);
 }
 
+// --- Lander model (CurvedStandardMaterial: matte, roughness 0.9, no metal) ---
+struct ModelVSOut {
+    float4 position [[position]];
+    float3 rel;
+    float3 viewRel;
+    float3 normal;
+    float2 uv;
+};
+
+vertex ModelVSOut model_vertex(uint vid [[vertex_id]],
+                               const device packed_float3* positions [[buffer(0)]],
+                               const device packed_float3* normals [[buffer(1)]],
+                               constant FrameUniforms& f [[buffer(2)]],
+                               constant DrawUniforms& d [[buffer(3)]],
+                               const device packed_float2* uvs [[buffer(6)]]) {
+    ModelVSOut o;
+    float3 rel = (d.model * float4(float3(positions[vid]), 1.0)).xyz;
+    o.rel = rel;
+    float3 c0 = d.model[0].xyz, c1 = d.model[1].xyz, c2 = d.model[2].xyz;
+    o.normal = normalize(float3x3(cross(c1, c2), cross(c2, c0), cross(c0, c1)) * float3(normals[vid]));
+    o.uv = float2(uvs[vid]);
+    o.position = curvedClip(f, rel, d.flags.x, o.viewRel);
+    return o;
+}
+
+fragment float4 model_fragment(ModelVSOut in [[stage_in]], bool front [[front_facing]],
+                               constant FrameUniforms& f [[buffer(2)]], constant DrawUniforms& d [[buffer(3)]],
+                               SHADOW_ARGS, texture2d<float> albedoMap [[texture(8)]], sampler linearRepeat [[sampler(2)]]) {
+    float3 n = normalize(in.normal) * (front ? 1.0 : -1.0);   // double-sided panels
+    float3 albedo = d.color.rgb;
+    if (d.flags.z > 0.5) albedo *= albedoMap.sample(linearRepeat, in.uv).rgb;
+    float3 v = normalize(-in.viewRel);
+    float3 l = f.sunDir.xyz;
+    float sunVis = dot(n, l) > 0.0 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
+    // Lambert plus a faint broad sheen standing in for three's rough GGX lobe
+    float3 h = normalize(l + v);
+    float sheen = 0.04 * pow(max(dot(n, h), 0.0), 8.0);
+    float3 lit = (albedo / PI_F + sheen) * f.sunDir.w * sunVis * max(dot(n, l), 0.0)
+               + albedo / PI_F * (f.earthDir.w * max(dot(n, f.earthDir.xyz), 0.0) + f.params0.y * f.params1.z + 0.02);
+    return float4(lit, 1.0);
+}
+
 // --- Fullscreen passes ---
 struct FSOut { float4 position [[position]]; float2 ndc; float2 uv; };
 
