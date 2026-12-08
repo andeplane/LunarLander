@@ -130,7 +130,11 @@ public final class LanderSynth: @unchecked Sendable {
             }
             s *= master.value
             s = compressor.process(s)
-            out[i] = Float(max(-1, min(1, s)))
+            // Soft limit above 0.8: the compressor has no look-ahead, so the crash's opening
+            // transient would otherwise hit the hard clamp
+            let a = abs(s)
+            if a > 0.8 { s = (s < 0 ? -1 : 1) * (0.8 + 0.2 * tanh((a - 0.8) / 0.2)) }
+            out[i] = Float(s)
             time += dt
         }
     }

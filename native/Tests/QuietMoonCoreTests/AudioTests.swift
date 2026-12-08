@@ -37,7 +37,7 @@ final class AudioTests: XCTestCase {
         synth.crash()
         let out = render(synth, seconds: 3.5)
         XCTAssertFalse(out.contains { !$0.isFinite })
-        XCTAssertLessThanOrEqual(out.map { abs($0) }.max() ?? 0, 1)
+        XCTAssertLessThan(out.map { abs($0) }.max() ?? 0, 1, "soft-limited, never clipped")
         XCTAssertGreaterThan(rms(out.prefix(9600)), 0.1, "the bang is loud")
         XCTAssertLessThan(rms(out.suffix(4800)), 0.01, "and gone after the tail")
     }
