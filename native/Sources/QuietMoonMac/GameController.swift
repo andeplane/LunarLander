@@ -220,6 +220,13 @@ final class GameController: NSObject, MTKViewDelegate {
         CGImageDestinationFinalize(dest)
     }
 
+    /// The --poses entry for this run time: pose i covers the time up to snapshot i.
+    private func currentPose(time: Double) -> CameraPose? {
+        guard !options.poses.isEmpty else { return nil }
+        let index = options.snapshotTimes.firstIndex(where: { time <= $0 }) ?? options.snapshotTimes.count
+        return options.poses[min(index, options.poses.count - 1)]
+    }
+
     /// Advances the game one display frame and hands the scene to `render`.
     private func tick(_ render: (SceneState, Double) -> Void) {
         let now = CACurrentMediaTime()
@@ -263,6 +270,18 @@ final class GameController: NSObject, MTKViewDelegate {
         scene.padCenter = SIMD3<Double>(game.pad.x, game.pad.y, game.pad.z)
         scene.padRadius = game.mission.padRadius
         scene.time = time
+        if let pose = currentPose(time: time) {
+            var cam = Camera()
+            cam.position = SIMD3(pose.x, sampler.height(pose.x, pose.z) + pose.height, pose.z)
+            // three.js Euler order YXZ: yaw about +Y, then pitch about the camera's X
+            cam.orientation = simd_quatd(angle: pose.yawDeg * .pi / 180, axis: [0, 1, 0])
+                * simd_quatd(angle: pose.pitchDeg * .pi / 180, axis: [1, 0, 0])
+            cam.fovYRadians = pose.fovDeg * .pi / 180
+            scene.camera = cam
+            scene.drawLander = false
+            scene.drawCockpit = false
+            scene.padCenter = nil
+        }
 
         render(scene, sampler.height(scene.camera.position.x, scene.camera.position.z))
 
