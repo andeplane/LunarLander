@@ -110,12 +110,13 @@ public final class Renderer {
         self.device = device
         commandQueue = device.makeCommandQueue()!
         terrain = TerrainStreamer(device: device, config: terrainConfig)
-        library = try device.makeLibrary(source: shaderSource, options: nil)
+        let lib = try device.makeLibrary(source: shaderSource, options: nil)
+        library = lib
 
         func pipeline(_ vs: String, _ fs: String, blend: Bool = false, depth: Bool = true) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: vs)
-            d.fragmentFunction = library.makeFunction(name: fs)
+            d.vertexFunction = lib.makeFunction(name: vs)
+            d.fragmentFunction = lib.makeFunction(name: fs)
             d.colorAttachments[0].pixelFormat = .rgba16Float
             if blend {
                 let c = d.colorAttachments[0]!
@@ -210,7 +211,21 @@ public final class Renderer {
 
     /// Updates streaming and renders one frame into `drawable`.
     public func render(scene: SceneState, drawable: CAMetalDrawable, groundHeight: Double) {
-        let target = drawable.texture
+        guard let cmd = encodeFrame(scene: scene, target: drawable.texture, groundHeight: groundHeight) else { return }
+        cmd.present(drawable)
+        cmd.commit()
+    }
+
+    /// Renders one frame into an arbitrary colour texture (offscreen / headless runs).
+    /// Returns the committed command buffer so callers can wait on it.
+    @discardableResult
+    public func render(scene: SceneState, target: MTLTexture, groundHeight: Double) -> MTLCommandBuffer? {
+        guard let cmd = encodeFrame(scene: scene, target: target, groundHeight: groundHeight) else { return nil }
+        cmd.commit()
+        return cmd
+    }
+
+    private func encodeFrame(scene: SceneState, target: MTLTexture, groundHeight: Double) -> MTLCommandBuffer? {
         let width = target.width, height = target.height
         terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: Double(height))
         ensureTargets(width: width, height: height)
@@ -218,7 +233,7 @@ public final class Renderer {
             tonemapPipeline = try? makeTonemapPipeline(format: target.pixelFormat)
             tonemapFormat = target.pixelFormat
         }
-        guard let cmd = commandQueue.makeCommandBuffer(), let tonemapPipeline else { return }
+        guard let cmd = commandQueue.makeCommandBuffer(), let tonemapPipeline else { return nil }
         var frame = frameUniforms(scene: scene, aspect: Float(width) / Float(max(height, 1)))
 
         encodeScene(cmd: cmd, scene: scene, frame: &frame)
@@ -236,8 +251,7 @@ public final class Renderer {
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
         }
-        cmd.present(drawable)
-        cmd.commit()
+        return cmd
     }
 
     private func encodeScene(cmd: MTLCommandBuffer, scene: SceneState, frame: inout FrameUniforms) {

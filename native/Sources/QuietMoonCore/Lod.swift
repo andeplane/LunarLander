@@ -6,7 +6,7 @@ public let defaultLodLevels: [Int] = [1024, 512, 256, 128, 64, 32, 16, 8, 4]
 
 public enum LodDetailLevel: Double { case maximum = 1, high = 2, balanced = 4, performance = 8 }
 
-private let defaultTerrainTilt = Double.pi / 12
+public let defaultTerrainTilt = Double.pi / 12
 
 public func triangleEdgeLength(resolution: Int, chunkWidth: Double) -> Double {
     resolution <= 1 ? chunkWidth : chunkWidth / Double(resolution - 1)
