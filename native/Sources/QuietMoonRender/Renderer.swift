@@ -48,8 +48,8 @@ public struct Lighting {
     public var earthAzimuth = Double.pi * 1.15
     public var earthElevation = Double.pi * 0.25
     public var sunIntensity = 3.0
-    public var earthshineMultiplier = 0.15
-    public var ambientFill = 0.05  // web: 0.08; darker shadows for an airless sky
+    public var earthshineMultiplier = 0.05  // web: 0.15; earthshine is faint, so sun-shadowed faces stay dark
+    public var ambientFill = 0.03  // web: 0.08; darker shadows for an airless sky
     public var backscatter = 0.6
     public var oppositionSurge = 0.35
     public var starBrightness = 2.6
@@ -86,6 +86,7 @@ public final class Renderer {
     private let terrainPipeline: MTLRenderPipelineState
     private let rockPipeline: MTLRenderPipelineState
     private var rockLibrary: RockLibrary?
+    private lazy var heroRocks = HeroRocks(device: device)
     private var landerModel: LanderModel?
     private var pebbles: PebbleRenderer?
     private let pebblePipeline: MTLRenderPipelineState
@@ -354,6 +355,9 @@ public final class Renderer {
         guard let first = views.first else { return }
         let width = first.color.width, height = first.color.height
         terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: Double(height))
+        if let rocks = rockLibrary, drawRocks {
+            heroRocks.update(camera: scene.camera, viewportHeight: Double(height), terrain: terrain, library: rocks)
+        }
         ensureTargets(width: width, height: height)
         if tonemapPipeline == nil || tonemapFormat != first.color.pixelFormat {
             tonemapPipeline = try? makeTonemapPipeline(format: first.color.pixelFormat)
@@ -519,7 +523,7 @@ public final class Renderer {
             enc.setVertexBuffer(rocks.positions, offset: 0, index: 0)
             enc.setVertexBuffer(rocks.normals, offset: 0, index: 1)
             for chunk in terrain.chunks.values {
-                guard let instances = chunk.rocks else { continue }
+                guard let instances = chunk.rocks, !heroRocks.chunks.contains(chunk.key) else { continue }
                 let center = SIMD3<Double>(Double(chunk.key.x) * cw, 0, Double(chunk.key.z) * terrain.config.chunkDepth)
                 let rel = (center - cam.position).float3
                 if !chunkVisible(rel: rel, halfSize: Float(cw / 2) + 8, minY: chunk.minHeight - 4, maxY: chunk.maxHeight + 14,
@@ -538,6 +542,10 @@ public final class Renderer {
                     triangles += mesh.indexCount / 3 * group.count
                 }
             }
+            // Near chunks: every rock at the detail its screen size calls for
+            let hero = heroRocks.draw(enc: enc, camera: cam.position, library: rocks)
+            drawCalls += hero.calls
+            triangles += hero.triangles
         }
 
         // Raised pebbles: one instanced draw per (shape, detail)
