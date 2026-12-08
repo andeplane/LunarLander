@@ -283,7 +283,7 @@ public final class LanderPhysics {
             }
             c.kn = 1 / k(n); c.kt1 = 1 / k(c.t1); c.kt2 = 1 / k(c.t2)
             let vn = simd_dot(velocity + simd_cross(angularVelocity, c.r), n)
-            c.targetVn = vn < -1 ? -c.restitution * vn : 0
+            c.targetVn = (vn < -1 && c.depth >= 0) ? -c.restitution * vn : 0
             contacts[i] = c
         }
         let beta = 0.2, slop = 0.005
@@ -297,8 +297,10 @@ public final class LanderPhysics {
                 // Normal
                 let vrel = velocity + simd_cross(angularVelocity, c.r)
                 let vn = simd_dot(vrel, c.normal)
-                let bias = beta / dt * max(c.depth - slop, 0)
-                var dj = c.kn * (max(c.targetVn, bias) - vn)
+                // Speculative contact: while still separated, allow closing the gap this step
+                // (otherwise the body hovers at the gather margin and feet never register).
+                let target = c.depth < 0 ? c.depth / dt : max(c.targetVn, beta / dt * max(c.depth - slop, 0))
+                var dj = c.kn * (target - vn)
                 let old = c.jn
                 c.jn = max(old + dj, 0)
                 dj = c.jn - old
