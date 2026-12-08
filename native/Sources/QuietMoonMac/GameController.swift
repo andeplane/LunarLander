@@ -182,9 +182,13 @@ final class GameController: NSObject, MTKViewDelegate {
         if pressed.contains(Key.escape) { handleEscape() }
         switch front.screen {
         case .menu:
-            if pressed.contains(Key.one) { front.start(.explore) }
-            if pressed.contains(Key.two) { front.start(.lander) }
-            if pressed.contains(Key.three) { front.start(.rover) }
+            if front.menuPage == .main {
+                if pressed.contains(Key.returnKey) || pressed.contains(Key.space) { front.menuPage = .modes }
+            } else {
+                if pressed.contains(Key.one) { front.start(.explore) }
+                if pressed.contains(Key.two) { front.start(.lander) }
+                if pressed.contains(Key.three) { front.start(.rover) }
+            }
             return LanderInput()
         case .paused, .settings:
             return LanderInput()
@@ -243,7 +247,8 @@ final class GameController: NSObject, MTKViewDelegate {
         // Scripted and headless runs go straight into play
         let scripted = options.autoplay || options.explore || options.drive || options.mission > 0 || options.offscreen
             || options.benchmarkSeconds > 0 || !options.poses.isEmpty
-        front.screen = scripted ? .playing : .menu
+        front.screen = scripted && options.menuScript == nil ? .playing : .menu
+        if options.menuScript != nil { front.menuPage = .modes }
         syncMode()
         front.start = { [weak self] mode in self?.startMode(mode) }
         front.beginMode = { [weak self] in
@@ -286,6 +291,8 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func startMode(_ mode: PlayMode) {
         setMouseCapture(false)
+        front.hoverMode = nil
+        front.menuPage = .main
         front.clearTips()
         front.showControls = false
         front.screen = .playing
@@ -313,7 +320,8 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func handleEscape() {
         switch front.screen {
-        case .menu: break
+        case .menu:
+            if front.menuPage == .modes { front.hoverMode = nil; front.menuPage = .main }
         case .settings: front.screen = front.settingsReturn
         case .paused: front.resume()
         case .playing:
@@ -327,18 +335,124 @@ final class GameController: NSObject, MTKViewDelegate {
         }
     }
 
-    /// Slow drift over the landing site behind the main menu.
-    private func menuCamera(time: Double) -> Camera {
+    // MARK: Menu backdrop: a slow flight over the Moon from night into day; hovering a mode shows it.
+
+    private var menuStart = 0.0
+    private var wasInMenu = false
+    private var menuCam: Camera?
+    private var menuHeight = 0.0
+    private var showcase: (anchor: SIMD3<Double>, yaw: Double, mode: PlayMode, since: Double)?
+    private var showcaseRover: RoverPose?
+
+    private func menuFlight(_ t: Double) -> Camera {
+        let heading = 0.6
+        let d = SIMD3(-sin(heading), 0, -cos(heading))
+        let side = SIMD3(cos(heading), 0, -sin(heading))
+        let start = SIMD3(game.pad.x, 0, game.pad.z) - d * 260
+        var p = start + d * (9 * t) + side * (45 * sin(t * 0.045))
+        // Follow the ground smoothly: look ahead and average
+        let ahead = p + d * 60
+        let ground = max(sampler.height(p.x, p.z), (sampler.height(ahead.x, ahead.z) + sampler.height(p.x, p.z)) / 2)
+        let want = ground + 22 + 8 * sin(t * 0.06)
+        menuHeight = menuHeight == 0 ? want : menuHeight + (want - menuHeight) * 0.02
+        p.y = menuHeight
         var cam = Camera()
         cam.fovYRadians = 60 * .pi / 180
-        let yaw = time * 0.025 + 0.6
-        let center = SIMD3(game.pad.x, 0, game.pad.z)
-        var p = center + SIMD3(sin(yaw), 0, cos(yaw)) * 70
-        p.y = sampler.height(p.x, p.z) + 14
         cam.position = p
-        cam.orientation = simd_quatd(angle: yaw, axis: [0, 1, 0]) * simd_quatd(angle: -0.1, axis: [1, 0, 0])
+        cam.orientation = simd_quatd(angle: heading + 0.3 * sin(t * 0.035), axis: [0, 1, 0])
+            * simd_quatd(angle: -0.11 + 0.04 * sin(t * 0.05), axis: [1, 0, 0])
         cam.near = 0.1
         return cam
+    }
+
+    /// Camera for the hovered mode, framed around a spot just ahead of the flight.
+    private func showcaseCamera(_ s: (anchor: SIMD3<Double>, yaw: Double, mode: PlayMode, since: Double), time: Double) -> Camera {
+        var cam = Camera()
+        cam.fovYRadians = 55 * .pi / 180
+        cam.near = 0.1
+        let a = s.anchor
+        let orbit = s.yaw + (time - s.since) * 0.08
+        switch s.mode {
+        case .explore:
+            // High over the plains, looking out to the horizon
+            var p = a + SIMD3(sin(orbit), 0, cos(orbit)) * 120
+            p.y = sampler.height(p.x, p.z) + 320
+            cam.position = p
+            cam.orientation = simd_quatd(angle: orbit, axis: [0, 1, 0]) * simd_quatd(angle: -0.3, axis: [1, 0, 0])
+            cam.fovYRadians = 65 * .pi / 180
+        case .lander:
+            let target = a + SIMD3(0, LanderConfig.gearHeight + 0.5, 0)
+            var p = a + SIMD3(sin(orbit), 0, cos(orbit)) * 17
+            p.y = max(sampler.height(p.x, p.z) + 1.6, target.y - 1.5)
+            cam.position = p
+            cam.orientation = Self.lookRotation(target - p)
+        case .rover:
+            let target = a + SIMD3(0, 0.9, 0)
+            var p = a + SIMD3(sin(orbit), 0, cos(orbit)) * 5.6
+            p.y = sampler.height(p.x, p.z) + 1.7
+            cam.position = p
+            cam.orientation = Self.lookRotation(target - p)
+        }
+        return cam
+    }
+
+    /// Menu scene: night-to-day flight, or the hovered mode; eases between them.
+    private func menuScene(_ scene: inout SceneState, time: Double, dt: Double) {
+        if !wasInMenu { menuStart = time; menuCam = nil; menuHeight = 0; showcase = nil }
+        let t = time - menuStart
+        // Sunrise: from below the horizon up to the chosen sun height over ~40 s
+        let day = (options.sunElevationDeg ?? front.settings.sunElevationDeg)
+        let k = min(max((t - 2) / 38, 0), 1)
+        let ease = k * k * (3 - 2 * k)
+        renderer.lighting.sunElevation = (-9 + (day + 9) * ease) * .pi / 180
+
+        let flight = menuFlight(t)
+        if let hover = front.hoverMode {
+            if showcase?.mode != hover {
+                // Put the subject on the ground a little ahead of where we are
+                let f = flight.forward
+                var a = flight.position + SIMD3(f.x, 0, f.z) * 40
+                a.y = sampler.height(a.x, a.z)
+                let yaw = atan2(flight.position.x - a.x, flight.position.z - a.z)
+                showcase = (a, yaw, hover, time)
+                if hover == .rover {
+                    showcaseRover = RoverPose(position: a + SIMD3(0, RoverConfig.wheelRadius + 0.2, 0),
+                                              orientation: simd_quatd(angle: yaw + 2.2, axis: [0, 1, 0]),
+                                              lengths: [Double](repeating: 0.2, count: 4), angles: [0, 0, 0, 0], spins: [0, 0, 0, 0])
+                }
+            }
+        } else {
+            showcase = nil
+        }
+        let target = showcase.map { showcaseCamera($0, time: time) } ?? flight
+        if var cam = menuCam {
+            let rate = 1 - exp(-1.6 * dt)
+            cam.position += (target.position - cam.position) * rate
+            cam.orientation = simd_slerp(cam.orientation, target.orientation, rate)
+            cam.fovYRadians += (target.fovYRadians - cam.fovYRadians) * rate
+            let floor = sampler.height(cam.position.x, cam.position.z) + 1
+            cam.position.y = max(cam.position.y, floor)
+            menuCam = cam
+        } else {
+            menuCam = target
+        }
+        scene.camera = menuCam!
+        scene.padCenter = nil
+        scene.drawCockpit = false
+        scene.engineThrottle = 0
+        scene.rover = nil
+        scene.landerPosition = nil
+        if let s = showcase {
+            switch s.mode {
+            case .lander:
+                scene.landerPosition = s.anchor + SIMD3(0, LanderConfig.gearHeight, 0)
+                scene.landerOrientation = simd_quatd(angle: s.yaw + 0.8, axis: [0, 1, 0])
+                scene.drawLander = true
+            case .rover:
+                scene.rover = showcaseRover
+            case .explore: break
+            }
+        }
     }
 
     /// Applies saved settings to the renderer (cheap, every frame).
@@ -346,7 +460,9 @@ final class GameController: NSObject, MTKViewDelegate {
         let s = front.settings
         renderer.drawRocks = !options.noRocks && s.drawRocks
         renderer.drawPebbles = !options.noPebbles && s.drawPebbles
-        renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
+        if front.screen != .menu {
+            renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
+        }
     }
 
     // MARK: Rover
@@ -650,6 +766,12 @@ final class GameController: NSObject, MTKViewDelegate {
         glanceRate = 4 * dt
         var input = gatherInput()
         applySettings()
+        if let script = options.menuScript, front.screen == .menu {
+            // --menu MODE@T,...: hover the mode cards on a timeline (headless checks)
+            let current = script.last(where: { time >= $0.1 })?.0
+            let mode = current.flatMap { PlayMode(rawValue: $0) }
+            if front.hoverMode != mode { front.hoverMode = mode }
+        }
         let frozen = front.blocksGame
         front.updateTips(time: time)
         let terrainReady = renderer.terrain.isReady(at: game.body.position.x, game.body.position.z)
@@ -707,14 +829,8 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         // The landing-pad beacon only means something in the lander game
         if driving || exploring { scene.padCenter = nil }
-        if front.screen == .menu {
-            scene.camera = menuCamera(time: time)
-            scene.padCenter = nil
-            scene.drawLander = true
-            scene.drawCockpit = false
-            scene.engineThrottle = 0
-            scene.rover = nil
-        }
+        if front.screen == .menu { menuScene(&scene, time: time, dt: dt) }
+        wasInMenu = front.screen == .menu
         if let pose = currentPose(time: time) {
             var cam = Camera()
             cam.position = SIMD3(pose.x, sampler.height(pose.x, pose.z) + pose.height, pose.z)

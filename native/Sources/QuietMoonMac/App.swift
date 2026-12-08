@@ -12,6 +12,8 @@
 //   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
 //   --quit-after S      with --offscreen: quit after S seconds
 //   --explore           start in Explore (free flight); Tab switches between it and the lander
+//   --menu [M@T,...]    stay on the mode menu (also offscreen), hovering mode M (explore, lander,
+//                       rover, none) from run time T, to check the menu backdrop
 //   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
 //                       and --camera cab[@T] switches to the driver's seat
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
@@ -43,6 +45,8 @@ struct LaunchOptions {
     var poses: [CameraPose] = []
     var explore = false
     var drive = false
+    /// --menu [MODE@T,...]: stay on the mode menu, hovering these modes from time T (headless checks).
+    var menuScript: [(String, Double)]?
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -52,6 +56,16 @@ struct LaunchOptions {
             case "--autoplay": o.autoplay = true
             case "--explore": o.explore = true
             case "--drive": o.drive = true
+            case "--menu":
+                o.menuScript = []
+                if let next = args[safe: i + 1], !next.hasPrefix("--") {
+                    i += 1
+                    o.menuScript = next.split(separator: ",").compactMap { item in
+                        let parts = item.split(separator: "@")
+                        guard parts.count == 2, let t = Double(parts[1]) else { return nil }
+                        return (String(parts[0]), t)
+                    }
+                }
             case "--fullscreen": o.fullscreen = true
             case "--mission": i += 1; o.mission = Int(args[safe: i] ?? "") ?? 0
             case "--benchmark": i += 1; o.benchmarkSeconds = Double(args[safe: i] ?? "") ?? 10
