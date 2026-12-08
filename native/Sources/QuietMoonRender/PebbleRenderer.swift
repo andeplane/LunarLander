@@ -138,7 +138,10 @@ final class PebbleRenderer {
         let moveStep = 0.35
         let forward = -back
         let groundChanged = revision != terrain.revision
-        let rebuild = dirty || moved || groundChanged || projection != previousProjection
+        // The cockpit FOV breathes with throttle every frame; only a real zoom change should rebuild
+        // (an exact compare re-ran upload() every frame, ~7.5 ms of CPU).
+        let zoomed = abs(projection - previousProjection) > 0.02 * abs(previousProjection)
+        let rebuild = dirty || moved || groundChanged || zoomed
             || simd_length_squared(previousEye - eye) > moveStep * moveStep || simd_dot(previousForward, forward) < 0.994
         if rebuild {
             dirty = false
