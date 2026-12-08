@@ -44,12 +44,12 @@ public struct SceneState {
 
 public struct Lighting {
     public var sunAzimuth = Double.pi * 0.3
-    public var sunElevation = Double.pi * 0.35
+    public var sunElevation = 25 * Double.pi / 180  // web: 63°; a low sun gives the long, hard shadows of Apollo photos
     public var earthAzimuth = Double.pi * 1.15
     public var earthElevation = Double.pi * 0.25
     public var sunIntensity = 3.0
     public var earthshineMultiplier = 0.15
-    public var ambientFill = 0.08
+    public var ambientFill = 0.05  // web: 0.08; darker shadows for an airless sky
     public var backscatter = 0.6
     public var oppositionSurge = 0.35
     public var starBrightness = 2.6
