@@ -145,6 +145,9 @@ struct QuietMoonApp: App {
                         MetalGameView(controller: controller)
                         HUDView(model: controller.hud)
                             .allowsHitTesting(false)
+                        HelpOverlay(model: controller.front)
+                            .allowsHitTesting(false)
+                        FrontEndView(model: controller.front)
                     }
                 } else {
                     Text(holder.error ?? "Starting…").foregroundColor(.white)
@@ -204,27 +207,29 @@ final class GameMTKView: MTKView {
     override func resignFirstResponder() -> Bool { controller?.keys.releaseAll(); return true }
     override func mouseDown(with event: NSEvent) { lastDrag = event.locationInWindow; window?.makeFirstResponder(self) }
     override func mouseDragged(with event: NSEvent) {
-        guard let controller, let last = lastDrag else { return }
-        let p = event.locationInWindow
+        guard let controller, let last = lastDrag, !controller.front.blocksGame else { return }
+        let raw = event.locationInWindow
+        // Mouse sensitivity and invert-Y settings scale the drag from the last point
+        let settings = controller.front.settings
+        let k = CGFloat(settings.mouseSensitivity)
+        let p = NSPoint(x: last.x + (raw.x - last.x) * k, y: last.y + (raw.y - last.y) * k * (settings.invertY ? -1 : 1))
+        defer { lastDrag = raw }
         if controller.exploring {
             controller.exploreYaw -= Double(p.x - last.x) * 0.004
             controller.explorePitch = min(max(controller.explorePitch + Double(p.y - last.y) * 0.004, -1.55), 1.55)
-            lastDrag = p
             return
         }
         if controller.driving && !controller.roverCab {
             controller.roverAzimuth -= Double(p.x - last.x) * 0.008
             controller.roverElevation = min(max(controller.roverElevation - Double(p.y - last.y) * 0.005, 0.03), 0.98)
             controller.roverTouchedOrbit = true
-            lastDrag = p
             return
         }
         controller.orbitYawOffset -= Double(p.x - last.x) * 0.005
         controller.orbitPitch = min(max(controller.orbitPitch - Double(p.y - last.y) * 0.005, -0.2), 1.4)
-        lastDrag = p
     }
     override func scrollWheel(with event: NSEvent) {
-        guard let controller else { return }
+        guard let controller, !controller.front.blocksGame else { return }
         if controller.exploring {
             controller.exploreSpeed = min(max(controller.exploreSpeed * (1 + Double(event.scrollingDeltaY) * 0.02), 1), 2000)
             return
@@ -244,7 +249,9 @@ struct MetalGameView: NSViewRepresentable {
         view.depthStencilPixelFormat = .invalid
         view.framebufferOnly = true
         view.preferredFramesPerSecond = 120
-        view.autoResizeDrawable = true
+        // GameController sizes the drawable itself (render scale setting)
+        view.autoResizeDrawable = false
+        controller.focusGame = { [weak view] in view?.window?.makeFirstResponder(view) }
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         return view
     }
