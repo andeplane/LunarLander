@@ -223,7 +223,8 @@ final class GameController: NSObject, MTKViewDelegate {
     /// The --poses entry for this run time: pose i covers the time up to snapshot i.
     private func currentPose(time: Double) -> CameraPose? {
         guard !options.poses.isEmpty else { return nil }
-        let index = options.snapshotTimes.firstIndex(where: { time <= $0 }) ?? options.snapshotTimes.count
+        // Hold pose i until snapshot i is written (it is taken after this frame renders)
+        let index = options.snapshotTimes.count - pendingSnapshots.count
         return options.poses[min(index, options.poses.count - 1)]
     }
 
