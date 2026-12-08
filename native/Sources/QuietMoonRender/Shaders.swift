@@ -136,54 +136,267 @@ static float regolithResponse(float3 n, float3 v, float3 l, float backscatter, f
     return mix(1.0, seeliger, backscatter) * surge * phase;
 }
 
-static float3 shadeRegolith(constant FrameUniforms& f, float3 albedo, float3 n, float3 v, float sunVis) {
+/// baseNormal != 0 (rocks): a fracture catches light only on the exposed side of its parent surface.
+static float3 shadeRegolith(constant FrameUniforms& f, float3 albedo, float3 n, float3 v, float sunVis, float3 baseNormal) {
     float3 l = f.sunDir.xyz;
     float3 e = f.earthDir.xyz;
     float backscatter = f.params0.z, surge = f.params0.w;
     float3 brdf = albedo / PI_F;
-    float3 sun = float3(1.0) * (f.sunDir.w * sunVis) * max(dot(n, l), 0.0) * regolithResponse(n, v, l, backscatter, surge);
-    float3 earth = float3(0.667, 0.733, 0.8) * f.earthDir.w * max(dot(n, e), 0.0) * regolithResponse(n, v, e, backscatter, surge);
+    bool gated = dot(baseNormal, baseNormal) > 0.5;
+    float sunGate = gated ? smoothstep(0.0, 0.12, dot(baseNormal, l)) : 1.0;
+    float earthGate = gated ? smoothstep(0.0, 0.12, dot(baseNormal, e)) : 1.0;
+    float3 sun = float3(1.0) * (f.sunDir.w * sunVis * sunGate) * max(dot(n, l), 0.0) * regolithResponse(n, v, l, backscatter, surge);
+    float3 earth = float3(0.667, 0.733, 0.8) * (f.earthDir.w * earthGate) * max(dot(n, e), 0.0) * regolithResponse(n, v, e, backscatter, surge);
     float3 ambient = float3(1.0, 0.96, 0.9) * (f.params0.y * f.params1.z);
     return brdf * (sun + earth + ambient);
 }
 
-// Value noise for broad soil mottling (stand-in until the full MoonMaterial port).
-static float hash21(float2 p) {
-    p = fract(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+// --- MoonMaterial surface detail (port of src/shaders/MoonMaterial.ts, regolithTiling.ts, regolithNoise.ts) ---
+constant float MOON_SLOPE_RANGE = 1.5;
+constant float FINE_PEBBLE_FREQUENCY = 0.3448;
+constant float MEDIUM_PEBBLE_FREQUENCY = 0.04348;
+
+static float2 moonLimitSlope(float2 slope, float2 sunAlong, float limit) {
+    float away = max(dot(slope, sunAlong), 0.0);
+    return slope - sunAlong * (away - limit * away / (limit + away));
 }
-static float valueNoise(float2 p) {
-    float2 i = floor(p), fr = fract(p);
-    float2 u = fr * fr * (3.0 - 2.0 * fr);
-    float a = hash21(i), b = hash21(i + float2(1, 0)), c = hash21(i + float2(0, 1)), d = hash21(i + float2(1, 1));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 2.0 - 1.0;
+
+static float moonHash(float2 p) {
+    float3 p3 = fract(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
-static float mottle(float2 g, float footprint) {
-    float tone = 0.0;
-    float amp = 0.10;
-    float wavelength = 160.0;
-    for (int i = 0; i < 6; i++) {
-        float fade = 1.0 - smoothstep(wavelength * 0.12, wavelength * 0.5, footprint);
-        tone += amp * fade * valueNoise(g / wavelength + float2(i * 17.1, i * 3.7));
-        wavelength *= 0.42;
-        amp *= 0.72;
+
+static float moonNoise(float2 p) {
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    float2 w = f * f * (3.0 - 2.0 * f);
+    float a = moonHash(cell);
+    float b = moonHash(cell + float2(1.0, 0.0));
+    float c = moonHash(cell + float2(0.0, 1.0));
+    float d = moonHash(cell + float2(1.0, 1.0));
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y) * 2.0 - 1.0;
+}
+
+static float2 moonHash2(float2 p) {
+    float3 p3 = fract(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+static float2 moonPatchUV(float2 uv, float2 vertex, thread float2x2& rot) {
+    // Integer mixing gives the CPU and GPU the same rotations, including at negative cells.
+    uint2 cell = uint2(int2(vertex));
+    uint key = (cell.x * 0x8da6b343u) ^ (cell.y * 0xd8163841u);
+    key = (key ^ (key >> 16u)) * 0x7feb352du;
+    key = (key ^ (key >> 15u)) * 0x846ca68bu;
+    key ^= key >> 16u;
+    float2 h = float2(float(key & 65535u), float(key >> 16u)) / 65536.0;
+    float angle = h.x * 6.2831853;
+    float2 turn = float2(cos(angle), sin(angle));
+    rot = float2x2(float2(turn.x, turn.y), float2(-turn.y, turn.x));
+    return rot * uv + float2(h.y, fract(h.x * 7.31 + h.y * 3.17));
+}
+
+static void moonPatchWeights(float2 uv, thread float2& v1, thread float2& v2, thread float2& v3, thread float3& w) {
+    float2 skewed = float2x2(float2(1.0, 0.0), float2(-0.57735027, 1.15470054)) * (uv * 3.464);
+    float2 base = floor(skewed);
+    float3 bary = float3(fract(skewed), 0.0);
+    bary.z = 1.0 - bary.x - bary.y;
+    bool lower = bary.z > 0.0;
+    w = lower ? float3(bary.z, bary.y, bary.x) : float3(-bary.z, 1.0 - bary.y, 1.0 - bary.x);
+    v1 = lower ? base : base + float2(1.0, 1.0);
+    v2 = lower ? base + float2(0.0, 1.0) : base + float2(1.0, 0.0);
+    v3 = lower ? base + float2(1.0, 0.0) : base + float2(0.0, 1.0);
+    w = w * w * w;
+    w /= w.x + w.y + w.z;
+}
+
+static float moonGradientNoise(float2 p) {
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    float2 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float a = dot(moonHash2(cell) * 2.0 - 1.0, f);
+    float b = dot(moonHash2(cell + float2(1.0, 0.0)) * 2.0 - 1.0, f - float2(1.0, 0.0));
+    float c = dot(moonHash2(cell + float2(0.0, 1.0)) * 2.0 - 1.0, f - float2(0.0, 1.0));
+    float d = dot(moonHash2(cell + float2(1.0, 1.0)) * 2.0 - 1.0, f - float2(1.0, 1.0));
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y) * 1.6;
+}
+
+static float moonMottle(float2 p, float footprint) {
+    float sum = 0.0;
+    float wavelength = 5.0;
+    float amplitude = 0.05;
+    for (int i = 0; i < 7; i++) {
+        float visible = 1.0 - smoothstep(wavelength * 0.12, wavelength * 0.4, footprint);
+        if (visible > 0.0) {
+            sum += moonGradientNoise(p / wavelength) * amplitude * visible;
+        }
+        p = float2(0.8 * p.x + 0.6 * p.y, -0.6 * p.x + 0.8 * p.y) + 91.7;
+        wavelength *= 2.7;
+        amplitude *= 1.12;
     }
-    return tone;
+    return sum;
+}
+
+static uint regolithHash(int2 cell, uint seed) {
+    uint2 p = uint2(cell);
+    uint state = ((p.x * 1597334677u) ^ (p.y * 3812015801u) ^ seed) * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+static float3 regolithCorner(int2 id, float2 d, uint seed) {
+    float k = max(0.5 - dot(d, d), 0.0);
+    float h = float(regolithHash(id, seed) >> 16u) / 65536.0 * 4.0;
+    float2 g = float2(abs(h - 2.0) - 1.0, abs(fmod(h + 1.0, 4.0) - 2.0) - 1.0);
+    g *= rsqrt(dot(g, g));
+    float ramp = dot(g, d);
+    float k3 = k * k * k;
+    return float3(k * g - 8.0 * ramp * d, k * ramp) * k3;
+}
+
+static float3 regolithNoise(float2 p, uint seed) {
+    const float skew = 0.366025404;
+    const float unskew = 0.211324865;
+    float2 cell = floor(p + dot(p, float2(skew)));
+    float2 d = p - (cell - dot(cell, float2(unskew)));
+    float2 stepToMiddle = d.x > d.y ? float2(1, 0) : float2(0, 1);
+    int2 id = int2(cell);
+    return 70.0 * (regolithCorner(id, d, seed)
+        + regolithCorner(id + int2(stepToMiddle), d - stepToMiddle + unskew, seed)
+        + regolithCorner(id + int2(1), d - 1.0 + 2.0 * unskew, seed));
+}
+
+static float3 moonBroadSoil(float2 ground, float footprint) {
+    const float2x2 turn = float2x2(float2(0.8, 0.6), float2(-0.6, 0.8));
+    const float2 bend = float2(0.44, -0.31);
+    float broadWeight = 1.0 - smoothstep(2.7, 9.0, footprint);
+    if (broadWeight <= 0.0) return float3(0.0);
+    float3 broad = regolithNoise(ground / 22.5 + float2(5.4, -8.6), 1823u);
+    float3 field = float3(broad.xy * 0.009, broad.z * 0.066) * broadWeight;
+    float fineWeight = 1.0 - smoothstep(0.60, 2.0, footprint);
+    if (fineWeight > 0.0) {
+        float2 p = turn * ground / 5.0 + bend * broad.z;
+        float3 fine = regolithNoise(p, 8147u);
+        float2 slope = fine.xy * turn + dot(fine.xy, bend) * broad.xy * (5.0 / 22.5);
+        field += float3(slope * 0.012, fine.z * 0.043) * fineWeight;
+    }
+    return field;
+}
+
+static float4 moonDetailTap(texture2d<float> map, sampler s, float2 uv, float2 dx, float2 dy, float2 vertex) {
+    float2x2 rot;
+    float2 at = moonPatchUV(uv, vertex, rot);
+    float4 texel = map.sample(s, at, gradient2d(rot * dx, rot * dy));
+    float2 slope = (texel.rg * 2.0 - 1.0) * rot;
+    return float4(slope, texel.b - 0.5, texel.a - 0.45);
+}
+
+static float4 moonDetail(texture2d<float> map, sampler s, float2 uv, float2 dx, float2 dy) {
+    float2 v1, v2, v3;
+    float3 w;
+    moonPatchWeights(uv, v1, v2, v3, w);
+    float4 sum = moonDetailTap(map, s, uv, dx, dy, v1) * w.x;
+    if (w.y > 0.003) sum += moonDetailTap(map, s, uv, dx, dy, v2) * w.y;
+    if (w.z > 0.003) sum += moonDetailTap(map, s, uv, dx, dy, v3) * w.z;
+    float4 corrected = sum * rsqrt(dot(w, w));
+    float retained = w.x + (w.y > 0.003 ? w.y : 0.0) + (w.z > 0.003 ? w.z : 0.0);
+    corrected.w = sum.w / retained;
+    return corrected;
+}
+
+static float3 moonCraterLayer(float2 p, float cell, float seed) {
+    float2 q = p / cell;
+    float2 id = floor(q);
+    float occupancy = 0.38 + 0.24 * moonNoise(id * 0.083 + seed);
+    float pick = moonHash(id + seed);
+    if (pick > occupancy) return float3(0.0);
+    float sizeRoll = moonHash(id + seed + 17.7);
+    float radius = 0.07 * rsqrt(1.0 - 0.915 * sizeRoll);
+    float2 jitter = float2(moonHash(id.yx + seed + 41.3), moonHash(id + seed + 73.1)) - 0.5;
+    float2 d = q - (id + 0.5 + jitter * (1.0 - 3.1 * radius));
+    float dist = length(d);
+    float t = dist / radius;
+    if (t >= 1.5) return float3(0.0);
+    float age = moonHash(id.yx + seed + 91.7);
+    float fresh = age * age * age * age;
+    float steepness = mix(0.07, 0.4, fresh);
+    float wall = t * (1.0 - smoothstep(0.75, 1.0, t));
+    float apron = 0.55 * smoothstep(0.85, 1.0, t) * (1.0 - smoothstep(1.0, 1.5, t));
+    float2 gradient = d / max(dist, 1e-5) * (steepness * (wall - apron));
+    float bright = 0.3 * smoothstep(0.86, 1.0, fresh) * (1.0 - smoothstep(0.4, 1.5, t));
+    return float3(gradient, bright);
+}
+
+static float3 moonCraterField(float2 p, float footprint) {
+    float level = log2(max(footprint, 1e-3) * 6.0);
+    float base = floor(level);
+    float blend = level - base;
+    float2 turned = float2(0.6 * p.x + 0.8 * p.y, -0.8 * p.x + 0.6 * p.y);
+    float3 sum = float3(0.0);
+    for (int i = 0; i < 4; i++) {
+        float n = base + float(i);
+        if (n < 1.0 || n > 9.0) continue;
+        float weight = i == 0 ? 1.0 - blend : (i == 3 ? blend : 1.0);
+        float cell = exp2(n);
+        float3 a = moonCraterLayer(p, cell, n * 13.1);
+        float3 b = moonCraterLayer(turned + cell * 0.37, cell * 1.31, n * 7.7 + 3.3);
+        b.xy = float2(0.6 * b.x - 0.8 * b.y, 0.8 * b.x + 0.6 * b.y);
+        sum += (a + b) * weight;
+    }
+    return sum;
 }
 
 #define SHADOW_ARGS constant ShadowFrame& sf [[buffer(4)]], depth2d<float> sm0 [[texture(2)]], depth2d<float> sm1 [[texture(3)]], depth2d<float> sm2 [[texture(4)]], depth2d<float> smm [[texture(5)]], sampler cmp [[sampler(1)]]
 
-fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS) {
-    float3 n = normalize(in.normal);
-    float2 ground = in.rel.xz + f.cameraPos.xz;
-    float2 gdx = dfdx(ground), gdy = dfdy(ground);
-    float footprint = sqrt(length(gdx) * length(gdy));
-    float tone = mottle(ground, footprint);
-    float3 albedo = MOON_SOIL_COLOR * max(1.0 + tone, 0.15);
+/// Terrain: fine regolith detail and broader relief, all anchored in world metres (TERRAIN_SURFACE).
+fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS,
+                                 texture2d<float> detailMap [[texture(6)]], sampler detailSampler [[sampler(2)]]) {
+    float3 meshNormal = normalize(in.normal);
+    // World xz in metres (float keeps sub-millimetre precision within ~10 km of the origin)
+    float2 groundPos = in.rel.xz + f.cameraPos.xz;
+    float2 groundDx = dfdx(groundPos), groundDy = dfdy(groundPos);
+    float footprint = sqrt(length(groundDx) * length(groundDy));
+    float fineFade = 1.0 - smoothstep(0.045, 0.18, footprint);
+    float mediumFade = 1.0 - smoothstep(0.36, 1.44, footprint);
+
+    float4 fine = float4(0.0), medium = float4(0.0);
+    if (fineFade > 0.0) {
+        fine = moonDetail(detailMap, detailSampler, groundPos * FINE_PEBBLE_FREQUENCY,
+                          groundDx * FINE_PEBBLE_FREQUENCY, groundDy * FINE_PEBBLE_FREQUENCY) * fineFade;
+    }
+    if (mediumFade > 0.0) {
+        medium = moonDetail(detailMap, detailSampler, groundPos * MEDIUM_PEBBLE_FREQUENCY + float2(0.37, 0.11),
+                            groundDx * MEDIUM_PEBBLE_FREQUENCY, groundDy * MEDIUM_PEBBLE_FREQUENCY) * mediumFade;
+    }
+    float2 materialSlope = medium.xy * (0.45 * MOON_SLOPE_RANGE);
+    float tone = fine.z * 0.6 + medium.z * 0.38 + medium.w * 0.12;
+    float widestPixel = max(length(groundDx), length(groundDy));
+    float3 soil = moonBroadSoil(groundPos, widestPixel);
+    materialSlope += soil.xy;
+    tone += soil.z;
+
+    float3 sunDir = f.sunDir.xyz;
+    float meshNdotL = max(dot(meshNormal, sunDir), 0.0);
+    float sunGroundLength = max(length(sunDir.xz), 1e-4);
+    float2 sunAlong = sunDir.xz / sunGroundLength;
+    float3 craterlets = moonCraterField(groundPos, widestPixel);
+    float2 broadSlope = materialSlope + craterlets.xy;
+    float terminatorSlope = meshNdotL / sunGroundLength;
+    broadSlope = moonLimitSlope(broadSlope, sunAlong, 0.5 * terminatorSlope + 0.02);
+    broadSlope = moonLimitSlope(broadSlope, -sunAlong, 0.8 * terminatorSlope + 0.08);
+    float grazing = mix(0.7, 1.0, smoothstep(0.03, 0.4, meshNdotL));
+    float2 grainSlope = fine.xy * (0.8 * MOON_SLOPE_RANGE * grazing);
+    float2 slope = broadSlope + moonLimitSlope(grainSlope, sunAlong, 0.4 * terminatorSlope + 0.03);
+    float3 n = normalize(meshNormal - float3(slope.x, 0.0, slope.y) * max(meshNormal.y, 0.3));
+
+    tone += moonMottle(groundPos, footprint);
+    float3 albedo = MOON_SOIL_COLOR * max(1.0 + tone + craterlets.z, 0.15);
+
     float3 v = normalize(-in.viewRel);
-    float sunVis = dot(n, f.sunDir.xyz) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
-    return float4(shadeRegolith(f, albedo, n, v, sunVis), 1.0);
+    float sunVis = dot(meshNormal, sunDir) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, meshNormal) : 1.0;
+    return float4(shadeRegolith(f, albedo, n, v, sunVis, float3(0.0)), 1.0);
 }
 
 // --- Rocks (instanced prototypes, MoonMaterial rock variant) ---
@@ -233,14 +446,34 @@ vertex float4 rock_shadow_vertex(uint vid [[vertex_id]], uint iid [[instance_id]
     return s.lightViewProj * float4(p, 1.0);
 }
 
-fragment float4 rock_fragment(RockVSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS) {
-    float3 n = normalize(in.normal);
-    // Bare rock (average detail-map cavity) with dust settled on faces that point up
-    float3 bare = MOON_ROCK_COLOR * 0.88;
-    float3 albedo = mix(bare, MOON_SOIL_COLOR, smoothstep(0.6, 0.97, n.y) * 0.6) * in.tint;
+/// Rocks: triplanar stone detail so every face gets undistorted relief (ROCK_SURFACE).
+fragment float4 rock_fragment(RockVSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS,
+                              texture2d<float> stoneMap [[texture(7)]], sampler detailSampler [[sampler(2)]]) {
+    float3 meshNormal = normalize(in.normal);
+    float3 weights = pow(abs(meshNormal), float3(4.0));
+    weights /= weights.x + weights.y + weights.z;
+    float3 rockPos = (in.rel + f.cameraPos.xyz) * 2.4;
+    float4 sideX = stoneMap.sample(detailSampler, rockPos.zy);
+    float4 top = stoneMap.sample(detailSampler, rockPos.xz + float2(0.31, 0.67));
+    float4 sideZ = stoneMap.sample(detailSampler, rockPos.xy + float2(0.59, 0.23));
+    float2 slopeX = sideX.rg * 2.0 - 1.0;
+    float2 slopeY = top.rg * 2.0 - 1.0;
+    float2 slopeZ = sideZ.rg * 2.0 - 1.0;
+    float3 bump = float3(0.0, slopeX.y, slopeX.x) * weights.x
+                + float3(slopeY.x, 0.0, slopeY.y) * weights.y
+                + float3(slopeZ.x, slopeZ.y, 0.0) * weights.z;
+    bump -= meshNormal * dot(bump, meshNormal);
+    float3 n = normalize(meshNormal - bump * (MOON_SLOPE_RANGE * 0.7));
+
+    float tone = dot(weights, float3(sideX.b, top.b, sideZ.b)) - 0.5;
+    float cavity = 1.0 - dot(weights, float3(sideX.a, top.a, sideZ.a));
+    float3 bareRock = MOON_ROCK_COLOR * max(1.0 + (tone * 1.1 - cavity * 0.24), 0.15);
+    float3 dusted = MOON_SOIL_COLOR * max(1.0 + tone * 0.5, 0.15);
+    float3 albedo = mix(bareRock, dusted, smoothstep(0.6, 0.97, meshNormal.y) * 0.6) * in.tint;
+
     float3 v = normalize(-in.viewRel);
-    float sunVis = dot(n, f.sunDir.xyz) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
-    return float4(shadeRegolith(f, albedo, n, v, sunVis), 1.0);
+    float sunVis = dot(meshNormal, f.sunDir.xyz) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, meshNormal) : 1.0;
+    return float4(shadeRegolith(f, albedo, n, v, sunVis, meshNormal), 1.0);
 }
 
 fragment float4 mesh_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]],

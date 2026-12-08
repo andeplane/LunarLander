@@ -84,6 +84,17 @@ public final class Renderer {
     private let terrainPipeline: MTLRenderPipelineState
     private let rockPipeline: MTLRenderPipelineState
     private var rockLibrary: RockLibrary?
+    private var regolithDetail: MTLTexture?
+    private var stoneDetail: MTLTexture?
+    private let detailSampler: MTLSamplerState
+    /// Neutral 1x1 detail texel (no slope, mid tone) used until the maps load.
+    private lazy var flatDetail: MTLTexture = {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        let t = device.makeTexture(descriptor: d)!
+        var texel: [UInt8] = [128, 128, 128, 140]
+        t.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &texel, bytesPerRow: 4)
+        return t
+    }()
     /// Draw the boulder fields (when the prototype library is loaded).
     public var drawRocks = true
     private let meshPipeline: MTLRenderPipelineState
@@ -163,6 +174,8 @@ public final class Renderer {
         sd.sAddressMode = .repeat; sd.tAddressMode = .clampToEdge
         sd.maxAnisotropy = 8
         sampler = device.makeSamplerState(descriptor: sd)!
+        sd.tAddressMode = .repeat
+        detailSampler = device.makeSamplerState(descriptor: sd)!
 
         box = SimpleMesh.box(device: device)
         shadows = try SunShadows(device: device, library: lib)
@@ -192,6 +205,13 @@ public final class Renderer {
                                                     .textureStorageMode: MTLStorageMode.private.rawValue]
         if let stars { starsTexture = try? loader.newTexture(URL: stars, options: opts) }
         if let earth { earthTexture = try? loader.newTexture(URL: earth, options: opts) }
+    }
+
+    /// Loads the regolith and stone detail maps baked by scripts/bake-detail.ts.
+    public func loadDetailMaps(regolith: URL?, stone: URL?) {
+        regolithDetail = regolith.flatMap { loadDetailMap(device: device, queue: commandQueue, url: $0) }
+        stoneDetail = stone.flatMap { loadDetailMap(device: device, queue: commandQueue, url: $0) }
+        if regolithDetail == nil || stoneDetail == nil { print("detail: detail maps not found, surfaces lose fine relief") }
     }
 
     /// Loads the baked rock prototypes and starts placing rocks on terrain chunks.
@@ -376,6 +396,9 @@ public final class Renderer {
         for (i, map) in shadows.maps.enumerated() { enc.setFragmentTexture(map, index: 2 + i) }
         enc.setFragmentTexture(shadows.movingMap, index: 5)
         enc.setFragmentSamplerState(shadows.compareSampler, index: 1)
+        enc.setFragmentTexture(regolithDetail ?? flatDetail, index: 6)
+        enc.setFragmentTexture(stoneDetail ?? flatDetail, index: 7)
+        enc.setFragmentSamplerState(detailSampler, index: 2)
 
         // Terrain
         enc.setRenderPipelineState(terrainPipeline)
