@@ -64,6 +64,9 @@ final class VisionLanderEngine {
     let input = VisionControllerInput()
     let arSession = ARKitSession()
     let worldTracking = WorldTrackingProvider()
+    /// `-autoplay` launch argument: the autopilot flies (simulator checks, demos).
+    let autoplay = ProcessInfo.processInfo.arguments.contains("-autoplay")
+    private let autopilot = Autopilot()
     private var lastFrameTime = CACurrentMediaTime()
     private let startTime = CACurrentMediaTime()
 
@@ -102,7 +105,14 @@ final class VisionLanderEngine {
         let now = CACurrentMediaTime()
         let dt = min(now - lastFrameTime, 0.1)
         lastFrameTime = now
-        _ = game.update(frameDt: dt, input: input.read(phase: game.phase))
+        var frameInput = input.read(phase: game.phase)
+        if autoplay {
+            let restart = frameInput.restart
+            frameInput = game.phase == .flying ? autopilot.input(for: game) : LanderInput()
+            frameInput.confirm = game.phase == .briefing && now - startTime > 3
+            frameInput.restart = restart
+        }
+        _ = game.update(frameDt: dt, input: frameInput)
         _ = game.drainEvents()   // sound and jolts arrive with the audio milestone
         frame.endUpdate()
 

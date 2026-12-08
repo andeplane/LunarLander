@@ -45,5 +45,12 @@ struct LaunchView: View {
             .font(.title)
         }
         .padding(48)
+        .task {
+            // `-immerse` launch argument: open the Moon straight away (simulator checks)
+            if ProcessInfo.processInfo.arguments.contains("-immerse"), !open,
+               case .opened = await openImmersiveSpace(id: "moon") {
+                open = true
+            }
+        }
     }
 }
