@@ -134,10 +134,14 @@ public final class RoverBody {
         for (center, half, mass) in RoverConfig.boxes {
             let s = half * 2
             let d = center - c
-            inertia += mass / 12 * SIMD3(s.y * s.y + s.z * s.z, s.x * s.x + s.z * s.z, s.x * s.x + s.y * s.y)
-            inertia += mass * SIMD3(d.y * d.y + d.z * d.z, d.x * d.x + d.z * d.z, d.x * d.x + d.y * d.y)
+            // Box inertia about its own centre, plus the parallel-axis term (split up for the type checker)
+            let s2: SIMD3<Double> = s * s, d2: SIMD3<Double> = d * d
+            let own = SIMD3<Double>(s2.y + s2.z, s2.x + s2.z, s2.x + s2.y)
+            let shift = SIMD3<Double>(d2.y + d2.z, d2.x + d2.z, d2.x + d2.y)
+            inertia += (mass / 12) * own + mass * shift
             for i in 0..<8 {
-                corners.append(center + half * SIMD3(i & 1 == 0 ? -1 : 1, i & 2 == 0 ? -1 : 1, i & 4 == 0 ? -1 : 1))
+                let sign = SIMD3<Double>(i & 1 == 0 ? -1 : 1, i & 2 == 0 ? -1 : 1, i & 4 == 0 ? -1 : 1)
+                corners.append(center + half * sign)
             }
             // Mid-points of the long bottom and top edges keep the deck from sinking into crests.
             for sy in [-1.0, 1.0] { for sx in [-1.0, 1.0] { corners.append(center + half * SIMD3(sx, sy, 0)) } }

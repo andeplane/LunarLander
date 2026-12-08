@@ -57,7 +57,7 @@ final class RoverModel {
         struct Material: Decodable {
             let color: [Float]; let metalness, roughness: Float; let map, alphaMap: Int; let alphaTest: Float
         }
-        struct Texture: Decodable { let data: String; let mime: String; let repeat: [Float] }
+        struct Texture: Decodable { let data: String; let mime: String; let `repeat`: [Float] }
         let body, crew, spin, fender, arm: [Mesh]
         let materials: [Material]
         let textures: [Texture]
@@ -105,8 +105,8 @@ final class RoverModel {
                 let mat = file.materials[m.material]
                 let map = texture(mat.map, srgb: true)
                 let alpha = texture(mat.alphaMap, srgb: false)
-                let mapRepeat = mat.map >= 0 ? file.textures[mat.map].repeat : [1, 1]
-                let alphaRepeat = mat.alphaMap >= 0 ? file.textures[mat.alphaMap].repeat : [1, 1]
+                let mapRepeat = mat.map >= 0 ? file.textures[mat.map].`repeat` : [1, 1]
+                let alphaRepeat = mat.alphaMap >= 0 ? file.textures[mat.alphaMap].`repeat` : [1, 1]
                 return RoverPart(
                     mesh: SimpleMesh(device: device, packedPositions: p, packedNormals: n, indices: indices),
                     uvs: uvs,
