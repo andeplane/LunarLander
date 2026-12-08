@@ -1,0 +1,30 @@
+# XcodeGen spec for the Vision Pro app shell. Generate the project with
+#   cd native/Vision && xcodegen generate
+# then open QuietMoonVision.xcodeproj (or build with xcodebuild, see README).
+name: QuietMoonVision
+options:
+  bundleIdPrefix: com.andeplane
+  deploymentTarget:
+    visionOS: "2.0"
+packages:
+  QuietMoon:
+    path: ..
+targets:
+  QuietMoonVision:
+    type: application
+    platform: visionOS
+    sources:
+      - QuietMoonVisionApp
+    dependencies:
+      - package: QuietMoon
+        product: QuietMoonVision
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.andeplane.quietmoon.vision
+        PRODUCT_NAME: Quiet Moon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: YES
+        INFOPLIST_KEY_GCSupportsControllerUserInteraction: YES
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.0"

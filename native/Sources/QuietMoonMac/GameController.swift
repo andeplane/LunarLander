@@ -7,6 +7,7 @@ import Foundation
 import MetalKit
 import QuietMoonCore
 import QuietMoonRender
+import QuietMoonAssets
 import ImageIO
 import simd
 
@@ -113,14 +114,7 @@ final class GameController: NSObject, MTKViewDelegate {
         if !options.autoplay && !options.offscreen { game.highScores = HighScoreStore() }
         if options.mission > 0 { game.startMission(options.mission) }
         super.init()
-        let res = Bundle.module.resourceURL?.appendingPathComponent("Resources")
-        renderer.loadTextures(stars: res?.appendingPathComponent("8k_stars_milky_way.jpg"),
-                              earth: res?.appendingPathComponent("2k_earth_daymap.jpg"))
-        renderer.loadDetailMaps(regolith: res?.appendingPathComponent("regolith-detail.bin"),
-                                stone: res?.appendingPathComponent("stone-detail.bin"))
-        renderer.loadLanderModel(url: res?.appendingPathComponent("apollo-lm.glb"))
-        if !options.noRocks { renderer.loadRocks(url: res?.appendingPathComponent("rocks.bin")) }
-        if !options.noPebbles { renderer.loadPebbles(url: res?.appendingPathComponent("pebbles.bin")) }
+        renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
         hud.data.autoplay = options.autoplay
     }

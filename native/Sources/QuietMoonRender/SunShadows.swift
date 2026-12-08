@@ -18,6 +18,20 @@ struct ShadowFrame {
     var texel: SIMD4<Float>
 }
 
+extension ShadowFrame {
+    /// The same shadow maps sampled from a camera `offset` away (all matrices take
+    /// camera-relative positions).
+    func shifted(by offset: SIMD3<Float>) -> ShadowFrame {
+        if offset == .zero { return self }
+        let t = simd_float4x4(translation: offset)
+        var f = self
+        f.m0 = m0 * t; f.m1 = m1 * t; f.m2 = m2 * t; f.m3 = m3 * t
+        let shift = SIMD4<Float>(offset.x, offset.z, 0, 0)
+        f.w0 = w0 - shift; f.w1 = w1 - shift; f.w2 = w2 - shift
+        return f
+    }
+}
+
 struct ShadowPassUniforms {
     var lightViewProj: simd_float4x4
     var warp: SIMD4<Float>

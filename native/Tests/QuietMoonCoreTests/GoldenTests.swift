@@ -175,7 +175,7 @@ final class GoldenTests: XCTestCase {
     func testPebbleWindow() throws {
         let e = g["pebbles"] as! [String: Any]
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/QuietMoonMac/Resources/pebbles.bin")
+            .deletingLastPathComponent().appendingPathComponent("Sources/QuietMoonAssets/Resources/pebbles.bin")
         let data = try XCTUnwrap(PebbleData(url: url))
         XCTAssertEqual(data.stamps.count, 1200)
         XCTAssertEqual(data.prototypes.count, 32)
