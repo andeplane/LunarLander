@@ -184,9 +184,9 @@ static float2 moonHash2(float2 p) {
     return fract((p3.xx + p3.yz) * p3.zy);
 }
 
-static float2 moonPatchUV(float2 uv, float2 vertex, thread float2x2& rot) {
+static float2 moonPatchUV(float2 uv, float2 cellVertex, thread float2x2& rot) {
     // Integer mixing gives the CPU and GPU the same rotations, including at negative cells.
-    uint2 cell = uint2(int2(vertex));
+    uint2 cell = uint2(int2(cellVertex));
     uint key = (cell.x * 0x8da6b343u) ^ (cell.y * 0xd8163841u);
     key = (key ^ (key >> 16u)) * 0x7feb352du;
     key = (key ^ (key >> 15u)) * 0x846ca68bu;
@@ -285,9 +285,9 @@ static float3 moonBroadSoil(float2 ground, float footprint) {
     return field;
 }
 
-static float4 moonDetailTap(texture2d<float> map, sampler s, float2 uv, float2 dx, float2 dy, float2 vertex) {
+static float4 moonDetailTap(texture2d<float> map, sampler s, float2 uv, float2 dx, float2 dy, float2 cellVertex) {
     float2x2 rot;
-    float2 at = moonPatchUV(uv, vertex, rot);
+    float2 at = moonPatchUV(uv, cellVertex, rot);
     float4 texel = map.sample(s, at, gradient2d(rot * dx, rot * dy));
     float2 slope = (texel.rg * 2.0 - 1.0) * rot;
     return float4(slope, texel.b - 0.5, texel.a - 0.45);
