@@ -9,6 +9,7 @@
 //                       screen locked); default 2880x1800
 //   --snapshot T1,T2    with --offscreen: write PNGs at these run times (seconds)
 //   --snapshot-dir DIR  where snapshots go (default /tmp)
+//   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
 //   --quit-after S      with --offscreen: quit after S seconds
 
 import AppKit
@@ -28,6 +29,9 @@ struct LaunchOptions {
     var quitAfter = 0.0
     var sunElevationDeg: Double?
     var noRocks = false
+    /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
+    var camera: String?
+    var cameraAt = 0.0
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -48,6 +52,11 @@ struct LaunchOptions {
             case "--snapshot-dir": i += 1; o.snapshotDir = args[safe: i] ?? "/tmp"
             case "--sun-elevation": i += 1; o.sunElevationDeg = Double(args[safe: i] ?? "")
             case "--no-rocks": o.noRocks = true
+            case "--camera":
+                i += 1
+                let parts = (args[safe: i] ?? "").split(separator: "@")
+                o.camera = parts.first.map(String.init)
+                if parts.count > 1 { o.cameraAt = Double(parts[1]) ?? 0 }
             case "--quit-after": i += 1; o.quitAfter = Double(args[safe: i] ?? "") ?? 0
             default: break
             }
@@ -62,7 +71,25 @@ extension Array {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Headless runs own their controller here: SwiftUI does not build the window
+    /// (and so never creates ControllerHolder) while the display is asleep.
+    private var headlessController: GameController?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let options = LaunchOptions.parse(CommandLine.arguments)
+        if options.offscreen {
+            guard let device = MTLCreateSystemDefaultDevice() else { print("Metal is not available on this Mac."); exit(1) }
+            do {
+                let c = try GameController(device: device, options: options)
+                headlessController = c
+                c.startHeadless()
+            } catch {
+                print("Failed to start renderer: \(error)")
+                fflush(stdout)
+                exit(1)
+            }
+            return
+        }
         // Running from `swift run` there is no app bundle: become a regular, focused app.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -109,11 +136,13 @@ final class ControllerHolder: ObservableObject {
             error = "Metal is not available on this Mac."
             return
         }
+        let options = LaunchOptions.parse(CommandLine.arguments)
+        if options.offscreen {
+            error = "Rendering offscreen (headless run)."
+            return
+        }
         do {
-            let options = LaunchOptions.parse(CommandLine.arguments)
-            let c = try GameController(device: device, options: options)
-            controller = c
-            if options.offscreen { DispatchQueue.main.async { c.startHeadless() } }
+            controller = try GameController(device: device, options: options)
         } catch {
             self.error = "Failed to start renderer: \(error)"
             print(self.error!)

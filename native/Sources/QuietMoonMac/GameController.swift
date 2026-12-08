@@ -225,6 +225,10 @@ final class GameController: NSObject, MTKViewDelegate {
                 // Stay on the debrief in autoplay; R restarts
             }
             auto.cameraCycle = input.cameraCycle
+            if let name = options.camera, time >= options.cameraAt,
+               let wanted = LanderCameraMode.allCases.first(where: { "\($0)" == name }), game.cameraMode != wanted {
+                auto.cameraCycle = true
+            }
             auto.restart = input.restart
             if input.restart { autoplayLaunched = false }
             input = auto
