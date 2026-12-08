@@ -48,6 +48,11 @@ public final class LanderGame {
     private var events: [LanderGameEvent] = []
     /// Attitude command magnitude 0...1 of the last step (drives the RCS hiss).
     public private(set) var attitudeCommandMagnitude = 0.0
+    /// Where best scores are kept (nil: not remembered).
+    public var highScores: HighScoreStore?
+    /// Best result before the current debrief, and whether the debrief set a new one.
+    public private(set) var previousBest: MissionBest?
+    public private(set) var isNewBest = false
 
     /// Events since the last call, oldest first.
     public func drainEvents() -> [LanderGameEvent] {
@@ -112,6 +117,8 @@ public final class LanderGame {
 
         phase = .briefing
         score = nil
+        previousBest = nil
+        isNewBest = false
         crashReason = nil
         usedExternalCam = cameraMode != .cockpit
         windowOpen = false
@@ -252,8 +259,12 @@ public final class LanderGame {
 
     private func showDebrief(_ s: TouchdownStats) {
         stats = s
-        score = scoreLanding(s, mission: mission)
-        if score?.grade == .crash, crashReason == nil { crashReason = "Crashed" }
+        let result = scoreLanding(s, mission: mission)
+        score = result
+        if result.grade == .crash, crashReason == nil { crashReason = "Crashed" }
+        previousBest = highScores?.best(mission: missionIndex)
+        isNewBest = result.grade != .crash
+            && (highScores?.record(mission: missionIndex, score: result.total, stars: result.stars) ?? false)
         phase = .debrief
     }
 }

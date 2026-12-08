@@ -112,7 +112,15 @@ struct HUDView: View {
 
     private var briefing: some View {
         panel {
-            Text("Mission \(d.missionIndex + 1)").font(.system(size: 28, weight: .bold))
+            HStack(spacing: 16) {
+                Text("◀").opacity(d.missionIndex > 0 ? 0.8 : 0.15)
+                Text("Mission \(d.missionIndex + 1)").font(.system(size: 28, weight: .bold))
+                Text("▶").opacity(d.missionIndex < d.highestUnlocked ? 0.8 : 0.15)
+            }
+            if let best = d.bestScore {
+                Text("Best \(Int(best))  " + String(repeating: "★", count: d.bestStars) + String(repeating: "☆", count: 3 - d.bestStars))
+                    .foregroundColor(.yellow).opacity(0.9)
+            }
             Text(String(format: "Pad %.0f m away  ·  fuel %.0f kg  ·  pad bonus ×%.1f", d.padDistance, d.fuelKg, d.padMultiplier))
                 .opacity(0.8)
             Divider().background(Color.white.opacity(0.3))
@@ -127,7 +135,7 @@ struct HUDView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text("W/S A/D  tilt (release to level)    Q/E  yaw")
             Text("↑/↓  throttle    Space  full thrust    X  cut")
-            Text("H  hover hold    C  camera    R  restart")
+            Text("H  hover hold    C  camera    R  restart    M  mute")
         }
         .font(.system(size: 13, design: .monospaced))
         .opacity(0.85)
@@ -154,6 +162,14 @@ struct HUDView: View {
                     }
                     .font(.system(size: 14, design: .monospaced))
                     Text("Score \(Int(s.total))").font(.system(size: 24, weight: .bold))
+                    if d.isNewBest {
+                        Text("NEW BEST").font(.system(size: 16, weight: .heavy)).foregroundColor(.yellow)
+                    }
+                    if let best = d.previousBest {
+                        Text("Best: \(Int(best.score)) " + String(repeating: "★", count: best.stars)).opacity(0.75)
+                    } else if d.isNewBest {
+                        Text("First landing on this mission").opacity(0.75)
+                    }
                 }
                 Text(String(format: "Impact %.1f m/s  ·  drift %.1f m/s  ·  tilt %.0f°  ·  %.1f m from pad",
                             d.stats.maxVerticalSpeed, d.stats.maxDriftSpeed, d.stats.maxTiltDeg, d.stats.distanceToPadCenter))

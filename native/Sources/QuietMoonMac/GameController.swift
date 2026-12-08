@@ -33,6 +33,11 @@ struct HUDData {
     var score: ScoreBreakdown?
     var stats = TouchdownStats()
     var crashReason: String?
+    var bestScore: Double?
+    var bestStars = 0
+    var isNewBest = false
+    var previousBest: MissionBest?
+    var highestUnlocked = 0
     var fps = 0.0
     var frameMs = 0.0
     var triangles = 0
@@ -104,6 +109,8 @@ final class GameController: NSObject, MTKViewDelegate {
         renderer = try Renderer(device: device)
         renderer.terrainSampler = sampler
         game = LanderGame(sampler: sampler)
+        // Autoplay and headless runs leave the player's best scores alone
+        if !options.autoplay && !options.offscreen { game.highScores = HighScoreStore() }
         if options.mission > 0 { game.startMission(options.mission) }
         super.init()
         let res = Bundle.module.resourceURL?.appendingPathComponent("Resources")
@@ -122,6 +129,12 @@ final class GameController: NSObject, MTKViewDelegate {
     private func gatherInput() -> LanderInput {
         let pressed = keys.consumePressed()
         if pressed.contains(Key.m) { audio.toggleMuted() }
+        // Mission select on the briefing: ←/→ through the unlocked missions
+        if game.phase == .briefing, pressed.contains(Key.left) || pressed.contains(Key.right) {
+            let unlocked = (game.highScores?.highestCompletedMission() ?? 98) + 1
+            let next = game.missionIndex + (pressed.contains(Key.right) ? 1 : -1)
+            if next >= 0 && next <= unlocked { game.startMission(next) }
+        }
         var input = LanderInput()
         input.tiltForward = keys.isDown(Key.w)
         input.tiltBack = keys.isDown(Key.s)
@@ -359,6 +372,12 @@ final class GameController: NSObject, MTKViewDelegate {
         let body = game.body
         d.phase = game.phase
         d.missionIndex = game.missionIndex
+        let best = game.highScores?.best(mission: game.missionIndex)
+        d.bestScore = best?.score
+        d.bestStars = best?.stars ?? 0
+        d.isNewBest = game.isNewBest
+        d.previousBest = game.previousBest
+        d.highestUnlocked = (game.highScores?.highestCompletedMission() ?? 98) + 1
         d.altitudeAGL = body.altitudeAGL
         d.verticalSpeed = body.velocity.y
         d.horizontalSpeed = (body.velocity.x * body.velocity.x + body.velocity.z * body.velocity.z).squareRoot()

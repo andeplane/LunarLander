@@ -48,3 +48,22 @@ final class AudioTests: XCTestCase {
         XCTAssertLessThan(rms(render(synth, seconds: 0.5)[...]), 1e-4)
     }
 }
+
+final class HighScoreTests: XCTestCase {
+    func testRecordsBestScoreAndStars() {
+        let suite = "quietmoon.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = HighScoreStore(defaults: defaults)
+        XCTAssertNil(store.best(mission: 2))
+        XCTAssertEqual(store.highestCompletedMission(), -1)
+        XCTAssertTrue(store.record(mission: 2, score: 800, stars: 3))
+        XCTAssertFalse(store.record(mission: 2, score: 700, stars: 1))
+        XCTAssertEqual(store.best(mission: 2), MissionBest(score: 800, stars: 3))
+        XCTAssertTrue(store.record(mission: 2, score: 900, stars: 2))
+        XCTAssertEqual(store.best(mission: 2), MissionBest(score: 900, stars: 3))
+        XCTAssertEqual(store.highestCompletedMission(), 2)
+        // Same JSON layout as the web game's localStorage entry
+        XCTAssertEqual(defaults.string(forKey: HighScoreStore.storageKey)?.contains("\"missions\""), true)
+    }
+}
