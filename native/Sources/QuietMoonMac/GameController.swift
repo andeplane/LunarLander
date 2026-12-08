@@ -122,7 +122,8 @@ final class GameController: NSObject, MTKViewDelegate {
     var exploreYaw = 0.0
     var explorePitch = -0.15
     /// Base flight speed in m/s; the scroll wheel scales it, Shift multiplies it by 3.
-    var exploreSpeed = 12.0
+    var exploreSpeed = 50.0
+    private var exploreVelocity = SIMD3<Double>(repeating: 0)
     private var explorePosition = SIMD3<Double>(0, 0, 0)
     private var explorePlaced = false
     private var exploreShownSpeed = 0.0, exploreShownAltitude = 0.0
@@ -140,6 +141,15 @@ final class GameController: NSObject, MTKViewDelegate {
     private var roverCamera = SIMD3<Double>(repeating: 0)
     private var roverCameraSnap = true
     private var viewAspect = 1.6
+
+    /// Cockpit glance (V held): extra down-pitch, eased at 4/s.
+    private var glance = 0.0
+    private var glanceRate = 4.0 / 120
+    /// Captures or releases the mouse for FPS look (set by the Metal view).
+    var setMouseCapture: (Bool) -> Void = { _ in }
+    /// Rover cab mouse look: target and eased angles (yaw, pitch offsets, ±15°).
+    var cabLookTarget = SIMD2<Double>(0, 0)
+    private var cabLook = SIMD2<Double>(0, 0)
 
     // Orbit camera
     var orbitYawOffset = 0.0
@@ -185,14 +195,16 @@ final class GameController: NSObject, MTKViewDelegate {
             }
         }
         if pressed.contains(Key.slash) { front.showControls.toggle() }
-        if pressed.contains(Key.tab) { toggleExplore(); syncMode() }
-        if pressed.contains(Key.v) { toggleDriving(); syncMode() }
+
         if driving && !exploring {
             if pressed.contains(Key.c) { toggleRoverCab() }
             if pressed.contains(Key.r) { recoverRover() }
             return LanderInput()
         }
         if exploring { return LanderInput() }
+        // V: glance down at the instruments (hold), eased like LanderMode
+        let glanceTarget = keys.isDown(Key.v) ? 1.0 : 0.0
+        glance += max(-glanceRate, min(glanceRate, glanceTarget - glance))
         if pressed.contains(Key.m) { audio.toggleMuted(); front.muted = audio.muted }
         // Mission select on the briefing: ←/→ through the unlocked missions
         if game.phase == .briefing, pressed.contains(Key.left) || pressed.contains(Key.right) {
@@ -239,13 +251,19 @@ final class GameController: NSObject, MTKViewDelegate {
             front.intro = false
             front.queueTips(for: front.mode)
             focusGame()
+            // START FLYING doubles as the pointer-lock click
+            if exploring { setMouseCapture(true) }
         }
         front.resume = { [weak self] in
-            self?.front.screen = .playing
-            self?.focusGame()
+            guard let self else { return }
+            front.screen = .playing
+            focusGame()
+            // Like ExploreMode.resumeMouseLook
+            if exploring && !front.intro { setMouseCapture(true) }
         }
         front.mainMenu = { [weak self] in
             guard let self else { return }
+            setMouseCapture(false)
             front.screen = .menu
             front.intro = false
             front.showControls = false
@@ -267,6 +285,7 @@ final class GameController: NSObject, MTKViewDelegate {
     }
 
     private func startMode(_ mode: PlayMode) {
+        setMouseCapture(false)
         front.clearTips()
         front.showControls = false
         front.screen = .playing
@@ -301,6 +320,7 @@ final class GameController: NSObject, MTKViewDelegate {
             if front.intro { front.mainMenu() }
             else if front.showControls { front.showControls = false }
             else {
+                setMouseCapture(false)
                 front.screen = .paused
                 audio.synth?.silence()
             }
@@ -423,7 +443,10 @@ final class GameController: NSObject, MTKViewDelegate {
         let q = pose.orientation
         if roverCab {
             cam.position = pose.position + q.act(RoverConfig.driverEye)
-            cam.orientation = q * simd_quatd(angle: RoverConfig.cabRestPitch, axis: [1, 0, 0])
+            if !front.settings.cockpitLook { cabLookTarget = .zero }
+            cabLook += (cabLookTarget - cabLook) * (1 - exp(-10 * dt))
+            cam.orientation = q * simd_quatd(angle: -cabLook.x, axis: [0, 1, 0])
+                * simd_quatd(angle: RoverConfig.cabRestPitch + cabLook.y, axis: [1, 0, 0])
             roverCamera = cam.position
             roverCameraSnap = false
             return cam
@@ -458,7 +481,10 @@ final class GameController: NSObject, MTKViewDelegate {
         }
     }
 
-    /// Free-flight camera: WASD fly along the view, Q/E down/up, Shift boost, drag to look.
+    /// Free-flight camera, a port of src/camera/FlightController.ts: click captures the mouse for
+    /// FPS look (0.002 rad/px), W/S fly along the heading, A/D strafe, E/Q up/down, Shift ×3,
+    /// scroll scales the 50 m/s base speed (1-1000 m/s), velocity eases in (rate 5), descent
+    /// slows near the ground and stops 0.5 m above it. The arrow keys turn the head.
     private func exploreCamera(dt: Double) -> Camera {
         if !explorePlaced {
             // Start just behind and above wherever the lander is
@@ -466,37 +492,71 @@ final class GameController: NSObject, MTKViewDelegate {
             exploreYaw = game.body.heading
             explorePitch = -0.15
             explorePosition = p + SIMD3(sin(exploreYaw) * 12, 6, cos(exploreYaw) * 12)
+            exploreVelocity = .zero
             explorePlaced = true
             if driving, let rover {
                 exploreYaw = -rover.bearing
                 explorePosition = rover.position + SIMD3(sin(exploreYaw) * 12, 6, cos(exploreYaw) * 12)
             }
         }
+        // Arrow keys: turn and tilt the head
+        let turn = 1.6 * dt, tilt = 1.2 * dt
+        if keys.isDown(Key.left) { exploreYaw += turn }
+        if keys.isDown(Key.right) { exploreYaw -= turn }
+        if keys.isDown(Key.up) { explorePitch += tilt }
+        if keys.isDown(Key.down) { explorePitch -= tilt }
+        explorePitch = min(max(explorePitch, -.pi / 2 + 0.01), .pi / 2 - 0.01)
+
         var cam = Camera()
         cam.fovYRadians = 70 * .pi / 180
         cam.orientation = simd_quatd(angle: exploreYaw, axis: [0, 1, 0]) * simd_quatd(angle: explorePitch, axis: [1, 0, 0])
-        let forward = cam.forward
-        let right = cam.orientation.act(SIMD3<Double>(1, 0, 0))
+        // Movement follows the heading only (pitch does not tilt it)
+        let forward = SIMD3(-sin(exploreYaw), 0, -cos(exploreYaw))
+        let right = SIMD3(cos(exploreYaw), 0, -sin(exploreYaw))
         var move = SIMD3<Double>.zero
-        if keys.isDown(Key.w) || keys.isDown(Key.up) { move += forward }
-        if keys.isDown(Key.s) || keys.isDown(Key.down) { move -= forward }
-        if keys.isDown(Key.d) || keys.isDown(Key.right) { move += right }
-        if keys.isDown(Key.a) || keys.isDown(Key.left) { move -= right }
-        if keys.isDown(Key.e) || keys.isDown(Key.space) { move.y += 1 }
+        if keys.isDown(Key.w) { move += forward }
+        if keys.isDown(Key.s) { move -= forward }
+        if keys.isDown(Key.d) { move += right }
+        if keys.isDown(Key.a) { move -= right }
+        if keys.isDown(Key.e) { move.y += 1 }
         if keys.isDown(Key.q) { move.y -= 1 }
-        let ground = sampler.height(explorePosition.x, explorePosition.z)
-        // Speed grows with height so climbing out to orbit-like views is quick
-        let altitude = max(explorePosition.y - ground, 0)
+        if simd_length(move) > 0 { move = simd_normalize(move) }
         let boost = keys.isDown(Key.shift) || keys.isDown(Key.rightShift) ? 3.0 : 1.0
-        let speed = exploreSpeed * boost * max(1, altitude / 40)
-        if simd_length(move) > 0 { explorePosition += simd_normalize(move) * speed * dt }
-        let newGround = sampler.height(explorePosition.x, explorePosition.z)
-        explorePosition.y = max(explorePosition.y, newGround + 0.6)
+        let speed = exploreSpeed * boost
+        // Descending slows near the ground: 100% at 50 m, 50% at 5 m, 25% at 1 m, 0 at 0.5 m
+        var ySpeed = 1.0
+        let ground = sampler.height(explorePosition.x, explorePosition.z)
+        if move.y < 0 {
+            let agl = explorePosition.y - ground
+            let minAGL = 0.5
+            if agl <= minAGL { ySpeed = 0 }
+            else if agl <= 1 { ySpeed = 0.25 * (agl - minAGL) / (1 - minAGL) }
+            else if agl <= 5 { ySpeed = 0.25 + 0.25 * (agl - 1) / 4 }
+            else if agl <= 50 { ySpeed = 0.5 + 0.5 * (agl - 5) / 45 }
+        }
+        let target = SIMD3(move.x * speed, move.y * speed * ySpeed, move.z * speed)
+        exploreVelocity += (target - exploreVelocity) * (1 - exp(-5 * dt))
+        explorePosition.y = max(explorePosition.y, ground + 0.5)
+        var next = explorePosition + exploreVelocity * dt
+        let nextGround = sampler.height(next.x, next.z)
+        if next.y < nextGround + 0.5 {
+            next.y = nextGround + 0.5
+            if exploreVelocity.y < 0 { exploreVelocity.y = 0 }
+        }
+        explorePosition = next
         cam.position = explorePosition
         cam.near = 0.05
-        exploreShownSpeed = simd_length(move) > 0 ? speed : 0
-        exploreShownAltitude = explorePosition.y - newGround
+        exploreShownSpeed = simd_length(exploreVelocity)
+        exploreShownAltitude = explorePosition.y - nextGround
         return cam
+    }
+
+    /// Mouse look while the pointer is captured (FlightController.handleMouseLook).
+    func exploreLook(dx: Double, dy: Double) {
+        let k = 0.002 * front.settings.mouseSensitivity
+        exploreYaw -= dx * k
+        explorePitch -= dy * k * (front.settings.invertY ? -1 : 1)
+        explorePitch = min(max(explorePitch, -.pi / 2 + 0.01), .pi / 2 - 0.01)
     }
 
     func draw(in view: MTKView) {
@@ -587,6 +647,7 @@ final class GameController: NSObject, MTKViewDelegate {
         lastTime = now
         let time = now - startTime
 
+        glanceRate = 4 * dt
         var input = gatherInput()
         applySettings()
         let frozen = front.blocksGame
@@ -648,6 +709,7 @@ final class GameController: NSObject, MTKViewDelegate {
         if driving || exploring { scene.padCenter = nil }
         if front.screen == .menu {
             scene.camera = menuCamera(time: time)
+            scene.padCenter = nil
             scene.drawLander = true
             scene.drawCockpit = false
             scene.engineThrottle = 0
@@ -741,7 +803,7 @@ final class GameController: NSObject, MTKViewDelegate {
         switch game.cameraMode {
         case .cockpit:
             cam.position = p + q.act(LanderConfig.eyeOffset)
-            cam.orientation = q * simd_quatd(angle: -LanderConfig.cockpitViewPitchRad, axis: [1, 0, 0])
+            cam.orientation = q * simd_quatd(angle: -LanderConfig.cockpitViewPitchRad - glance * 0.85, axis: [1, 0, 0])
             cam.near = 0.05
             // Cockpit feel: throttle vibration, touchdown seat drop, FOV widening at full thrust
             let throttle = game.phase == .flying ? game.body.lastEffectiveThrottle : 0

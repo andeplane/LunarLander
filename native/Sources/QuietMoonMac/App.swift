@@ -193,6 +193,12 @@ final class GameMTKView: MTKView {
         super.viewDidMoveToWindow()
         window?.makeFirstResponder(self)
         window?.acceptsMouseMovedEvents = true
+        // Give the mouse back when the window stops being key (Cmd-Tab, another window)
+        if let window {
+            NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                self?.setCapture(false)
+            }
+        }
     }
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
@@ -204,10 +210,55 @@ final class GameMTKView: MTKView {
         if event.modifierFlags.contains(.shift) { controller?.keys.keyDown(Key.shift, isRepeat: true) }
         else { controller?.keys.keyUp(Key.shift); controller?.keys.keyUp(Key.rightShift) }
     }
-    override func resignFirstResponder() -> Bool { controller?.keys.releaseAll(); return true }
-    override func mouseDown(with event: NSEvent) { lastDrag = event.locationInWindow; window?.makeFirstResponder(self) }
+    override func resignFirstResponder() -> Bool { controller?.keys.releaseAll(); setCapture(false); return true }
+    override func mouseDown(with event: NSEvent) {
+        lastDrag = event.locationInWindow
+        window?.makeFirstResponder(self)
+        // Explore: a click captures the mouse for FPS look (web pointer lock)
+        if let controller, controller.exploring, !controller.front.blocksGame { setCapture(true) }
+    }
+
+    // MARK: Mouse capture (pointer lock)
+
+    private(set) var captured = false
+    func setCapture(_ on: Bool) {
+        guard on != captured else { return }
+        captured = on
+        CGAssociateMouseAndMouseCursorPosition(on ? 0 : 1)
+        if on { NSCursor.hide() } else { NSCursor.unhide() }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard let controller else { return }
+        if captured {
+            if controller.exploring && !controller.front.blocksGame {
+                controller.exploreLook(dx: Double(event.deltaX), dy: Double(event.deltaY))
+            }
+            return
+        }
+        // Rover driver's seat: the cursor position looks up to 15° each way
+        if controller.driving && controller.roverCab && controller.front.settings.cockpitLook && bounds.width > 0 {
+            let p = convert(event.locationInWindow, from: nil)
+            let limit = 15 * Double.pi / 180
+            controller.cabLookTarget = SIMD2(min(max(2 * p.x / bounds.width - 1, -1), 1) * limit,
+                                             min(max(2 * p.y / bounds.height - 1, -1), 1) * limit)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        controller?.cabLookTarget = .zero
+    }
     override func mouseDragged(with event: NSEvent) {
-        guard let controller, let last = lastDrag, !controller.front.blocksGame else { return }
+        guard let controller, !controller.front.blocksGame else { return }
+        if captured { mouseMoved(with: event); return }
+        guard let last = lastDrag else { return }
         let raw = event.locationInWindow
         // Mouse sensitivity and invert-Y settings scale the drag from the last point
         let settings = controller.front.settings
@@ -252,6 +303,7 @@ struct MetalGameView: NSViewRepresentable {
         // GameController sizes the drawable itself (render scale setting)
         view.autoResizeDrawable = false
         controller.focusGame = { [weak view] in view?.window?.makeFirstResponder(view) }
+        controller.setMouseCapture = { [weak view] on in view?.setCapture(on) }
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         return view
     }

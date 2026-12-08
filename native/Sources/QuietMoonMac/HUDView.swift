@@ -173,7 +173,7 @@ struct HUDView: View {
                 .opacity(0.8)
             Divider().background(Color.white.opacity(0.3))
             controlsHelp
-            Text("? for all controls  ·  Tab free flight  ·  V rover  ·  Esc menu").font(.system(size: 12)).opacity(0.6)
+            Text("? for all controls  ·  Esc menu").font(.system(size: 12)).opacity(0.6)
             Text(d.terrainReady ? "Press Return to begin descent" : "Preparing terrain…")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundColor(d.terrainReady ? .green : .orange)
@@ -184,7 +184,7 @@ struct HUDView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text("W/S A/D  tilt (release to level)    Q/E  yaw")
             Text("↑/↓  throttle    Space  full thrust    X  cut")
-            Text("H  hover hold    C  camera    R  restart    M  mute")
+            Text("H  hover hold    V  glance down    C  camera    R  restart")
         }
         .font(.system(size: 13, design: .monospaced))
         .opacity(0.85)

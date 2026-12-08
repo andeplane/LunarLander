@@ -29,19 +29,21 @@ enum PlayMode: String, CaseIterable {
     var controls: [(String, String)] {
         switch self {
         case .explore:
-            return [("W A S D", "Fly forward, left, back, right"), ("Q / E", "Down / up"), ("Shift", "Boost ×3"),
-                    ("Drag", "Look around"), ("Scroll", "Change speed"), ("Tab", "Back to the lander or rover"),
-                    ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
+            return [("Click", "Capture the mouse for look"), ("Mouse", "Look around"), ("← → ↑ ↓", "Turn and tilt the head"),
+                    ("W / S", "Fly forward / back"), ("A / D", "Strafe left / right"), ("E / Q", "Up / down"),
+                    ("Shift", "Speed boost"), ("Scroll", "Adjust speed"), ("?", "Show or hide controls"),
+                    ("Esc", "Release the mouse and pause")]
         case .lander:
             return [("W / S", "Tilt forward / back"), ("A / D", "Tilt left / right"), ("Q / E", "Yaw"),
                     ("↑ / ↓", "Throttle up / down (tap for 5%)"), ("Space", "Full thrust"), ("X", "Cut the engine"),
-                    ("H", "Hover hold"), ("C", "Cockpit, belly or chase camera"), ("Drag / scroll", "Orbit and zoom the chase camera"),
-                    ("Return", "Begin descent / next mission"), ("R", "Restart"), ("M", "Mute"),
-                    ("Tab", "Free flight"), ("V", "Drive the rover"), ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
+                    ("H", "Hover hold"), ("V (hold)", "Glance down at the instruments"), ("C", "Cockpit, belly or chase camera"),
+                    ("Drag / scroll", "Orbit and zoom the chase camera"), ("Return", "Begin descent / next mission"),
+                    ("R", "Restart"), ("M", "Mute"), ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
         case .rover:
             return [("W / S", "Drive / reverse"), ("A / D", "Steer"), ("Space", "Brake"),
-                    ("C", "Driver's seat or chase camera"), ("Drag", "Orbit the chase camera"), ("R", "Recover onto the wheels"),
-                    ("V", "Back to the lander"), ("Tab", "Free flight"), ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
+                    ("C", "Driver's seat or chase camera"), ("Drag", "Orbit the chase camera"),
+                    ("Mouse", "Look around from the driver's seat"), ("R", "Recover onto the wheels"),
+                    ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
         }
     }
 
@@ -49,13 +51,13 @@ enum PlayMode: String, CaseIterable {
     var tips: [String] {
         switch self {
         case .explore:
-            return ["Drag with the mouse to look around, then fly with W A S D.",
-                    "Hold Shift to boost and scroll to change speed. Climb high for orbital views.",
+            return ["The mouse now steers your view. W A S D fly, E and Q climb and descend.",
+                    "Hold Shift to boost and scroll to change speed. The arrow keys turn your head.",
                     "Press ? any time for the controls, Esc for the menu."]
         case .lander:
             return ["Throttle with ↑ and ↓. The white tick on the throttle bar is the hover setting.",
                     "Touch down below 2 m/s, upright and inside the pad ring for a good score.",
-                    "H holds a hover, C changes the camera. Press ? for all controls."]
+                    "H holds a hover, hold V to glance at the instruments, C changes the camera."]
         case .rover:
             return ["W drives, A and D steer, Space brakes.",
                     "Press C to sit in the driver's seat. Drag to swing the chase camera round.",
@@ -73,6 +75,7 @@ struct PlayerSettings: Codable, Equatable {
     var showFPS = false
     var mouseSensitivity = 1.0
     var invertY = false
+    var cockpitLook = true
     var showTips = true
 
     private static let key = "quietmoon.settings"
@@ -349,7 +352,8 @@ struct SettingsView: View {
         row("Mouse sensitivity", String(format: "%.1f×", model.settings.mouseSensitivity)) {
             Slider(value: $model.settings.mouseSensitivity, in: 0.3...3).frame(width: 140)
         }
-        row("Invert vertical look", "Drag up to look down.") { Toggle("", isOn: $model.settings.invertY).labelsHidden() }
+        row("Invert vertical look", "Move the mouse up to look down.") { Toggle("", isOn: $model.settings.invertY).labelsHidden() }
+        row("Cockpit mouse look", "Move the mouse to look around from the rover seat.") { Toggle("", isOn: $model.settings.cockpitLook).labelsHidden() }
         Text("Press ? in any mode to see its keys.").font(.system(size: 12)).opacity(0.6)
     }
 
