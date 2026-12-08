@@ -36,8 +36,10 @@ function patchWeight(u: number, v: number, vx: number, vz: number) {
     fz = qz - bz,
     top = 1 - fx - fz;
   const a = Math.abs(top) ** 3,
-    b = (top > 0 ? fz : 1 - fz) ** 3,
-    c = (top > 0 ? fx : 1 - fx) ** 3;
+    // b weighs vertex (bx, bz+1), c vertex (bx+1, bz); in the upper triangle those are 1 - fx
+    // and 1 - fz, matching moonPatchWeights in regolithTiling.ts
+    b = (top > 0 ? fz : 1 - fx) ** 3,
+    c = (top > 0 ? fx : 1 - fz) ** 3;
   if (vx === bx && vz === bz + 1) return b / (a + b + c);
   if (vx === bx + 1 && vz === bz) return c / (a + b + c);
   const diagonal = top > 0 ? 0 : 1;

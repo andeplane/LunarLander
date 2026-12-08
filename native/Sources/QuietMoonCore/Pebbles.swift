@@ -52,7 +52,9 @@ func patchWeight(_ u: Double, _ v: Double, _ vx: Int, _ vz: Int) -> Double {
     let qx = (u - skew * v) * patchScale, qz = v * stretch * patchScale
     let bx = Int(floor(qx)), bz = Int(floor(qz))
     let fx = qx - Double(bx), fz = qz - Double(bz), top = 1 - fx - fz
-    let a = pow(abs(top), 3), b = pow(top > 0 ? fz : 1 - fz, 3), c = pow(top > 0 ? fx : 1 - fx, 3)
+    // b weighs vertex (bx, bz+1), c vertex (bx+1, bz). In the upper triangle (bx+1, bz) is 1 - fz
+    // and (bx, bz+1) is 1 - fx, as in the shader's moonPatchWeights.
+    let a = pow(abs(top), 3), b = pow(top > 0 ? fz : 1 - fx, 3), c = pow(top > 0 ? fx : 1 - fz, 3)
     if vx == bx && vz == bz + 1 { return b / (a + b + c) }
     if vx == bx + 1 && vz == bz { return c / (a + b + c) }
     let diagonal = top > 0 ? 0 : 1
