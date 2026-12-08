@@ -38,6 +38,24 @@ public final class TerrainChunk {
     }
 }
 
+/// The uploaded far-terrain mesh (see FarTerrain.swift).
+public final class FarTerrainMesh {
+    public let centerX, centerZ: Double
+    public let positions: MTLBuffer
+    public let normals: MTLBuffer
+    public var indexBuffer: MTLBuffer?
+    public var indexCount = 0
+    public let minHeight, maxHeight: Float
+    let grid: FarTerrainGrid
+    init(grid: FarTerrainGrid, device: MTLDevice) {
+        self.grid = grid
+        centerX = grid.centerX; centerZ = grid.centerZ
+        positions = grid.positions.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! }
+        normals = grid.normals.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! }
+        minHeight = grid.minHeight; maxHeight = grid.maxHeight
+    }
+}
+
 public final class TerrainStreamer {
     public let config: TerrainConfig
     public let lodLevels: [Int]
@@ -55,6 +73,14 @@ public final class TerrainStreamer {
     public private(set) var pendingCount = 0
     /// Increments whenever a chunk mesh is added or replaced (shadow maps re-render on change).
     public private(set) var revision = 0
+
+    // Far terrain beyond the chunk grid
+    public var farConfig = FarTerrainConfig.default
+    public private(set) var far: FarTerrainMesh?
+    private var farTarget: (x: Double, z: Double)?
+    private var farPending = false
+    private var finishedFar: FarTerrainGrid?
+    private var farCoverage: ChunkCoverage?
 
     public init(device: MTLDevice, config: TerrainConfig = .default, lodLevels: [Int] = defaultLodLevels) {
         self.device = device
@@ -90,6 +116,7 @@ public final class TerrainStreamer {
         let cw = config.chunkWidth, cd = config.chunkDepth
         let cx = Int(jsRound(camera.position.x / cw)), cz = Int(jsRound(camera.position.z / cd))
         let r = config.renderDistance
+        updateFar(camera: camera, coverage: ChunkCoverage(centerX: cx, centerZ: cz, radius: r))
         var newDesired: [GridKey: Int] = [:]
         var requests: [(GridKey, Int, Double)] = []
         for dz in -r...r {
@@ -138,6 +165,44 @@ public final class TerrainStreamer {
                 self.finished.append((key, lod, mesh, rocks))
                 self.lock.unlock()
             }
+        }
+    }
+
+    private func updateFar(camera: Camera, coverage: ChunkCoverage) {
+        lock.lock()
+        let done = finishedFar
+        finishedFar = nil
+        lock.unlock()
+        if let done {
+            far = FarTerrainMesh(grid: done, device: device)
+            farCoverage = nil
+            farPending = false
+        }
+        let step = farConfig.recenterStep
+        let x = camera.position.x, z = camera.position.z
+        let drifted = farTarget.map { abs(x - $0.x) >= step * 0.75 || abs(z - $0.z) >= step * 0.75 } ?? true
+        if drifted && !farPending {
+            let target = (x: jsRound(x / step) * step, z: jsRound(z / step) * step)
+            farTarget = target
+            farPending = true
+            let config = self.config, farConfig = self.farConfig
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let grid = generateFarTerrainGrid(config: config, centerX: target.x, centerZ: target.z, far: farConfig)
+                guard let self else { return }
+                self.lock.lock()
+                self.finishedFar = grid
+                self.lock.unlock()
+            }
+        }
+        if let far, farCoverage != coverage {
+            farCoverage = coverage
+            let indices = farTerrainIndices(grid: far.grid, chunkWidth: config.chunkWidth,
+                                            chunkDepth: config.chunkDepth, coverage: coverage)
+            far.indexCount = indices.count
+            far.indexBuffer = indices.isEmpty ? nil : indices.withUnsafeBytes {
+                device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+            }
+            revision += 1
         }
     }
 

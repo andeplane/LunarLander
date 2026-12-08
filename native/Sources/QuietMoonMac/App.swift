@@ -11,6 +11,9 @@
 //   --snapshot-dir DIR  where snapshots go (default /tmp)
 //   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
 //   --quit-after S      with --offscreen: quit after S seconds
+//   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
+//                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
+//                       snapshot i-1 until snapshot i (lander and cockpit hidden)
 
 import AppKit
 import MetalKit
@@ -34,6 +37,7 @@ struct LaunchOptions {
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
     var camera: String?
     var cameraAt = 0.0
+    var poses: [CameraPose] = []
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -61,12 +65,27 @@ struct LaunchOptions {
                 let parts = (args[safe: i] ?? "").split(separator: "@")
                 o.camera = parts.first.map(String.init)
                 if parts.count > 1 { o.cameraAt = Double(parts[1]) ?? 0 }
+            case "--poses":
+                i += 1
+                o.poses = (args[safe: i] ?? "").split(separator: ";").compactMap { CameraPose(String($0)) }
             case "--quit-after": i += 1; o.quitAfter = Double(args[safe: i] ?? "") ?? 0
             default: break
             }
             i += 1
         }
         return o
+    }
+}
+
+/// A free camera pose (see --poses).
+struct CameraPose {
+    var x, z, height, yawDeg, pitchDeg: Double
+    var fovDeg = 70.0
+    init?(_ text: String) {
+        let v = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard v.count >= 5 else { return nil }
+        (x, z, height, yawDeg, pitchDeg) = (v[0], v[1], v[2], v[3], v[4])
+        if v.count > 5 { fovDeg = v[5] }
     }
 }
 
