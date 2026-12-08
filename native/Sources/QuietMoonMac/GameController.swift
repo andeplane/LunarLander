@@ -1,0 +1,339 @@
+// Owns the game, renderer and camera for the macOS host, and publishes HUD
+// data for SwiftUI at 10 Hz.
+
+import AppKit
+import Combine
+import Foundation
+import MetalKit
+import QuietMoonCore
+import QuietMoonRender
+import ImageIO
+import simd
+
+struct HUDData {
+    var phase: LanderPhase = .briefing
+    var missionIndex = 0
+    var altitudeAGL = 0.0
+    var verticalSpeed = 0.0
+    var horizontalSpeed = 0.0
+    var throttle = 0.0
+    var lever = 0.0
+    var hoverThrottle = 0.0
+    var hoverHold = false
+    var fuelFraction = 1.0
+    var fuelKg = 0.0
+    var tiltDeg = 0.0
+    var padDistance = 0.0
+    var padBearingDeg = 0.0
+    var padRadius = 10.0
+    var padMultiplier = 1.0
+    var legContacts = 0
+    var terrainReady = false
+    var cameraMode: LanderCameraMode = .cockpit
+    var score: ScoreBreakdown?
+    var stats = TouchdownStats()
+    var crashReason: String?
+    var fps = 0.0
+    var frameMs = 0.0
+    var triangles = 0
+    var chunks = 0
+    var pendingChunks = 0
+    var autoplay = false
+}
+
+final class HUDModel: ObservableObject {
+    @Published var data = HUDData()
+}
+
+final class KeyState {
+    private(set) var down: Set<UInt16> = []
+    private var pressedThisFrame: Set<UInt16> = []
+    func keyDown(_ code: UInt16, isRepeat: Bool) {
+        if !isRepeat { pressedThisFrame.insert(code) }
+        down.insert(code)
+    }
+    func keyUp(_ code: UInt16) { down.remove(code) }
+    func isDown(_ code: UInt16) -> Bool { down.contains(code) }
+    func consumePressed() -> Set<UInt16> {
+        let p = pressedThisFrame
+        pressedThisFrame.removeAll()
+        return p
+    }
+    func releaseAll() { down.removeAll() }
+}
+
+enum Key {
+    static let a: UInt16 = 0, s: UInt16 = 1, d: UInt16 = 2, h: UInt16 = 4, x: UInt16 = 7, c: UInt16 = 8
+    static let q: UInt16 = 12, w: UInt16 = 13, e: UInt16 = 14, r: UInt16 = 15, p: UInt16 = 35
+    static let returnKey: UInt16 = 36, space: UInt16 = 49, escape: UInt16 = 53
+    static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
+}
+
+final class GameController: NSObject, MTKViewDelegate {
+    let renderer: Renderer
+    let sampler = TerrainHeightSampler()
+    let game: LanderGame
+    let keys = KeyState()
+    let hud = HUDModel()
+    let options: LaunchOptions
+
+    private var lastTime = CACurrentMediaTime()
+    private let startTime = CACurrentMediaTime()
+    private var frameCount = 0
+    private var fpsWindowStart = CACurrentMediaTime()
+    private var frameTimeSum = 0.0
+    private var lastHUD = 0.0
+    private var lastLog = 0.0
+    private var benchmarkFrames = 0
+    private var benchmarkTime = 0.0
+    private var autopilot = Autopilot()
+    private var autoplayLaunched = false
+
+    // Orbit camera
+    var orbitYawOffset = 0.0
+    var orbitPitch = 0.35
+    var orbitDistance = 16.0
+
+    init(device: MTLDevice, options: LaunchOptions) throws {
+        self.options = options
+        renderer = try Renderer(device: device)
+        renderer.terrainSampler = sampler
+        game = LanderGame(sampler: sampler)
+        if options.mission > 0 { game.startMission(options.mission) }
+        super.init()
+        let res = Bundle.module.resourceURL?.appendingPathComponent("Resources")
+        renderer.loadTextures(stars: res?.appendingPathComponent("8k_stars_milky_way.jpg"),
+                              earth: res?.appendingPathComponent("2k_earth_daymap.jpg"))
+        hud.data.autoplay = options.autoplay
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    private func gatherInput() -> LanderInput {
+        let pressed = keys.consumePressed()
+        var input = LanderInput()
+        input.tiltForward = keys.isDown(Key.w)
+        input.tiltBack = keys.isDown(Key.s)
+        input.tiltLeft = keys.isDown(Key.a)
+        input.tiltRight = keys.isDown(Key.d)
+        input.yawLeft = keys.isDown(Key.q) || keys.isDown(Key.left)
+        input.yawRight = keys.isDown(Key.e) || keys.isDown(Key.right)
+        input.throttleUp = keys.isDown(Key.up)
+        input.throttleDown = keys.isDown(Key.down)
+        input.fullThrust = keys.isDown(Key.space) && game.phase == .flying
+        input.cut = pressed.contains(Key.x)
+        input.hoverToggle = pressed.contains(Key.h)
+        input.cameraCycle = pressed.contains(Key.c)
+        input.restart = pressed.contains(Key.r)
+        input.confirm = pressed.contains(Key.returnKey) || (pressed.contains(Key.space) && game.phase != .flying)
+        // A single tap of up/down nudges the lever by one 5% step (holding slews it)
+        if pressed.contains(Key.up) && input.throttleAbsolute == nil {
+            input.throttleAbsolute = min(game.body.engine.lever + LanderConfig.throttleStep, 1)
+        } else if pressed.contains(Key.down) {
+            input.throttleAbsolute = max(game.body.engine.lever - LanderConfig.throttleStep, 0)
+        }
+        return input
+    }
+
+    func draw(in view: MTKView) {
+        if options.offscreen { return }
+        tick { scene, ground in
+            if let drawable = view.currentDrawable {
+                renderer.render(scene: scene, drawable: drawable, groundHeight: ground)
+            }
+        }
+    }
+
+    // MARK: Headless (offscreen) runs: work with the screen locked or the display asleep.
+
+    private var offscreenTarget: MTLTexture?
+    private var headlessTimer: Timer?
+    private var pendingSnapshots: [Double] = []
+    private var headlessActivity: NSObjectProtocol?
+
+    func startHeadless() {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: options.offscreenWidth,
+                                                         height: options.offscreenHeight, mipmapped: false)
+        d.usage = [.renderTarget]
+        d.storageMode = .shared
+        offscreenTarget = renderer.device.makeTexture(descriptor: d)
+        pendingSnapshots = options.snapshotTimes.sorted()
+        // Without a visible window macOS App Naps the process and throttles the timer to a few Hz.
+        headlessActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
+                                                                 reason: "Headless render")
+        print("HEADLESS \(options.offscreenWidth)x\(options.offscreenHeight) snapshots=\(pendingSnapshots)")
+        fflush(stdout)
+        let timer = Timer(timeInterval: 1.0 / 240, repeats: true) { [weak self] _ in self?.headlessFrame() }
+        RunLoop.main.add(timer, forMode: .common)
+        headlessTimer = timer
+    }
+
+    private func headlessFrame() {
+        guard let target = offscreenTarget else { return }
+        let time = CACurrentMediaTime() - startTime
+        tick { scene, ground in
+            renderer.render(scene: scene, target: target, groundHeight: ground)?.waitUntilCompleted()
+        }
+        if let next = pendingSnapshots.first, time >= next {
+            pendingSnapshots.removeFirst()
+            let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(String(format: "qm_%03.0f.png", next))
+            writePNG(target, to: url)
+            print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
+            fflush(stdout)
+        }
+        if options.quitAfter > 0 && time > options.quitAfter {
+            headlessTimer?.invalidate()
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func writePNG(_ texture: MTLTexture, to url: URL) {
+        let w = texture.width, h = texture.height, rowBytes = w * 4
+        var bytes = [UInt8](repeating: 0, count: rowBytes * h)
+        texture.getBytes(&bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes, space: space,
+                                  bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationFinalize(dest)
+    }
+
+    /// Advances the game one display frame and hands the scene to `render`.
+    private func tick(_ render: (SceneState, Double) -> Void) {
+        let now = CACurrentMediaTime()
+        let dt = min(now - lastTime, 0.1)
+        lastTime = now
+        let time = now - startTime
+
+        var input = gatherInput()
+        let terrainReady = renderer.terrain.isReady(at: game.body.position.x, game.body.position.z)
+        if options.autoplay {
+            var auto = game.phase == .flying ? autopilot.input(for: game) : LanderInput()
+            if game.phase == .briefing && terrainReady && time > 2 && !autoplayLaunched {
+                auto.confirm = true
+                autoplayLaunched = true
+            }
+            if game.phase == .debrief, input.restart == false, time > 0 {
+                // Stay on the debrief in autoplay; R restarts
+            }
+            auto.cameraCycle = input.cameraCycle
+            auto.restart = input.restart
+            if input.restart { autoplayLaunched = false }
+            input = auto
+        }
+        if game.phase == .briefing && !terrainReady { input.confirm = false }
+        let alpha = game.update(frameDt: dt, input: input)
+
+        let (pos, rot) = game.body.interpolated(alpha: alpha)
+        var scene = SceneState()
+        scene.camera = camera(landerPosition: pos, landerOrientation: rot)
+        scene.landerPosition = game.cameraMode == .cockpit ? nil : pos
+        scene.landerOrientation = rot
+        scene.engineThrottle = game.phase == .flying ? game.body.lastEffectiveThrottle : 0
+        scene.padCenter = SIMD3<Double>(game.pad.x, game.pad.y, game.pad.z)
+        scene.padRadius = game.mission.padRadius
+        scene.time = time
+
+        render(scene, sampler.height(scene.camera.position.x, scene.camera.position.z))
+
+        // Stats
+        frameCount += 1
+        frameTimeSum += dt
+        if now - fpsWindowStart >= 1 {
+            hud.data.fps = Double(frameCount) / (now - fpsWindowStart)
+            hud.data.frameMs = frameTimeSum / Double(frameCount) * 1000
+            frameCount = 0
+            frameTimeSum = 0
+            fpsWindowStart = now
+        }
+        if options.benchmarkSeconds > 0 && time > 3 {
+            benchmarkFrames += 1
+            benchmarkTime += dt
+            if time > 3 + options.benchmarkSeconds {
+                let fps = Double(benchmarkFrames) / benchmarkTime
+                print(String(format: "BENCHMARK fps=%.1f frame_ms=%.2f triangles=%d chunks=%d pending=%d phase=%@",
+                             fps, 1000 / fps, renderer.lastTriangles, renderer.terrain.chunks.count,
+                             renderer.terrain.pendingCount, game.phase.rawValue))
+                fflush(stdout)
+                NSApp.terminate(nil)
+            }
+        }
+        if now - lastLog >= 2 {
+            lastLog = now
+            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d phase=%@ agl=%.1f vs=%.2f",
+                         hud.data.fps, hud.data.frameMs, renderer.lastTriangles, renderer.lastDrawCalls,
+                         renderer.terrain.chunks.count, renderer.terrain.pendingCount, game.phase.rawValue,
+                         game.body.altitudeAGL, game.body.velocity.y))
+            if let s = game.score {
+                print("SCORE grade=\(s.grade.rawValue) total=\(Int(s.total)) stars=\(s.stars) crash=\(game.crashReason ?? "-")")
+            }
+            fflush(stdout)
+        }
+        if now - lastHUD >= 0.1 || game.phase != hud.data.phase {
+            lastHUD = now
+            publishHUD(terrainReady: terrainReady)
+        }
+    }
+
+    private func camera(landerPosition p: SIMD3<Double>, landerOrientation q: simd_quatd) -> Camera {
+        var cam = Camera()
+        cam.fovYRadians = LanderConfig.cockpitFovDeg * .pi / 180
+        switch game.cameraMode {
+        case .cockpit:
+            cam.position = p + q.act(LanderConfig.eyeOffset)
+            cam.orientation = q * simd_quatd(angle: -LanderConfig.cockpitViewPitchRad, axis: [1, 0, 0])
+            cam.near = 0.05
+        case .belly:
+            let heading = eulerYXZ(q).y
+            cam.position = p + SIMD3(0, -LanderConfig.gearHeight - 0.3, 0)
+            cam.orientation = simd_quatd(angle: heading, axis: [0, 1, 0]) * simd_quatd(angle: -.pi / 2, axis: [1, 0, 0])
+            cam.near = 0.05
+        case .orbit:
+            let yaw = eulerYXZ(q).y + orbitYawOffset
+            cam.orientation = simd_quatd(angle: yaw, axis: [0, 1, 0]) * simd_quatd(angle: -orbitPitch, axis: [1, 0, 0])
+            cam.position = p - cam.forward * orbitDistance
+            let ground = sampler.height(cam.position.x, cam.position.z) + 1.5
+            if cam.position.y < ground { cam.position.y = ground }
+            cam.near = 0.1
+        }
+        return cam
+    }
+
+    private func publishHUD(terrainReady: Bool) {
+        var d = hud.data
+        let body = game.body
+        d.phase = game.phase
+        d.missionIndex = game.missionIndex
+        d.altitudeAGL = body.altitudeAGL
+        d.verticalSpeed = body.velocity.y
+        d.horizontalSpeed = (body.velocity.x * body.velocity.x + body.velocity.z * body.velocity.z).squareRoot()
+        d.throttle = game.phase == .flying ? body.lastEffectiveThrottle : 0
+        d.lever = body.engine.lever
+        d.hoverThrottle = body.hoverThrottleNow
+        d.hoverHold = body.engine.hoverHold
+        d.fuelFraction = body.engine.fuelFraction
+        d.fuelKg = body.engine.fuelKg
+        d.tiltDeg = body.tiltDeg
+        let dx = game.pad.x - body.position.x, dz = game.pad.z - body.position.z
+        d.padDistance = (dx * dx + dz * dz).squareRoot()
+        // Bearing relative to heading: 0 = ahead, + = right
+        let h = body.heading
+        let rel = atan2(dx * cos(h) - dz * sin(h), -dx * sin(h) - dz * cos(h))
+        d.padBearingDeg = rel * 180 / .pi
+        d.padRadius = game.mission.padRadius
+        d.padMultiplier = game.mission.padMultiplier
+        d.legContacts = body.legContactCount
+        d.terrainReady = terrainReady
+        d.cameraMode = game.cameraMode
+        d.score = game.score
+        d.stats = game.stats
+        d.crashReason = game.crashReason
+        d.triangles = renderer.lastTriangles
+        d.chunks = renderer.terrain.chunks.count
+        d.pendingChunks = renderer.terrain.pendingCount
+        hud.data = d
+    }
+}

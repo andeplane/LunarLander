@@ -1,0 +1,230 @@
+// The Fly the Lander game loop (subset of src/modes/LanderMode.ts):
+// mission setup with pad search, briefing → flying → landed / crashed →
+// debrief, touchdown grading window and scoring.
+
+import Foundation
+import simd
+
+public enum LanderPhase: String, Sendable { case briefing, flying, landed, crashed, debrief }
+public enum LanderCameraMode: Int, Sendable, CaseIterable { case cockpit, belly, orbit }
+
+/// Keyboard state for one frame (host fills it).
+public struct LanderInput: Sendable {
+    public var tiltForward = false, tiltBack = false, tiltLeft = false, tiltRight = false
+    public var yawLeft = false, yawRight = false
+    public var throttleUp = false, throttleDown = false
+    public var fullThrust = false
+    // Analog axes (game controller / autopilot), added to the keys
+    public var tiltXAxis = 0.0, tiltYAxis = 0.0, yawAxis = 0.0
+    /// Sets the throttle lever directly this frame (game controller trigger / autopilot)
+    public var throttleAbsolute: Double? = nil
+    // Edge-triggered (pressed this frame)
+    public var cut = false, hoverToggle = false, cameraCycle = false, restart = false, confirm = false
+    public init() {}
+}
+
+public final class LanderGame {
+    public let sampler: TerrainHeightSampler
+    public let body: LanderPhysics
+    public private(set) var phase: LanderPhase = .briefing
+    public private(set) var missionIndex = 0
+    public private(set) var mission: MissionParams
+    public private(set) var pad = PadSite(x: 0, z: 0, y: 0, maxSlopeDeg: 0, heightSpread: 0, quality: 0)
+    public private(set) var cameraMode: LanderCameraMode = .cockpit
+    public private(set) var score: ScoreBreakdown?
+    public private(set) var stats = TouchdownStats()
+    public private(set) var crashReason: String?
+    public private(set) var fuelCapacityKg = 0.0
+
+    private var usedExternalCam = false
+    private var windowOpen = false
+    private var worstVSpeed = 0.0, worstDrift = 0.0, worstTilt = 0.0
+    private var restTime = 0.0
+    private var aftermathTime = 0.0
+    private var accumulator = 0.0
+    public let fixedDt = 1.0 / 60.0
+
+    // Pending edge inputs consumed by the next physics step
+    private var pendingCut = false
+    private var pendingHover = false
+
+    public init(sampler: TerrainHeightSampler) {
+        self.sampler = sampler
+        body = LanderPhysics(sampler: sampler)
+        mission = missionParams(index: 0)
+        startMission(0)
+    }
+
+    /// Where the landing area for a mission is (before pad search).
+    public static func landingArea(for mission: MissionParams) -> (Double, Double, Alea) {
+        var rng = Alea(strings: ["lander-area", jsNumberString(mission.seed)])
+        let angle = rng.next() * Double.pi * 2
+        let dist = 3000 + Double(mission.index) * 900
+        return (cos(angle) * dist, sin(angle) * dist, rng)
+    }
+
+    public func startMission(_ index: Int) {
+        missionIndex = index
+        mission = missionParams(index: index)
+        var (cx, cz, rng) = Self.landingArea(for: mission)
+        var found: PadSite?
+        for relax in [1.0, 1.5, 2.5] {
+            var padRng = Alea(strings: ["lander-pad", jsNumberString(mission.seed)])
+            found = findLandingPad(sampler: sampler, centerX: cx, centerZ: cz, searchRadius: 350,
+                                   padRadius: mission.padRadius, maxSlopeDeg: 6 * relax,
+                                   maxHeightSpread: 2.5 * relax, rng: &padRng)
+            if found != nil { break }
+        }
+        pad = found ?? PadSite(x: cx, z: cz, y: sampler.height(cx, cz), maxSlopeDeg: 0, heightSpread: 0, quality: 0)
+        cx = pad.x; cz = pad.z
+
+        let approach = rng.next() * Double.pi * 2
+        let spawn = SIMD3<Double>(pad.x + cos(approach) * mission.spawnDistance,
+                                  pad.y + mission.spawnAltitudeAGL,
+                                  pad.z + sin(approach) * mission.spawnDistance)
+        let toPad = approach + Double.pi + mission.spawnBearingError
+        let velocity = SIMD3<Double>(cos(toPad) * mission.spawnHorizontalSpeed, -mission.spawnDescentRate,
+                                     sin(toPad) * mission.spawnHorizontalSpeed)
+        let yaw = atan2(-velocity.x, -velocity.z)
+        fuelCapacityKg = fuelCapacity(for: mission)
+        body.spawn(position: spawn, yawHeading: yaw, velocity: velocity, fuelCapacityKg: fuelCapacityKg)
+
+        phase = .briefing
+        score = nil
+        crashReason = nil
+        usedExternalCam = cameraMode != .cockpit
+        windowOpen = false
+        worstVSpeed = 0; worstDrift = 0; worstTilt = 0
+        restTime = 0
+        accumulator = 0
+        aftermathTime = 0
+    }
+
+    /// Advance the game by one rendered frame. Returns the interpolation alpha.
+    @discardableResult
+    public func update(frameDt: Double, input: LanderInput) -> Double {
+        if input.cameraCycle {
+            let all = LanderCameraMode.allCases
+            cameraMode = all[(cameraMode.rawValue + 1) % all.count]
+            if cameraMode != .cockpit && phase == .flying { usedExternalCam = true }
+        }
+        if input.restart { startMission(missionIndex); return 0 }
+
+        switch phase {
+        case .briefing:
+            if input.confirm {
+                phase = .flying
+                body.launch()
+            }
+        case .debrief:
+            if input.confirm {
+                let next = score.map { $0.grade != .crash } ?? false
+                startMission(next ? missionIndex + 1 : missionIndex)
+            }
+        case .crashed:
+            aftermathTime += frameDt
+            if aftermathTime >= LanderConfig.aftermathSeconds { finishCrash() }
+        default: break
+        }
+
+        if input.cut { pendingCut = true }
+        if input.hoverToggle { pendingHover = true }
+
+        accumulator += min(frameDt, 0.1)
+        while accumulator >= fixedDt {
+            let cmd = AttitudeCommand(
+                tiltX: (input.tiltRight ? 1 : 0) - (input.tiltLeft ? 1 : 0) + input.tiltXAxis,
+                tiltY: (input.tiltForward ? 1 : 0) - (input.tiltBack ? 1 : 0) + input.tiltYAxis,
+                yaw: (input.yawLeft ? 1 : 0) - (input.yawRight ? 1 : 0) + input.yawAxis)
+            let engineInput = EngineInput(throttleHeld: (input.throttleUp ? 1 : 0) - (input.throttleDown ? 1 : 0),
+                                          throttleAbsolute: input.throttleAbsolute,
+                                          fullThrust: input.fullThrust, cut: pendingCut)
+            let flying = phase == .flying || phase == .crashed || phase == .landed
+            let sample = body.step(dt: fixedDt, command: phase == .flying ? cmd : AttitudeCommand(),
+                                   engineInput: phase == .flying ? engineInput : EngineInput(cut: true),
+                                   toggleHoverHold: phase == .flying && pendingHover)
+            pendingCut = false
+            pendingHover = false
+            if flying { onStep(sample) }
+            accumulator -= fixedDt
+        }
+        return accumulator / fixedDt
+    }
+
+    private func onStep(_ s: LanderStepSample) {
+        guard phase == .flying else { return }
+        if s.bodyContact || s.tiltDeg > LanderConfig.tipOverDeg {
+            beginCrash(s.bodyContact
+                ? String(format: "Hull struck the surface at %.1f m/s", s.impactVerticalSpeed)
+                : String(format: "Tipped over, %.0f° from upright", s.tiltDeg))
+            return
+        }
+        if s.legContactCount > 0 {
+            windowOpen = true
+            worstVSpeed = max(worstVSpeed, s.impactVerticalSpeed)
+            worstDrift = max(worstDrift, s.impactDriftSpeed)
+        }
+        if windowOpen {
+            worstTilt = max(worstTilt, s.tiltDeg)
+            if s.legContactCount >= 1 && s.speed < LanderConfig.Touchdown.restSpeed {
+                restTime += s.dt
+                if restTime >= LanderConfig.Touchdown.stabilityTimeS { evaluateLanding() }
+            } else {
+                restTime = 0
+            }
+        }
+    }
+
+    private func buildStats(bodyContact: Bool, tippedOver: Bool) -> TouchdownStats {
+        let x = body.position.x, z = body.position.z
+        let padDist = ((x - pad.x) * (x - pad.x) + (z - pad.z) * (z - pad.z)).squareRoot()
+        var s = TouchdownStats()
+        s.maxVerticalSpeed = worstVSpeed
+        s.maxDriftSpeed = worstDrift
+        s.maxTiltDeg = worstTilt
+        s.slopeDeg = sampler.slope(x, z)
+        s.distanceToPadCenter = padDist
+        s.onPad = padDist <= mission.padRadius
+        s.siteQuality = siteQuality(sampler, x, z)
+        s.fuelFraction = body.engine.fuelFraction
+        s.usedHoverHold = body.engine.hoverHoldUsed
+        s.usedBellyCam = usedExternalCam
+        s.bodyContact = bodyContact
+        s.tippedOver = tippedOver
+        return s
+    }
+
+    private func evaluateLanding() {
+        let s = buildStats(bodyContact: false, tippedOver: false)
+        if gradeLanding(s) == .crash {
+            typealias T = LanderConfig.Touchdown
+            var causes: [String] = []
+            if s.maxVerticalSpeed > T.hardFactor * T.goodVSpeed { causes.append(String(format: "came down at %.1f m/s", s.maxVerticalSpeed)) }
+            if s.maxDriftSpeed > T.hardFactor * T.goodDrift { causes.append(String(format: "drifting %.1f m/s sideways", s.maxDriftSpeed)) }
+            if s.maxTiltDeg > T.hardFactor * T.goodTiltDeg { causes.append(String(format: "tilted %.0f°", s.maxTiltDeg)) }
+            beginCrash("Landing gear collapsed: " + (causes.isEmpty ? "impact beyond limits" : causes.joined(separator: ", ")))
+            return
+        }
+        phase = .landed
+        showDebrief(s)
+    }
+
+    private func beginCrash(_ reason: String) {
+        crashReason = reason
+        phase = .crashed
+        aftermathTime = 0
+        if cameraMode == .cockpit { cameraMode = .orbit }
+    }
+
+    private func finishCrash() {
+        guard phase == .crashed else { return }
+        showDebrief(buildStats(bodyContact: true, tippedOver: worstTilt > LanderConfig.tipOverDeg))
+    }
+
+    private func showDebrief(_ s: TouchdownStats) {
+        stats = s
+        score = scoreLanding(s, mission: mission)
+        if score?.grade == .crash, crashReason == nil { crashReason = "Crashed" }
+        phase = .debrief
+    }
+}
