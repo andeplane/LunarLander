@@ -34,6 +34,6 @@ for (const p of shapes) {
   parts.push(Buffer.from(new Uint32Array(p.index).buffer));
 }
 const out = Buffer.concat(parts);
-const path = 'native/Sources/QuietMoonMac/Resources/pebbles.bin';
+const path = 'native/Sources/QuietMoonAssets/GameData/pebbles.bin';
 writeFileSync(path, out);
 console.log(`${pebbles.length} stamps, ${shapes.length} prototypes, ${(out.length / 1e6).toFixed(2)} MB -> ${path}`);

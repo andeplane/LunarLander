@@ -208,6 +208,15 @@ public final class Renderer {
         beaconMesh = SimpleMesh.cylinder(device: device, segments: 12, topRadius: 0.5 / 0.9)
     }
 
+    /// Loads every game asset by file name (see QuietMoonAssets).
+    public func loadStandardAssets(_ url: (String) -> URL?, rocks: Bool = true, pebbles: Bool = true) {
+        loadTextures(stars: url("8k_stars_milky_way.jpg"), earth: url("2k_earth_daymap.jpg"))
+        loadDetailMaps(regolith: url("regolith-detail.bin"), stone: url("stone-detail.bin"))
+        loadLanderModel(url: url("apollo-lm.glb"))
+        if rocks { loadRocks(url: url("rocks.bin")) }
+        if pebbles { loadPebbles(url: url("pebbles.bin")) }
+    }
+
     /// Loads sky textures (equirectangular Milky Way, Earth day map).
     public func loadTextures(stars: URL?, earth: URL?) {
         let loader = MTKTextureLoader(device: device)
@@ -320,15 +329,37 @@ public final class Renderer {
     }
 
     private func encodeFrame(scene: SceneState, target: MTLTexture, groundHeight: Double) -> MTLCommandBuffer? {
-        let width = target.width, height = target.height
+        guard let cmd = commandQueue.makeCommandBuffer() else { return nil }
+        encode(scene: scene, views: [RenderView(camera: scene.camera, color: target, depth: nil)],
+               groundHeight: groundHeight, into: cmd)
+        return cmd
+    }
+
+    /// One view of a frame: its camera (position, orientation, optional fixed projection) and
+    /// the textures to fill. `depth` (single-sample, depth32Float) receives the resolved
+    /// reversed-Z scene depth when given, as headset compositors want for reprojection.
+    public struct RenderView {
+        public var camera: Camera
+        public var color: MTLTexture
+        public var depth: MTLTexture?
+        public init(camera: Camera, color: MTLTexture, depth: MTLTexture?) {
+            self.camera = camera; self.color = color; self.depth = depth
+        }
+    }
+
+    /// Encodes a whole frame into `cmd`: streaming, pebbles and shadow maps are updated once
+    /// from `scene.camera` (the head), then every view is drawn, bloomed and tone mapped.
+    /// The caller commits (and presents) the command buffer.
+    public func encode(scene: SceneState, views: [RenderView], groundHeight: Double, into cmd: MTLCommandBuffer) {
+        guard let first = views.first else { return }
+        let width = first.color.width, height = first.color.height
         terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: Double(height))
         ensureTargets(width: width, height: height)
-        if tonemapPipeline == nil || tonemapFormat != target.pixelFormat {
-            tonemapPipeline = try? makeTonemapPipeline(format: target.pixelFormat)
-            tonemapFormat = target.pixelFormat
+        if tonemapPipeline == nil || tonemapFormat != first.color.pixelFormat {
+            tonemapPipeline = try? makeTonemapPipeline(format: first.color.pixelFormat)
+            tonemapFormat = first.color.pixelFormat
         }
-        guard let cmd = commandQueue.makeCommandBuffer(), let tonemapPipeline else { return nil }
-        var frame = frameUniforms(scene: scene, aspect: Float(width) / Float(max(height, 1)))
+        guard let tonemapPipeline else { return }
 
         if let pebbles, drawPebbles {
             pebbles.update(camera: scene.camera, aspect: Double(width) / Double(max(height, 1)), viewportHeight: Double(height),
@@ -341,28 +372,33 @@ public final class Renderer {
             if let model = landerModel { casters += model.parts.map { ($0.mesh, base * model.mount) } }
             landerShadow = (lp, casters)
         }
-        var shadowFrame = shadows.update(cmd: cmd, cameraPosition: scene.camera.position, groundHeight: groundHeight,
+        let shadowFrame = shadows.update(cmd: cmd, cameraPosition: scene.camera.position, groundHeight: groundHeight,
                                          sun: lighting.sunDirection, planetRadius: lighting.planetRadius,
                                          terrain: terrain, lander: landerShadow)
-        encodeScene(cmd: cmd, scene: scene, frame: &frame, shadow: &shadowFrame)
 
-        encodeBloom(cmd: cmd)
+        for view in views {
+            var eyeScene = scene
+            eyeScene.camera = view.camera
+            var frame = frameUniforms(scene: eyeScene, aspect: Float(view.color.width) / Float(max(view.color.height, 1)))
+            // Shadow matrices are relative to the head camera: shift them to this eye
+            var eyeShadow = shadowFrame.shifted(by: (view.camera.position - scene.camera.position).float3)
+            encodeScene(cmd: cmd, scene: eyeScene, frame: &frame, shadow: &eyeShadow, depthOut: view.depth)
+            encodeBloom(cmd: cmd)
 
-        // Tone map into the drawable
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .dontCare
-        pass.colorAttachments[0].storeAction = .store
-        if let enc = cmd.makeRenderCommandEncoder(descriptor: pass) {
-            enc.setRenderPipelineState(tonemapPipeline)
-            enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 2)
-            enc.setFragmentTexture(hdrResolved, index: 0)
-            enc.setFragmentTexture(bloomLevels.first, index: 1)
-            enc.setFragmentSamplerState(sampler, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            enc.endEncoding()
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = view.color
+            pass.colorAttachments[0].loadAction = .dontCare
+            pass.colorAttachments[0].storeAction = .store
+            if let enc = cmd.makeRenderCommandEncoder(descriptor: pass) {
+                enc.setRenderPipelineState(tonemapPipeline)
+                enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 2)
+                enc.setFragmentTexture(hdrResolved, index: 0)
+                enc.setFragmentTexture(bloomLevels.first, index: 1)
+                enc.setFragmentSamplerState(sampler, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                enc.endEncoding()
+            }
         }
-        return cmd
     }
 
     /// Threshold + downsample chain, then tent upsample adding each level into the next larger one.
@@ -400,7 +436,8 @@ public final class Renderer {
         return device.makeSamplerState(descriptor: d)!
     }()
 
-    private func encodeScene(cmd: MTLCommandBuffer, scene: SceneState, frame: inout FrameUniforms, shadow: inout ShadowFrame) {
+    private func encodeScene(cmd: MTLCommandBuffer, scene: SceneState, frame: inout FrameUniforms, shadow: inout ShadowFrame,
+                             depthOut: MTLTexture? = nil) {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = hdrMSAA
         pass.colorAttachments[0].resolveTexture = hdrResolved
@@ -411,6 +448,12 @@ public final class Renderer {
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.clearDepth = 0
         pass.depthAttachment.storeAction = .dontCare
+        if let depthOut {
+            // Nearest sample wins under reversed Z
+            pass.depthAttachment.resolveTexture = depthOut
+            pass.depthAttachment.storeAction = .multisampleResolve
+            pass.depthAttachment.depthResolveFilter = .max
+        }
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
         var drawCalls = 0, triangles = 0
 

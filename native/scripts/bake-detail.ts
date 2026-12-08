@@ -22,7 +22,7 @@ for (const [name, map] of Object.entries(maps)) {
   head.writeUInt32LE(1, 4);
   head.writeUInt32LE(map.size, 8);
   const body = deflateRawSync(Buffer.from(map.data.buffer, map.data.byteOffset, map.data.byteLength), { level: 9 });
-  const path = `native/Sources/QuietMoonMac/Resources/${name}`;
+  const path = `native/Sources/QuietMoonAssets/GameData/${name}`;
   writeFileSync(path, Buffer.concat([head, body]));
   console.log(`${name}: ${map.size}² -> ${(body.length / 1e6).toFixed(2)} MB`);
 }

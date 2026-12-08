@@ -41,6 +41,6 @@ head.write('QMRK', 0, 'ascii');
 head.writeUInt32LE(1, 4);
 head.writeUInt32LE(entries, 8);
 const out = Buffer.concat([head, ...chunks]);
-const path = 'native/Sources/QuietMoonMac/Resources/rocks.bin';
+const path = 'native/Sources/QuietMoonAssets/GameData/rocks.bin';
 writeFileSync(path, out);
 console.log(`${entries} prototypes, ${triangles} triangles, ${(out.length / 1e6).toFixed(2)} MB -> ${path}`);

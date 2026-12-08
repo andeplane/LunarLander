@@ -1,6 +1,19 @@
 import simd
 
 public extension simd_float4x4 {
+    /// Reversed-Z, infinite-far projection for an off-axis frustum given by its half-angle
+    /// tangents (left and down negative), as headsets report them.
+    static func perspectiveReversedZ(tangents t: SIMD4<Float>, near: Float) -> simd_float4x4 {
+        let (l, r, d, u) = (t.x, t.y, t.z, t.w)   // tan(left) < 0, tan(right) > 0, tan(down) < 0, tan(up) > 0
+        let sx = 2 / (r - l), sy = 2 / (u - d)
+        return simd_float4x4(columns: (
+            SIMD4<Float>(sx, 0, 0, 0),
+            SIMD4<Float>(0, sy, 0, 0),
+            SIMD4<Float>((r + l) / (r - l), (u + d) / (u - d), 0, -1),
+            SIMD4<Float>(0, 0, near, 0)
+        ))
+    }
+
     /// Right-handed perspective with reversed Z (near → 1, far → 0) and an infinite far plane.
     static func perspectiveReversedZ(fovY: Float, aspect: Float, near: Float) -> simd_float4x4 {
         let y = 1 / tan(fovY * 0.5)
@@ -57,8 +70,11 @@ public struct Camera: Sendable {
         simd_float4x4(orientation.floatQuat.inverse)
     }
 
+    /// Fixed projection (e.g. a headset eye's asymmetric frustum); overrides fovYRadians when set.
+    public var projectionOverride: simd_float4x4?
+
     public func projection(aspect: Float) -> simd_float4x4 {
-        .perspectiveReversedZ(fovY: Float(fovYRadians), aspect: aspect, near: Float(near))
+        projectionOverride ?? .perspectiveReversedZ(fovY: Float(fovYRadians), aspect: aspect, near: Float(near))
     }
 
     public var forward: SIMD3<Double> { orientation.act([0, 0, -1]) }

@@ -10,6 +10,8 @@ let package = Package(
     products: [
         .library(name: "QuietMoonCore", targets: ["QuietMoonCore"]),
         .library(name: "QuietMoonRender", targets: ["QuietMoonRender"]),
+        .library(name: "QuietMoonAssets", targets: ["QuietMoonAssets"]),
+        .library(name: "QuietMoonVision", targets: ["QuietMoonVision"]),
         .executable(name: "QuietMoonMac", targets: ["QuietMoonMac"]),
     ],
     targets: [
@@ -17,11 +19,18 @@ let package = Package(
         .target(name: "QuietMoonCore"),
         // Metal renderer shared by the macOS and (later) visionOS hosts.
         .target(name: "QuietMoonRender", dependencies: ["QuietMoonCore"]),
+        // Textures, baked meshes and maps shared by every host.
+        .target(name: "QuietMoonAssets", resources: [.copy("GameData")]),
         // macOS host app.
         .executableTarget(
             name: "QuietMoonMac",
-            dependencies: ["QuietMoonCore", "QuietMoonRender"],
-            resources: [.copy("Resources")]
+            dependencies: ["QuietMoonCore", "QuietMoonRender", "QuietMoonAssets"]
+        ),
+        // visionOS host (Compositor Services, full immersion); empty on other platforms.
+        // The app shell that embeds it lives in Vision/ (an Xcode project).
+        .target(
+            name: "QuietMoonVision",
+            dependencies: ["QuietMoonCore", "QuietMoonRender", "QuietMoonAssets"]
         ),
         .testTarget(
             name: "QuietMoonCoreTests",
