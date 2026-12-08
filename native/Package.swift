@@ -20,7 +20,7 @@ let package = Package(
         // Metal renderer shared by the macOS and (later) visionOS hosts.
         .target(name: "QuietMoonRender", dependencies: ["QuietMoonCore"]),
         // Textures, baked meshes and maps shared by every host.
-        .target(name: "QuietMoonAssets", resources: [.copy("Resources")]),
+        .target(name: "QuietMoonAssets", resources: [.copy("GameData")]),
         // macOS host app.
         .executableTarget(
             name: "QuietMoonMac",
