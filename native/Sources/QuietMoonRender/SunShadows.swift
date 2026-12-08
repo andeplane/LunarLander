@@ -47,6 +47,10 @@ final class SunShadows {
     let maps: [MTLTexture]
     let movingMap: MTLTexture
     private let pipeline: MTLRenderPipelineState
+    private let rockPipeline: MTLRenderPipelineState
+    var rockLibrary: RockLibrary?
+    /// Cascades that also draw rocks (the far one leaves them out, as in the web game).
+    let rockCascades = 2
     private let depthState: MTLDepthStencilState
     let compareSampler: MTLSamplerState
     private(set) var movingActive = false
@@ -66,6 +70,8 @@ final class SunShadows {
         pd.fragmentFunction = nil
         pd.depthAttachmentPixelFormat = .depth32Float
         pipeline = try device.makeRenderPipelineState(descriptor: pd)
+        pd.vertexFunction = library.makeFunction(name: "rock_shadow_vertex")
+        rockPipeline = try device.makeRenderPipelineState(descriptor: pd)
         let dd = MTLDepthStencilDescriptor()
         dd.depthCompareFunction = .lessEqual
         dd.isDepthWriteEnabled = true
@@ -161,6 +167,25 @@ final class SunShadows {
                     enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: chunk.indexCount, indexType: .uint32,
                                               indexBuffer: chunk.indexBuffer, indexBufferOffset: 0)
+                }
+                if let rocks = rockLibrary, i < rockCascades {
+                    enc.setRenderPipelineState(rockPipeline)
+                    enc.setVertexBuffer(rocks.positions, offset: 0, index: 0)
+                    for chunk in terrain.chunks.values {
+                        guard let instances = chunk.rocks else { continue }
+                        let center = SIMD3<Double>(Double(chunk.key.x) * cw, 0, Double(chunk.key.z) * cd)
+                        if abs(center.x - focus.x) > reach || abs(center.z - focus.z) > reach { continue }
+                        var draw = DrawUniforms(model: simd_float4x4(translation: (center - cam).float3), color: .zero, emissive: .zero, flags: .zero)
+                        enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+                        for group in chunk.rockGroups {
+                            guard let mesh = rocks.entry(tier: group.tier, shape: group.shape) else { continue }
+                            enc.setVertexBufferOffset(mesh.vertexOffset, index: 0)
+                            enc.setVertexBuffer(instances, offset: group.start * MemoryLayout<RockInstanceGPU>.stride, index: 5)
+                            enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
+                                                      indexBuffer: rocks.indices, indexBufferOffset: mesh.indexOffset,
+                                                      instanceCount: group.count)
+                        }
+                    }
                 }
             }
             cascades[i].rendered = true

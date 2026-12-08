@@ -26,6 +26,8 @@ struct LaunchOptions {
     var snapshotTimes: [Double] = []
     var snapshotDir = "/tmp"
     var quitAfter = 0.0
+    var sunElevationDeg: Double?
+    var noRocks = false
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -44,6 +46,8 @@ struct LaunchOptions {
                 }
             case "--snapshot": i += 1; o.snapshotTimes = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
             case "--snapshot-dir": i += 1; o.snapshotDir = args[safe: i] ?? "/tmp"
+            case "--sun-elevation": i += 1; o.sunElevationDeg = Double(args[safe: i] ?? "")
+            case "--no-rocks": o.noRocks = true
             case "--quit-after": i += 1; o.quitAfter = Double(args[safe: i] ?? "") ?? 0
             default: break
             }

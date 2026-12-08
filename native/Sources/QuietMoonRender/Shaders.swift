@@ -186,6 +186,63 @@ fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& 
     return float4(shadeRegolith(f, albedo, n, v, sunVis), 1.0);
 }
 
+// --- Rocks (instanced prototypes, MoonMaterial rock variant) ---
+constant float3 MOON_ROCK_COLOR = float3(0.108, 0.100, 0.090);
+
+struct RockInstance {
+    float4x4 model;         // chunk-local transform of a unit-footprint prototype
+    float4 color;           // rgb tint
+};
+
+struct RockVSOut {
+    float4 position [[position]];
+    float3 rel;
+    float3 viewRel;
+    float3 normal;
+    float3 tint;
+};
+
+vertex RockVSOut rock_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                             const device packed_float3* positions [[buffer(0)]],
+                             const device packed_float3* normals [[buffer(1)]],
+                             constant FrameUniforms& f [[buffer(2)]],
+                             constant DrawUniforms& d [[buffer(3)]],
+                             const device RockInstance* rocks [[buffer(5)]]) {
+    RockInstance r = rocks[iid];
+    float4x4 m = d.model * r.model;
+    float3 c0 = m[0].xyz, c1 = m[1].xyz, c2 = m[2].xyz;
+    // Cofactor matrix = inverse transpose up to scale: keeps normals right under non-uniform scale
+    float3x3 cof = float3x3(cross(c1, c2), cross(c2, c0), cross(c0, c1));
+    RockVSOut o;
+    float3 rel = (m * float4(float3(positions[vid]), 1.0)).xyz;
+    o.rel = rel;
+    o.normal = normalize(cof * float3(normals[vid]));
+    o.tint = r.color.rgb;
+    o.position = curvedClip(f, rel, d.flags.x, o.viewRel);
+    return o;
+}
+
+vertex float4 rock_shadow_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                 const device packed_float3* positions [[buffer(0)]],
+                                 constant ShadowPassUniforms& s [[buffer(2)]],
+                                 constant DrawUniforms& d [[buffer(3)]],
+                                 const device RockInstance* rocks [[buffer(5)]]) {
+    float3 p = (d.model * (rocks[iid].model * float4(float3(positions[vid]), 1.0))).xyz;
+    float2 fc = p.xz - s.warp.xy;
+    p.y -= dot(fc, fc) * s.warp.z;
+    return s.lightViewProj * float4(p, 1.0);
+}
+
+fragment float4 rock_fragment(RockVSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS) {
+    float3 n = normalize(in.normal);
+    // Bare rock (average detail-map cavity) with dust settled on faces that point up
+    float3 bare = MOON_ROCK_COLOR * 0.88;
+    float3 albedo = mix(bare, MOON_SOIL_COLOR, smoothstep(0.6, 0.97, n.y) * 0.6) * in.tint;
+    float3 v = normalize(-in.viewRel);
+    float sunVis = dot(n, f.sunDir.xyz) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
+    return float4(shadeRegolith(f, albedo, n, v, sunVis), 1.0);
+}
+
 fragment float4 mesh_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]],
                               constant DrawUniforms& d [[buffer(3)]], SHADOW_ARGS) {
     if (d.flags.y > 0.5) {

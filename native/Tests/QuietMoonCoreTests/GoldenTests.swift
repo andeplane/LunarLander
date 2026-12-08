@@ -137,12 +137,40 @@ final class GoldenTests: XCTestCase {
         XCTAssertEqual(cx, p["centerX"] as! Double, accuracy: 1e-9)
         XCTAssertEqual(cz, p["centerZ"] as! Double, accuracy: 1e-9)
         guard let expected = p["pad"] as? [String: Any] else { return }
+        let rocks = RockPlacer(terrainSeed: 0).rocksInArea(chunkWidth: 400, chunkDepth: 400, minX: cx - 400, maxX: cx + 400,
+                                                          minZ: cz - 400, maxZ: cz + 400)
+        XCTAssertEqual(rocks.count, p["rockCount"] as! Int)
+        XCTAssertEqual(rocks.filter { $0.diameter >= 1 }.count, p["blockingRocks"] as! Int)
         var rng = Alea(strings: ["lander-pad", jsNumberString(m.seed)])
         let pad = findLandingPad(sampler: TerrainHeightSampler(), centerX: cx, centerZ: cz, searchRadius: 350,
-                                 padRadius: m.padRadius, maxSlopeDeg: 6, maxHeightSpread: 2.5, rng: &rng)
+                                 padRadius: m.padRadius, maxSlopeDeg: 6, maxHeightSpread: 2.5, rocks: rocks, rng: &rng)
         XCTAssertNotNil(pad)
         XCTAssertEqual(pad!.x, expected["x"] as! Double, accuracy: 1e-6)
         XCTAssertEqual(pad!.z, expected["z"] as! Double, accuracy: 1e-6)
+    }
+    func testRockPlacement() {
+        let sampler = TerrainHeightSampler()
+        let placer = RockPlacer(terrainSeed: 0)
+        for case let e as [String: Any] in g["rocks"] as! [Any] {
+            let gx = e["gridX"] as! Int, gz = e["gridZ"] as! Int, lod = e["lod"] as! Int
+            let posX = Double(gx) * 400, posZ = Double(gz) * 400
+            let rocks = placer.place(gridX: gx, gridZ: gz, width: 400, depth: 400, lod: lod) { x, z in
+                sampler.height(posX + x, posZ + z)
+            }
+            XCTAssertEqual(rocks.count, e["count"] as! Int, "rock count of chunk \(gx),\(gz) lod \(lod)")
+            // The web groups rocks by (tier, shape), keeping placement order within a group
+            let grouped = rocks.enumerated().sorted {
+                ($0.element.meshTier, $0.element.shape, $0.offset) < ($1.element.meshTier, $1.element.shape, $1.offset)
+            }.map(\.element)
+            for (i, exp) in (e["first"] as! [[Double]]).enumerated() where i < grouped.count {
+                let r = grouped[i]
+                XCTAssertEqual(r.meshTier, Int(exp[0]), "tier of rock \(i)")
+                XCTAssertEqual(r.shape, Int(exp[1]), "shape of rock \(i)")
+                for k in 0..<16 { XCTAssertEqual(Double(r.matrix[k]), exp[2 + k], accuracy: 1e-4, "matrix[\(k)] of rock \(i)") }
+                XCTAssertEqual(Double(r.color.x), exp[18], accuracy: 1e-5)
+                XCTAssertEqual(Double(r.color.z), exp[20], accuracy: 1e-5)
+            }
+        }
     }
 }
 

@@ -41,10 +41,10 @@ public struct SceneState {
 }
 
 public struct Lighting {
-    public var sunAzimuth = Double.pi * 0.25
+    public var sunAzimuth = Double.pi * 0.3
     public var sunElevation = Double.pi * 0.35
-    public var earthAzimuth = Double.pi * 1.2
-    public var earthElevation = Double.pi * 0.3
+    public var earthAzimuth = Double.pi * 1.15
+    public var earthElevation = Double.pi * 0.25
     public var sunIntensity = 3.0
     public var earthshineMultiplier = 0.15
     public var ambientFill = 0.08
@@ -82,6 +82,10 @@ public final class Renderer {
     public let depthFormat: MTLPixelFormat = .depth32Float
 
     private let terrainPipeline: MTLRenderPipelineState
+    private let rockPipeline: MTLRenderPipelineState
+    private var rockLibrary: RockLibrary?
+    /// Draw the boulder fields (when the prototype library is loaded).
+    public var drawRocks = true
     private let meshPipeline: MTLRenderPipelineState
     private let transparentPipeline: MTLRenderPipelineState
     private let skyPipeline: MTLRenderPipelineState
@@ -141,6 +145,7 @@ public final class Renderer {
         }
         terrainPipeline = try pipeline("mesh_vertex", "terrain_fragment")
         meshPipeline = try pipeline("mesh_vertex", "mesh_fragment")
+        rockPipeline = try pipeline("rock_vertex", "rock_fragment")
         transparentPipeline = try pipeline("mesh_vertex", "mesh_fragment", blend: true)
         skyPipeline = try pipeline("fullscreen_vertex", "sky_fragment")
 
@@ -187,6 +192,17 @@ public final class Renderer {
                                                     .textureStorageMode: MTLStorageMode.private.rawValue]
         if let stars { starsTexture = try? loader.newTexture(URL: stars, options: opts) }
         if let earth { earthTexture = try? loader.newTexture(URL: earth, options: opts) }
+    }
+
+    /// Loads the baked rock prototypes and starts placing rocks on terrain chunks.
+    public func loadRocks(url: URL?) {
+        guard let url, let library = RockLibrary(device: device, url: url) else {
+            print("rocks: prototype library not found, drawing no rocks")
+            return
+        }
+        rockLibrary = library
+        shadows.rockLibrary = library
+        terrain.rockPlacer = RockPlacer(terrainSeed: terrain.config.seed, librarySize: library.librarySize)
     }
 
     private func ensureTargets(width: Int, height: Int) {
@@ -384,6 +400,33 @@ public final class Renderer {
                                       indexBuffer: chunk.indexBuffer, indexBufferOffset: 0)
             drawCalls += 1
             triangles += chunk.indexCount / 3
+        }
+
+        // Rocks: one instanced draw per (chunk, prototype)
+        if let rocks = rockLibrary, drawRocks {
+            enc.setRenderPipelineState(rockPipeline)
+            enc.setVertexBuffer(rocks.positions, offset: 0, index: 0)
+            enc.setVertexBuffer(rocks.normals, offset: 0, index: 1)
+            for chunk in terrain.chunks.values {
+                guard let instances = chunk.rocks else { continue }
+                let center = SIMD3<Double>(Double(chunk.key.x) * cw, 0, Double(chunk.key.z) * terrain.config.chunkDepth)
+                let rel = (center - cam.position).float3
+                if !chunkVisible(rel: rel, halfSize: Float(cw / 2) + 8, minY: chunk.minHeight - 4, maxY: chunk.maxHeight + 14,
+                                 viewProj: viewProj, planetRadius: Float(lighting.planetRadius)) { continue }
+                var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero, flags: [1, 0, 0, 0])
+                enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+                for group in chunk.rockGroups {
+                    guard let mesh = rocks.entry(tier: group.tier, shape: group.shape) else { continue }
+                    enc.setVertexBufferOffset(mesh.vertexOffset, index: 0)
+                    enc.setVertexBufferOffset(mesh.vertexOffset, index: 1)
+                    enc.setVertexBuffer(instances, offset: group.start * MemoryLayout<RockInstanceGPU>.stride, index: 5)
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
+                                              indexBuffer: rocks.indices, indexBufferOffset: mesh.indexOffset,
+                                              instanceCount: group.count)
+                    drawCalls += 1
+                    triangles += mesh.indexCount / 3 * group.count
+                }
+            }
         }
 
         // Lander

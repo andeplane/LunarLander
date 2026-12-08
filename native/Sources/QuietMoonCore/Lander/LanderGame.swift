@@ -67,12 +67,16 @@ public final class LanderGame {
         missionIndex = index
         mission = missionParams(index: index)
         var (cx, cz, rng) = Self.landingArea(for: mission)
+        // Pad search with rock exclusion (ADR-0004 §1)
+        let rocks = RockPlacer(terrainSeed: sampler.config.seed).rocksInArea(
+            chunkWidth: sampler.config.chunkWidth, chunkDepth: sampler.config.chunkDepth,
+            minX: cx - 400, maxX: cx + 400, minZ: cz - 400, maxZ: cz + 400)
         var found: PadSite?
         for relax in [1.0, 1.5, 2.5] {
             var padRng = Alea(strings: ["lander-pad", jsNumberString(mission.seed)])
             found = findLandingPad(sampler: sampler, centerX: cx, centerZ: cz, searchRadius: 350,
                                    padRadius: mission.padRadius, maxSlopeDeg: 6 * relax,
-                                   maxHeightSpread: 2.5 * relax, rng: &padRng)
+                                   maxHeightSpread: 2.5 * relax, rocks: rocks, rng: &padRng)
             if found != nil { break }
         }
         pad = found ?? PadSite(x: cx, z: cz, y: sampler.height(cx, cz), maxSlopeDeg: 0, heightSpread: 0, quality: 0)
