@@ -10,16 +10,8 @@ struct HUDView: View {
 
     var body: some View {
         ZStack {
-            if d.explore { exploreOverlay }
-            if d.driving { roverOverlay }
-            if !d.explore && !d.driving && (d.phase == .flying || d.phase == .landed || d.phase == .crashed) {
-                instruments
-            }
-            if !d.explore && !d.driving && d.phase == .briefing { briefing }
-            if !d.explore && !d.driving && d.phase == .crashed, let reason = d.crashReason {
-                banner(reason, color: .red)
-            }
-            if !d.explore && !d.driving && d.phase == .debrief { debrief }
+            if !d.hideGameHUD { gameHUD }
+            if d.showFPS {
             VStack {
                 HStack {
                     Spacer()
@@ -32,8 +24,22 @@ struct HUDView: View {
                 }
                 Spacer()
             }
+            }
         }
         .foregroundColor(.white)
+    }
+
+    @ViewBuilder private var gameHUD: some View {
+            if d.explore { exploreOverlay }
+            if d.driving { roverOverlay }
+            if !d.explore && !d.driving && (d.phase == .flying || d.phase == .landed || d.phase == .crashed) {
+                instruments
+            }
+            if !d.explore && !d.driving && d.phase == .briefing { briefing }
+            if !d.explore && !d.driving && d.phase == .crashed, let reason = d.crashReason {
+                banner(reason, color: .red)
+            }
+            if !d.explore && !d.driving && d.phase == .debrief { debrief }
     }
 
     private var exploreOverlay: some View {
@@ -50,10 +56,6 @@ struct HUDView: View {
                 Spacer()
             }
             Spacer()
-            Text("W A S D fly · Q / E down / up · Shift boost · drag to look · scroll speed · Tab lander")
-                .font(.system(size: 11))
-                .foregroundColor(.white.opacity(0.6))
-                .padding(.bottom, 10)
         }
         .padding(12)
     }
@@ -76,10 +78,6 @@ struct HUDView: View {
                 Spacer()
             }
             Spacer()
-            Text("W / S drive · A / D steer · Space brake · C \(d.roverCab ? "chase view" : "driver's seat") · R recover · drag to orbit · V lander · Tab explore")
-                .font(.system(size: 11))
-                .foregroundColor(.white.opacity(0.6))
-                .padding(.bottom, 10)
         }
         .padding(12)
     }
@@ -175,6 +173,7 @@ struct HUDView: View {
                 .opacity(0.8)
             Divider().background(Color.white.opacity(0.3))
             controlsHelp
+            Text("? for all controls  ·  Esc menu").font(.system(size: 12)).opacity(0.6)
             Text(d.terrainReady ? "Press Return to begin descent" : "Preparing terrain…")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundColor(d.terrainReady ? .green : .orange)
@@ -185,7 +184,7 @@ struct HUDView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text("W/S A/D  tilt (release to level)    Q/E  yaw")
             Text("↑/↓  throttle    Space  full thrust    X  cut")
-            Text("H  hover hold    C  camera    R  restart    M  mute")
+            Text("H  hover hold    V  glance down    C  camera    R  restart")
         }
         .font(.system(size: 13, design: .monospaced))
         .opacity(0.85)

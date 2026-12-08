@@ -1,0 +1,420 @@
+// Main menu, pause menu, settings, mode intros, controls panel and first-run
+// tips: the macOS counterpart of the web game's MenuMode, GameMenu,
+// PlayerSettings and the mode briefing screens.
+
+import AppKit
+import QuietMoonCore
+import SwiftUI
+
+enum PlayMode: String, CaseIterable {
+    case explore, lander, rover
+
+    var title: String {
+        switch self {
+        case .explore: return "Explore"
+        case .lander: return "Fly the Lander"
+        case .rover: return "Drive the Rover"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .explore: return "Free flight over the lunar surface"
+        case .lander: return "Land on the Moon, from inside the cockpit"
+        case .rover: return "Cross the lunar surface in the Apollo LRV"
+        }
+    }
+
+    /// Key, action rows for the controls panel and the mode intro.
+    var controls: [(String, String)] {
+        switch self {
+        case .explore:
+            return [("Click", "Capture the mouse for look"), ("Mouse", "Look around"), ("← → ↑ ↓", "Turn and tilt the head"),
+                    ("W / S", "Fly forward / back"), ("A / D", "Strafe left / right"), ("E / Q", "Up / down"),
+                    ("Shift", "Speed boost"), ("Scroll", "Adjust speed"), ("?", "Show or hide controls"),
+                    ("Esc", "Release the mouse and pause")]
+        case .lander:
+            return [("W / S", "Tilt forward / back"), ("A / D", "Tilt left / right"), ("Q / E", "Yaw"),
+                    ("↑ / ↓", "Throttle up / down (tap for 5%)"), ("Space", "Full thrust"), ("X", "Cut the engine"),
+                    ("H", "Hover hold"), ("V (hold)", "Glance down at the instruments"), ("C", "Cockpit, belly or chase camera"),
+                    ("Drag / scroll", "Orbit and zoom the chase camera"), ("Return", "Begin descent / next mission"),
+                    ("R", "Restart"), ("M", "Mute"), ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
+        case .rover:
+            return [("W / S", "Drive / reverse"), ("A / D", "Steer"), ("Space", "Brake"),
+                    ("C", "Driver's seat or chase camera"), ("Drag", "Orbit the chase camera"),
+                    ("Mouse", "Look around from the driver's seat"), ("R", "Recover onto the wheels"),
+                    ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
+        }
+    }
+
+    /// Shown one after another the first time the mode starts.
+    var tips: [String] {
+        switch self {
+        case .explore:
+            return ["The mouse now steers your view. W A S D fly, E and Q climb and descend.",
+                    "Hold Shift to boost and scroll to change speed. The arrow keys turn your head.",
+                    "Press ? any time for the controls, Esc for the menu."]
+        case .lander:
+            return ["Throttle with ↑ and ↓. The white tick on the throttle bar is the hover setting.",
+                    "Touch down below 2 m/s, upright and inside the pad ring for a good score.",
+                    "H holds a hover, hold V to glance at the instruments, C changes the camera."]
+        case .rover:
+            return ["W drives, A and D steer, Space brakes.",
+                    "Press C to sit in the driver's seat. Drag to swing the chase camera round.",
+                    "Stuck or upside down? R puts the rover back on its wheels."]
+        }
+    }
+}
+
+/// Saved player preferences (web PlayerSettings, plus Mac-only options).
+struct PlayerSettings: Codable, Equatable {
+    var drawRocks = true
+    var drawPebbles = true
+    var renderScale = 1.0
+    var sunElevationDeg = 25.0
+    var showFPS = false
+    var mouseSensitivity = 1.0
+    var invertY = false
+    var cockpitLook = true
+    var showTips = true
+
+    private static let key = "quietmoon.settings"
+    static func load() -> PlayerSettings {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let s = try? JSONDecoder().decode(PlayerSettings.self, from: data) else { return PlayerSettings() }
+        return s
+    }
+    func save() {
+        if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+}
+
+final class FrontEndModel: ObservableObject {
+    enum Screen { case menu, playing, paused, settings }
+    @Published var screen: Screen = .menu
+    /// Where Back from settings goes.
+    @Published var settingsReturn: Screen = .menu
+    @Published var mode: PlayMode = .lander
+    /// The mode's start panel (explore and rover; the lander has its own briefing).
+    @Published var intro = false
+    @Published var showControls = false
+    @Published var tip: String?
+    @Published var settings = PlayerSettings.load() {
+        didSet { if settings != oldValue { settings.save() } }
+    }
+    @Published var muted = false
+
+    var blocksGame: Bool { screen != .playing || intro }
+
+    // Actions, set by GameController
+    var start: (PlayMode) -> Void = { _ in }
+    var beginMode: () -> Void = {}
+    var resume: () -> Void = {}
+    var mainMenu: () -> Void = {}
+    var toggleMute: () -> Void = {}
+    var quit: () -> Void = { NSApp.terminate(nil) }
+
+    // First-run tips
+    private var tipQueue: [String] = []
+    private var tipUntil = 0.0
+
+    static func tipsSeenKey(_ mode: PlayMode) -> String { "quietmoon.tipsSeen.\(mode.rawValue)" }
+
+    func queueTips(for mode: PlayMode) {
+        guard settings.showTips, !UserDefaults.standard.bool(forKey: Self.tipsSeenKey(mode)) else { return }
+        UserDefaults.standard.set(true, forKey: Self.tipsSeenKey(mode))
+        tipQueue = mode.tips
+        tipUntil = 0
+    }
+
+    func resetTips() {
+        for m in PlayMode.allCases { UserDefaults.standard.removeObject(forKey: Self.tipsSeenKey(m)) }
+    }
+
+    /// Advances the tip line; called every frame with the run time.
+    func updateTips(time: Double) {
+        if blocksGame { return }
+        if time >= tipUntil {
+            if tipQueue.isEmpty {
+                if tip != nil { tip = nil }
+            } else {
+                tip = tipQueue.removeFirst()
+                tipUntil = time + 6
+            }
+        }
+    }
+
+    func clearTips() {
+        tipQueue.removeAll()
+        tip = nil
+    }
+}
+
+// MARK: Views
+
+private let accent = Color(red: 0.55, green: 0.78, blue: 1.0)
+
+/// Menus and screens that take clicks. Shown only while a menu is up.
+struct FrontEndView: View {
+    @ObservedObject var model: FrontEndModel
+
+    var body: some View {
+        ZStack {
+            switch model.screen {
+            case .menu: mainMenu
+            case .paused: pauseMenu
+            case .settings: SettingsView(model: model)
+            case .playing:
+                if model.intro { intro(model.mode) }
+            }
+        }
+    }
+
+    private var mainMenu: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            Text("QUIET MOON").font(.system(size: 64, weight: .thin)).tracking(18).foregroundColor(.white)
+            Text("Explore a procedural Moon").font(.system(size: 16)).foregroundColor(.white.opacity(0.65)).padding(.top, 6)
+            VStack(spacing: 10) {
+                ForEach(Array([PlayMode.explore, .lander].enumerated()), id: \.offset) { i, mode in
+                    menuButton(mode.title, mode.subtitle, key: "\(i + 1)") { model.start(mode) }
+                }
+                menuButton("Orbital descent", "Deorbit the lunar module and fly it to touchdown", key: "", enabled: false,
+                           badge: "COMING SOON") {}
+                menuButton(PlayMode.rover.title, PlayMode.rover.subtitle, key: "3") { model.start(.rover) }
+            }
+            .padding(.top, 36)
+            HStack(spacing: 24) {
+                Button("Settings") { model.settingsReturn = .menu; model.screen = .settings }
+                Button("Quit") { model.quit() }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundColor(.white.opacity(0.7))
+            .padding(.top, 22)
+            Spacer()
+            Text("Choose with the mouse or press 1-3")
+                .font(.system(size: 12)).foregroundColor(.white.opacity(0.45)).padding(.bottom, 18)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LinearGradient(colors: [.black.opacity(0.55), .black.opacity(0.15), .black.opacity(0.55)],
+                                   startPoint: .top, endPoint: .bottom))
+    }
+
+    private func menuButton(_ title: String, _ subtitle: String, key: String, enabled: Bool = true, badge: String? = nil,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Text(key).font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .frame(width: 22, height: 22)
+                    .background(Color.white.opacity(key.isEmpty ? 0 : 0.12)).cornerRadius(4)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(title).font(.system(size: 19, weight: .semibold))
+                        if let badge {
+                            Text(badge).font(.system(size: 9, weight: .bold)).tracking(1)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.white.opacity(0.15)).cornerRadius(3)
+                        }
+                    }
+                    Text(subtitle).font(.system(size: 13)).opacity(0.65)
+                }
+                Spacer()
+            }
+            .foregroundColor(.white.opacity(enabled ? 1 : 0.4))
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .frame(width: 440)
+            .background(Color.black.opacity(0.45))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.18)))
+            .cornerRadius(8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
+    private var pauseMenu: some View {
+        dialog {
+            Text("Paused").font(.system(size: 30, weight: .semibold))
+            VStack(spacing: 10) {
+                wideButton("Continue", primary: true) { model.resume() }
+                wideButton("Controls") { model.showControls = true; model.resume() }
+                wideButton("Settings") { model.settingsReturn = .paused; model.screen = .settings }
+                wideButton("Main menu") { model.mainMenu() }
+            }
+            Text("Esc to continue").font(.system(size: 12)).opacity(0.5)
+        }
+    }
+
+    private func intro(_ mode: PlayMode) -> some View {
+        dialog {
+            Text(mode == .explore ? "FREE FLIGHT" : "APOLLO LUNAR ROVING VEHICLE")
+                .font(.system(size: 12, weight: .semibold)).tracking(3).foregroundColor(accent)
+            Text(mode == .explore ? "EXPLORE" : "DRIVE THE ROVER").font(.system(size: 34, weight: .bold)).tracking(4)
+            Text(mode == .explore ? "Fly anywhere. The Moon goes on forever." : "Take the LRV out across the regolith.")
+                .opacity(0.8)
+            ControlsGrid(rows: mode.controls).padding(.vertical, 6)
+            wideButton(mode == .explore ? "START FLYING" : "START DRIVING", primary: true) { model.beginMode() }
+            Text("Return to start").font(.system(size: 12)).opacity(0.5)
+        }
+    }
+}
+
+struct ControlsGrid: View {
+    let rows: [(String, String)]
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                GridRow {
+                    Text(row.0).font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Color.white.opacity(0.12)).cornerRadius(4)
+                        .gridColumnAlignment(.trailing)
+                    Text(row.1).font(.system(size: 13)).opacity(0.85)
+                }
+            }
+        }
+    }
+}
+
+private func dialog<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    VStack(spacing: 14, content: content)
+        .foregroundColor(.white)
+        .padding(30)
+        .frame(minWidth: 380)
+        .background(Color.black.opacity(0.78))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.15)))
+        .cornerRadius(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(0.25))
+}
+
+private func wideButton(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Text(title).font(.system(size: 15, weight: .semibold)).tracking(primary ? 2 : 0)
+            .frame(width: 260).padding(.vertical, 10)
+            .background(primary ? accent.opacity(0.85) : Color.white.opacity(0.1))
+            .foregroundColor(primary ? .black : .white)
+            .cornerRadius(7)
+            .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: FrontEndModel
+    @State private var tab = "Video"
+
+    var body: some View {
+        dialog {
+            Text("Settings").font(.system(size: 28, weight: .semibold))
+            Picker("", selection: $tab) {
+                ForEach(["Video", "Audio", "Controls", "General"], id: \.self) { Text($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 400)
+            VStack(alignment: .leading, spacing: 14) {
+                switch tab {
+                case "Video": video
+                case "Audio": audio
+                case "Controls": controls
+                default: general
+                }
+            }
+            .frame(width: 420, alignment: .leading)
+            .frame(minHeight: 230, alignment: .top)
+            wideButton("Back", primary: true) { model.screen = model.settingsReturn }
+        }
+    }
+
+    @ViewBuilder private var video: some View {
+        row("Boulders", "Rocks and boulder fields across the surface.") { Toggle("", isOn: $model.settings.drawRocks).labelsHidden() }
+        row("Pebbles", "Raised stones and chips close to the camera.") { Toggle("", isOn: $model.settings.drawPebbles).labelsHidden() }
+        row("Render scale", "Lower the 3D resolution for smoother play.") {
+            Picker("", selection: $model.settings.renderScale) {
+                Text("50%").tag(0.5); Text("75%").tag(0.75); Text("100%").tag(1.0)
+            }.labelsHidden().frame(width: 110)
+        }
+        row("Sun height", String(format: "%.0f° above the horizon. Low sun gives long Apollo-style shadows.", model.settings.sunElevationDeg)) {
+            Slider(value: $model.settings.sunElevationDeg, in: 5...75).frame(width: 140)
+        }
+        row("Frame rate counter", "Show fps and triangle counts in the corner.") { Toggle("", isOn: $model.settings.showFPS).labelsHidden() }
+    }
+
+    @ViewBuilder private var audio: some View {
+        row("Mute sound", "Applies to lander engines, thrusters and impacts. M toggles it in flight.") {
+            Toggle("", isOn: Binding(get: { model.muted }, set: { if $0 != model.muted { model.toggleMute() } })).labelsHidden()
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
+        row("Mouse sensitivity", String(format: "%.1f×", model.settings.mouseSensitivity)) {
+            Slider(value: $model.settings.mouseSensitivity, in: 0.3...3).frame(width: 140)
+        }
+        row("Invert vertical look", "Move the mouse up to look down.") { Toggle("", isOn: $model.settings.invertY).labelsHidden() }
+        row("Cockpit mouse look", "Move the mouse to look around from the rover seat.") { Toggle("", isOn: $model.settings.cockpitLook).labelsHidden() }
+        Text("Press ? in any mode to see its keys.").font(.system(size: 12)).opacity(0.6)
+    }
+
+    @ViewBuilder private var general: some View {
+        row("Tips", "Short hints the first time each mode starts.") { Toggle("", isOn: $model.settings.showTips).labelsHidden() }
+        row("Show tips again", "Replay the first-run hints in every mode.") {
+            Button("Reset") { model.resetTips() }
+        }
+    }
+
+    private func row<Control: View>(_ title: String, _ detail: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 14, weight: .medium))
+                Text(detail).font(.system(size: 11)).opacity(0.6).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 16)
+            control()
+        }
+    }
+}
+
+/// Controls panel (?) and tip line; drawn without hit testing over the game.
+struct HelpOverlay: View {
+    @ObservedObject var model: FrontEndModel
+
+    var body: some View {
+        ZStack {
+            if model.screen == .playing && !model.intro {
+                if model.showControls {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("\(model.mode.title.uppercased()) · CONTROLS").font(.system(size: 12, weight: .semibold)).tracking(2)
+                            .foregroundColor(accent)
+                        ControlsGrid(rows: model.mode.controls)
+                        Text("? hides this").font(.system(size: 11)).opacity(0.5)
+                    }
+                    .foregroundColor(.white)
+                    .padding(18)
+                    .background(Color.black.opacity(0.7))
+                    .cornerRadius(10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .padding(.trailing, 20)
+                }
+                VStack {
+                    Spacer()
+                    if let tip = model.tip {
+                        Text(tip)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18).padding(.vertical, 10)
+                            .background(Color.black.opacity(0.65))
+                            .cornerRadius(20)
+                            .transition(.opacity)
+                    }
+                    if !model.showControls {
+                        Text("?  controls    Esc  menu").font(.system(size: 11)).foregroundColor(.white.opacity(0.45))
+                    }
+                }
+                .padding(.bottom, 44)
+                .animation(.easeInOut(duration: 0.3), value: model.tip)
+            }
+        }
+    }
+}
