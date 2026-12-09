@@ -276,7 +276,7 @@ public enum WellMeshes {
 
     /// Static props: camp, graves, tally wall, listening post, cable, the alcove slab, the
     /// winch and the crew rover. Relative to the site origin.
-    public static func props(site: WellSite, crewRover: SIMD3<Double>, crewRoverYaw: Double, winch: SIMD3<Double>,
+    public static func props(site: WellSite, winch: SIMD3<Double>,
                              ground: (Double, Double) -> Double) -> WellMesh {
         var m = WellMesh()
         func rel(_ p: SIMD3<Double>) -> SIMD3<Float> {
@@ -445,7 +445,6 @@ public enum WellMeshes {
                    radius: 0.025, segments: 6, mast, .metal)
 
         m.append(winchMesh(site: site, winch: winch, ground: ground))
-        m.append(crewRoverMesh(site: site, at: crewRover, yaw: crewRoverYaw, ground: ground))
         return m
     }
 
@@ -479,39 +478,6 @@ public enum WellMeshes {
         for p in [site.descentPulley, site.hoistPulley] {
             m.cylinder(rel(p + SIMD3(0, 0, -0.04)), rel(p + SIMD3(0, 0, 0.04)), radius: 0.13, segments: 16, steel * 1.2, .metal)
         }
-        return m
-    }
-
-    /// The crew's rover: an older, boxier programme vehicle, parked square to the edge.
-    static func crewRoverMesh(site: WellSite, at p: SIMD3<Double>, yaw: Double, ground: (Double, Double) -> Double) -> WellMesh {
-        var m = WellMesh()
-        let q = simd_quatd(angle: yaw, axis: [0, 1, 0])
-        let qf = simd_quatf(angle: Float(yaw), axis: [0, 1, 0])
-        let g = ground(p.x, p.z)
-        func w(_ local: SIMD3<Double>) -> SIMD3<Float> {
-            let world = SIMD3(p.x, g, p.z) + q.act(local)
-            return SIMD3<Float>(Float(world.x - site.center.x), Float(world.y - site.rimY), Float(world.z - site.center.y))
-        }
-        let white = SIMD3<Float>(0.52, 0.52, 0.50)
-        let dark = SIMD3<Float>(0.07, 0.07, 0.08)
-        let dust = SIMD3<Float>(0.20, 0.18, 0.15)
-        m.box(w([0, 0.62, 0]), [1.7, 0.22, 2.9], qf, white, .metal)
-        m.box(w([0, 0.95, 1.15]), [1.6, 0.45, 0.5], qf, white * 0.9, .metal)
-        for x in [-0.4, 0.4] {
-            m.box(w([x, 0.82, 0.1]), [0.5, 0.12, 0.5], qf, dust, .fabric)
-            m.box(w([x, 1.1, 0.33]), [0.5, 0.5, 0.08], qf, dust, .fabric)
-        }
-        // Console with the radio and its little screen
-        m.box(w([0, 1.0, -0.75]), [0.9, 0.42, 0.3], qf, white * 0.8, .metal)
-        m.box(w([0.25, 1.12, -0.6]), [0.3, 0.2, 0.06], qf, dark, .metal)
-        // Wheels: wire-mesh grey drums
-        for (x, z) in [(-0.95, -1.05), (0.95, -1.05), (-0.95, 1.05), (0.95, 1.05)] {
-            m.cylinder(w([x - 0.12, 0.42, z]), w([x + 0.12, 0.42, z]), radius: 0.42, segments: 18, white * 0.6, .metal)
-        }
-        // Whip antenna and a small dish
-        m.cylinder(w([-0.7, 0.75, 1.3]), w([-0.7, 2.6, 1.3]), radius: 0.012, segments: 5, white, .metal)
-        m.cylinder(w([0.65, 1.2, 1.25]), w([0.65, 1.62, 1.25]), radius: 0.02, segments: 6, white, .metal)
-        m.cylinder(w([0.65, 1.62, 1.25]), w([0.65, 1.7, 1.15]), radius: 0.28, segments: 16, white * 1.1, .metal)
         return m
     }
 

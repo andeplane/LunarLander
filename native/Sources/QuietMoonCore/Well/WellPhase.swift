@@ -484,6 +484,14 @@ public struct WellPhase: Sendable, Equatable {
         position = [p.x - 0.35, p.y - ropeDepth - 0.95, p.z]
     }
 
+    /// On the line she faces the wall it hangs against, the way anyone rappels.
+    private mutating func faceTheWall() {
+        let lip = site.lipPoint
+        let d = SIMD2(lip.x - site.center.x, lip.z - site.center.y)
+        yaw = atan2(-d.x, -d.y)
+        pitch = -0.15
+    }
+
     private mutating func rope(dt: Double, input: WellInput, terrain: (Double, Double) -> Double,
                                events: inout [WellEvent]) -> Double {
         var rate = 0.9
@@ -658,6 +666,7 @@ public struct WellPhase: Sendable, Equatable {
             belowKnot = false
             wasSunlit = true
             placeOnRope()
+            faceTheWall()
             mode = .rope
             sayOnce("over", WellStory.overEdge)
         case .climb:
@@ -665,12 +674,14 @@ public struct WellPhase: Sendable, Equatable {
             ropeSpeed = 0
             belowKnot = true
             placeOnRope()
+            faceTheWall()
             mode = .rope
             if spareLine == .peg { /* stays on its peg */ }
         case .listen:
             mode = .listening
             captions = WellStory.recording
             captionAge = 0
+            captionSerial += 1
             listenLeft = WellStory.recording.count
         default:
             if case .walk(let level) = mode {

@@ -47,6 +47,9 @@ public struct SceneState {
     public var impactPoint: SIMD3<Double>? = nil
     /// The Apollo rover, when driving.
     public var rover: RoverPose? = nil
+    /// More rovers standing still (another crew's, in the story). They share the rover's moving
+    /// shadow map when they are near it.
+    public var parkedRovers: [RoverPose] = []
     public var padRadius: Double = 10
     public var time: Double = 0
     /// True while the game is frozen (menu, pause): dust and tracks stop where they are.
@@ -517,8 +520,15 @@ public final class Renderer {
         }
         // The rover takes the moving shadow map while driving (the parked lander is far away).
         if surface, let rover = scene.rover, let model = roverModel {
-            let base = simd_float4x4(translation: (rover.position - scene.camera.position).float3) * simd_float4x4(rover.orientation.floatQuat)
-            landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
+            // Parked rovers close enough share the map (it covers 24 m), centred between them
+            let near = scene.parkedRovers.filter { simd_distance($0.position, rover.position) < 14 }
+            let center = (near.reduce(rover.position) { $0 + $1.position }) / Double(near.count + 1)
+            var casters: [(SimpleMesh, simd_float4x4)] = []
+            for pose in [rover] + near {
+                let base = simd_float4x4(translation: (pose.position - scene.camera.position).float3) * simd_float4x4(pose.orientation.floatQuat)
+                casters += model.instances(pose, includeCrew: pose.crewAboard).map { ($0.0.mesh, base * $0.1) }
+            }
+            landerShadow = (center, casters)
         }
         if surface { effects.update(scene: scene, terrain: terrain, sampler: terrainSampler, cmd: cmd) }
         propRenderer.update(surface ? scene.props : [])
@@ -840,21 +850,23 @@ public final class Renderer {
             enc.setCullMode(.back)
         }
         // Rover
-        if let rover = scene.rover, let model = roverModel {
-            let base = simd_float4x4(translation: (rover.position - cam.position).float3) * simd_float4x4(rover.orientation.floatQuat)
+        if let model = roverModel, !(scene.rover == nil && scene.parkedRovers.isEmpty) {
             enc.setRenderPipelineState(roverPipeline)
             enc.setCullMode(.none)
-            for (part, local) in model.instances(rover, includeCrew: rover.drawCrew) {
-                var draw = DrawUniforms(model: base * local, color: part.color, emissive: .zero,
-                                        flags: [1, 0, part.map == nil ? 0 : 1, 0])
-                var material = part.material
-                enc.setFragmentBytes(&material, length: MemoryLayout<RoverMaterialUniforms>.stride, index: 5)
-                enc.setVertexBuffer(part.uvs, offset: 0, index: 6)
-                enc.setFragmentTexture(part.map, index: 8)
-                enc.setFragmentTexture(part.alphaMap, index: 9)
-                drawMesh(enc, part.mesh, &draw, &frame)
-                drawCalls += 1
-                triangles += part.mesh.indexCount / 3
+            for rover in (scene.rover.map { [$0] } ?? []) + scene.parkedRovers {
+                let base = simd_float4x4(translation: (rover.position - cam.position).float3) * simd_float4x4(rover.orientation.floatQuat)
+                for (part, local) in model.instances(rover, includeCrew: rover.drawCrew && rover.crewAboard) {
+                    var draw = DrawUniforms(model: base * local, color: part.color, emissive: .zero,
+                                            flags: [1, 0, part.map == nil ? 0 : 1, 0])
+                    var material = part.material
+                    enc.setFragmentBytes(&material, length: MemoryLayout<RoverMaterialUniforms>.stride, index: 5)
+                    enc.setVertexBuffer(part.uvs, offset: 0, index: 6)
+                    enc.setFragmentTexture(part.map, index: 8)
+                    enc.setFragmentTexture(part.alphaMap, index: 9)
+                    drawMesh(enc, part.mesh, &draw, &frame)
+                    drawCalls += 1
+                    triangles += part.mesh.indexCount / 3
+                }
             }
             enc.setCullMode(.back)
         }

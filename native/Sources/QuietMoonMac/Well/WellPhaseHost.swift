@@ -348,6 +348,12 @@ final class WellPhaseHost: CampaignPhaseHost {
         }
         let y = ground(b.x, b.y) + RoverConfig.wheelRadius + 0.24
         scene.rover = RoverPose(position: [b.x, y, b.y], orientation: q, lengths: lengths, angles: [0, 0, 0, 0], spins: spins,
-                                drawCrew: false)
+                                drawCrew: false, crewAboard: false)
+        // The crew's rover, parked square to the edge where they left it, seats empty
+        let c = p.crewRover
+        scene.parkedRovers = [RoverPose(position: [c.x, ground(c.x, c.z) + RoverConfig.wheelRadius + 0.24, c.z],
+                                        orientation: simd_quatd(angle: WellPhase.crewRoverYaw, axis: [0, 1, 0]),
+                                        lengths: [Double](repeating: 0.24, count: 4), angles: [0, 0, 0, 0], spins: [0, 0, 0, 0],
+                                        drawCrew: false, crewAboard: false)]
     }
 }

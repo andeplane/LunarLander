@@ -642,7 +642,10 @@ vertex PebbleVSOut pebble_vertex(uint vid [[vertex_id]], uint iid [[instance_id]
     o.normal = n;
     o.chipSurface = surface;
     o.position = curvedClip(f, rel, d.flags.x, o.viewRel);
-    if (wellInHole(f, world.xz)) o.position = float4(2.0, 2.0, 2.0, 1.0);
+    // Test the stone's centre, not the vertex: a stone cut in half by the outline would stretch
+    // its moved corners across the screen
+    const device float* stone = stones + iid * 15;
+    if (wellInHole(f, float2(stone[0], stone[2]))) o.position = float4(2.0, 2.0, 2.0, 1.0);
     return o;
 }
 

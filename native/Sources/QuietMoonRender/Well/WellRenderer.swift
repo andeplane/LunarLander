@@ -10,9 +10,7 @@ import QuietMoonCore
 /// What the renderer needs to draw the Well this frame. Hosts build it with `init(phase:...)`.
 public struct WellScene {
     public var site: WellSite
-    /// Where the static props go (they depend on the phase's layout of the rim).
-    public var crewRover: SIMD3<Double>
-    public var crewRoverYaw: Double
+    /// Where the winch stands (the static props depend on the phase's layout of the rim).
     public var winch: SIMD3<Double>
     public var pieces: [WellPiece]
     /// Helmet lamp: direction (world) and intensity (0 = off).
@@ -25,8 +23,6 @@ public struct WellScene {
 
     public init(phase: WellPhase, look: SIMD3<Double>, sunIntensity: Double, terrain: (Double, Double) -> Double) {
         site = phase.site
-        crewRover = phase.crewRover
-        crewRoverYaw = WellPhase.crewRoverYaw
         winch = phase.winch
         pieces = phase.pieces(terrain: terrain)
         lampDirection = look
@@ -35,7 +31,7 @@ public struct WellScene {
         exposureBoost = 1 + 2.2 * wellSmooth(8, 70, depth)
         // The lit band of the far wall is what lights the bottom: its depth over the pit's
         let band = phase.site.lightLineDepth(bearing: 0.3, sun: phase.sunDirection) ?? 0
-        bounce = sunIntensity * 0.10 * 0.5 * min(band / WellSite.depth, 1) * 0.35
+        bounce = sunIntensity * 0.10 * 0.5 * min(band / WellSite.depth, 1)
     }
 }
 
@@ -99,8 +95,7 @@ final class WellRenderer {
         if let b = builtFor, b.0 == well.site.center, b.1 == well.site.rimY { return }
         let start = CFAbsoluteTimeGetCurrent()
         let pitMesh = WellMeshes.pit(site: well.site, ground: ground)
-        let propMesh = WellMeshes.props(site: well.site, crewRover: well.crewRover, crewRoverYaw: well.crewRoverYaw,
-                                        winch: well.winch, ground: ground)
+        let propMesh = WellMeshes.props(site: well.site, winch: well.winch, ground: ground)
         pit = Self.upload(pitMesh, device: device)
         props = Self.upload(propMesh, device: device)
         builtFor = (well.site.center, well.site.rimY)
