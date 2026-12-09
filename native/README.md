@@ -9,7 +9,7 @@ for Apple Vision Pro. The plan, architecture and milestones are in the
 | Target | What it is |
 | --- | --- |
 | `QuietMoonCore` | Platform-free game logic ported line by line from `src/`: Alea PRNG and simplex noise (bit-identical to the npm packages), terrain relief, craters, chunk meshes, height sampler, LOD selection, the lander flight model (attitude controller, engine, rigid body), missions, pad search and scoring. |
-| `QuietMoonRender` | Metal renderer: chunk streaming on background threads, camera-relative rendering with planetary curvature, regolith (Lommel-Seeliger) lighting, sky with Milky Way, sun and Earth, 4× MSAA HDR and ACES tone mapping. The scene pass renders into any target so the visionOS host can reuse it per eye. |
+| `QuietMoonRender` | Metal renderer: chunk streaming on background threads, camera-relative rendering with planetary curvature, regolith (Lommel-Seeliger) lighting, sky with Milky Way, sun and Earth, 4× MSAA HDR and ACES tone mapping. On HDR displays (XDR) the Mac app presents in EDR: the tone curve keeps the SDR look up to its knee and lets highlights run up to the display's headroom. A render scale below 100% is brought back to full size with MetalFX spatial upscaling. The scene pass renders into any target so the visionOS host can reuse it per eye. |
 | `QuietMoonMac` | macOS app: SwiftUI window, Metal view, keyboard input, HUD and mission screens. |
 | `QuietMoonCoreTests` | Golden tests against values generated from the TypeScript engine, plus physics sanity tests. |
 
@@ -20,6 +20,7 @@ cd native
 swift run -c release QuietMoonMac            # play
 swift run -c release QuietMoonMac --autoplay  # watch the autopilot fly mission 1
 swift run -c release QuietMoonMac --benchmark 20   # prints average fps and quits
+swift run -c release QuietMoonMac --offscreen 2880x1800 --hdr 4 --snapshot 12 --quit-after 13   # headless HDR still (.png, _range.png, .heic)
 swift test                                    # golden + physics tests
 ```
 
