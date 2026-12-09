@@ -34,6 +34,10 @@ public struct DustGrain: Equatable, Sendable {
     }
 }
 
+private extension SIMD3 where Scalar == Double {
+    var float32: SIMD3<Float> { SIMD3<Float>(Float(x), Float(y), Float(z)) }
+}
+
 /// xorshift64*: small, fast and the same on every platform (the tests rely on it).
 public struct DustRandom: Sendable {
     private var state: UInt64
@@ -94,14 +98,28 @@ public final class DustField {
         dirtyCount = capacity
     }
 
+    /// Re-expresses the grains still in flight relative to a new anchor (a rover that has driven
+    /// kilometres keeps its rooster tail), or starts afresh when nothing is flying.
+    private func moveAnchor(to next: SIMD3<Double>) {
+        guard hasLiveGrains else { clear(); return }
+        let shift = (anchor - next).float32
+        for i in 0..<capacity where grains[i].life > 0 {
+            grains[i].originX += shift.x
+            grains[i].originY += shift.y
+            grains[i].originZ += shift.z
+        }
+        dirtyStart = 0
+        dirtyCount = capacity
+    }
+
     /// Launches one grain. `age` back-dates it within the frame so a steady stream has no bands.
     public func emit(position: SIMD3<Double>, velocity: SIMD3<Double>, life: Double, size: Double,
                      stretch: Double, opacity: Double, age: Double = 0) {
         guard life > 0, opacity > 0 else { return }
         if !anchored || simd_length_squared(position - anchor) > 4000 * 4000 {
-            // A new site far from the last one: nothing old can still be flying here.
-            if anchored { clear() }
-            anchor = SIMD3(position.x.rounded(), position.y.rounded(), position.z.rounded())
+            let next = SIMD3(position.x.rounded(), position.y.rounded(), position.z.rounded())
+            if anchored { moveAnchor(to: next) }
+            anchor = next
             anchored = true
         }
         let rel = position - anchor
