@@ -51,6 +51,8 @@ public struct SceneState {
     public var paused = false
     /// Orbital descent: when set, only this scene is drawn (then the usual bloom and tone mapping).
     public var orbit: OrbitScene? = nil
+    /// Story props (stakes, cairns, the mirror, a shelter, another lander): see Props/PropRenderer.swift.
+    public var props: [PropInstance] = []
     public init() {}
 }
 
@@ -155,6 +157,7 @@ public final class Renderer {
     private var earthTexture: MTLTexture?
     private let box: SimpleMesh
     private let cylinder: SimpleMesh
+    private let propRenderer: PropRenderer
     private let beaconMesh: SimpleMesh
     private var padRing: SimpleMesh?
     private var padRingCenter: SIMD3<Double>?
@@ -262,6 +265,7 @@ public final class Renderer {
         detailSampler = device.makeSamplerState(descriptor: sd)!
 
         box = SimpleMesh.box(device: device)
+        propRenderer = PropRenderer(device: device)
         shadows = try SunShadows(device: device, library: lib)
         func post(_ fs: String, additive: Bool) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
@@ -280,6 +284,7 @@ public final class Renderer {
         bloomUp = try post("bloom_up", additive: true)
         cylinder = SimpleMesh.cylinder(device: device)
         beaconMesh = SimpleMesh.cylinder(device: device, segments: 12, topRadius: 0.5 / 0.9)
+        shadows.props = propRenderer
     }
 
     /// Loads every game asset by file name (see QuietMoonAssets).
@@ -322,6 +327,7 @@ public final class Renderer {
     /// Loads the Apollo LM exterior (falls back to the primitive placeholder).
     public func loadLanderModel(url: URL?) {
         landerModel = url.flatMap { LanderModel(device: device, url: $0) }
+        propRenderer.landerModel = landerModel
         if landerModel == nil { print("lander: model not found, drawing the placeholder") }
     }
 
@@ -339,6 +345,7 @@ public final class Renderer {
         }
         rockLibrary = library
         shadows.rockLibrary = library
+        propRenderer.rockLibrary = library
         shadows.heroRocks = heroRocks
         terrain.rockPlacer = RockPlacer(terrainSeed: terrain.config.seed, librarySize: library.librarySize)
     }
@@ -493,6 +500,7 @@ public final class Renderer {
             landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
         }
         if surface { effects.update(scene: scene, terrain: terrain, sampler: terrainSampler, cmd: cmd) }
+        propRenderer.update(surface ? scene.props : [])
         shadows.contactEnabled = contactShading
         let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position,
                                          cameraForward: scene.camera.orientation.act(SIMD3<Double>(0, 0, -1)), groundHeight: groundHeight,
@@ -829,6 +837,11 @@ public final class Renderer {
             }
             enc.setCullMode(.back)
         }
+        // Story props
+        let propStats = propRenderer.draw(enc: enc, camera: cam.position, frame: &frame, mesh: meshPipeline,
+                                          rock: rockPipeline, model: modelPipeline)
+        drawCalls += propStats.calls
+        triangles += propStats.triangles
         enc.setRenderPipelineState(meshPipeline)
         if let lp = scene.landerPosition, scene.drawLander {
             let base = simd_float4x4(translation: (lp - cam.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
