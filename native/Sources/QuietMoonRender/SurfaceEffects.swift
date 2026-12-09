@@ -34,6 +34,9 @@ private struct PlumeUniforms {
 public final class SurfaceEffects {
     /// Simulate and draw dust, tracks and the exhaust plume.
     public var enabled = true
+    /// Skips the drawing only; the simulation keeps running. For measuring what the effects cost
+    /// on the GPU by leaving them out of every other frame (--bench-effects).
+    public var hidden = false
     public let dust = DustField()
     public let tracks = WheelTracks()
     /// The engine blast on the ground this frame, if any.
@@ -390,7 +393,7 @@ public final class SurfaceEffects {
 
     func draw(enc: MTLRenderCommandEncoder, scene: SceneState, frame: inout FrameUniforms, terrain: TerrainStreamer,
               depthReadOnly: MTLDepthStencilState, viewportWidth: Int, viewportHeight: Int) -> (calls: Int, triangles: Int) {
-        guard enabled else { return (0, 0) }
+        guard enabled, !hidden else { return (0, 0) }
         let cam = scene.camera
         var calls = 0, triangles = 0
         enc.setDepthStencilState(depthReadOnly)
