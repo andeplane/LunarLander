@@ -9,7 +9,10 @@ import QuietMoonCore
 
 struct MainMenuView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismissThisWindow
     @Namespace private var hoverGroups
+    /// A second menu window (the system restoring one while the app opens another) closes itself.
+    @State private var isSpare = false
 
     static let size = CGSize(width: 1200, height: 740)
 
@@ -67,8 +70,15 @@ struct MainMenuView: View {
             .frame(width: 640, height: 720)
         }
         .bindSceneActions(model)
-        .onAppear { model.menuOpen = true }
-        .onDisappear { model.menuOpen = false }
+        .onAppear {
+            if model.menuOpen {
+                isSpare = true
+                dismissThisWindow()
+            } else {
+                model.menuOpen = true
+            }
+        }
+        .onDisappear { if !isSpare { model.menuOpen = false } }
         .task { await model.launchSequence() }
     }
 }
