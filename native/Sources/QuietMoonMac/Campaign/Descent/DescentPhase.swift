@@ -387,12 +387,12 @@ final class DescentPhase: CampaignPhaseHost {
                              stats.maxTiltDeg, Int(distance.rounded()))
         pendingResult = CampaignCard(
             style: .warning, kicker: "TOUCHDOWN · \(CampaignState.clockText(director.state.clockHours))", title: "STRANDED",
-            figure: "\(reading)", figureCaption: "CLIMB · 100 GETS YOU BACK TO HERON",
             paragraphs: [
                 quality,
                 "A ship that hovers is burning its ride home to stand still. Orbit is a speed: you reach it or you don't. On \(reading) the Plover would lift, lean over, and run dry well short of it.",
                 "You can walk to the mirror. You cannot get back to Teo.",
             ],
+            figure: "\(reading)", figureCaption: "CLIMB · 100 GETS YOU BACK TO HERON",
             button: "CONTINUE")
         _ = score
     }
@@ -540,11 +540,11 @@ final class DescentPhase: CampaignPhaseHost {
         director.completePhase()
         game.campaign.showCard(CampaignCard(
             style: .result, kicker: "PHASE 1 COMPLETE · L+13:45", title: "I'LL GO",
-            figure: tanks, figureCaption: "CLIMB CARRIED INTO THE TRAIL",
             paragraphs: [
                 "Teo, on the next pass: \u{201C}The Petrel. Jonah put her down with propellant to spare in the descent tanks. Same two liquids you burn. She had a rack of transfer packs, forty kilos full. Flight makes it four points a pack.\u{201D}",
                 "The Petrel is eighty kilometres east, under the ridge where nobody can hear you. The window does not move: a hundred and eight hours after touchdown.",
             ],
+            figure: tanks, figureCaption: "CLIMB CARRIED INTO THE TRAIL",
             button: "CONTINUE")) { _ in
             game.campaign.advanceToNextPhase(game: game)
         }
