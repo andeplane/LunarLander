@@ -57,11 +57,14 @@ camera and the mouse looks around from the seat.
 Headless checks (always with `--offscreen` and `--quit-after`):
 
 ```bash
-# Park 9 m short of the nearest 1.2-3 m boulder and drive straight at it; prints ROVER-ROCK lines
+# Park 9 m short of the nearest tall boulder (1.2-5 m across, at least 1.1 m high) and drive
+# straight at it; prints ROVER-ROCK lines with the distance to the rock and the speed
 swift run -c release QuietMoonMac --offscreen 1920x1200 --no-audio --drive-at-rock \
-  --rover-orbit 120,12 --snapshot 14,18 --snapshot-dir .build/shots --quit-after 19
-# A 0.4-0.6 m stone under the right wheels instead: --drive-at-rock 0.4-0.6@0.915
+  --rover-orbit 250,14 --snapshot 20,25 --snapshot-dir .build/shots --quit-after 26
+# A 0.4-0.7 m stone under the right wheels instead: --drive-at-rock 0.4-0.7@0.915
 # The driver's seat with the panel reading the slalom: --drive --autoplay --camera cab@4
+# The panel artwork and the HUD (headless runs draw only the scene) as PNGs:
+#   --drive --rover-panel panel.png --rover-hud hud.png
 ```
 
 ## Keeping the two engines in step

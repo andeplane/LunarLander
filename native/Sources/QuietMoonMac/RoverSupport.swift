@@ -10,19 +10,22 @@ import QuietMoonRender
 import simd
 import SwiftUI
 
-/// --drive-at-rock [MIN-MAX][@OFFSET][,park]: which boulder to drive at, how far to the side of
-/// its centre the rover's centre line passes (0.915 puts it in front of the right wheels), and
-/// whether to brake with the front axle over it instead of driving on.
+/// --drive-at-rock [MIN-MAX][@OFFSET][,tall[=H]]: which boulder to drive at, how far to the side
+/// of its centre the rover's centre line passes (0.915 puts it in front of the right wheels), and
+/// how tall it must stand. With no argument: a tall boulder 1.2 to 5 m across.
 struct RockAim {
-    var diameters: ClosedRange<Double> = 1.2...3
+    var diameters: ClosedRange<Double> = 1.2...5
     var offset = 0.0
-    var park = false
+    var minHeight = RockAim.tall
+    /// Tall enough to meet the nose squarely: the rover slides over lower ones on its belly.
+    static let tall = 1.1
 
     init(_ text: String?) {
         guard var text else { return }
-        if text.hasSuffix(",park") {
-            park = true
-            text.removeLast(5)
+        minHeight = 0
+        if let at = text.range(of: ",tall") {
+            minHeight = Double(text[at.upperBound...].dropFirst()) ?? RockAim.tall
+            text.removeSubrange(at.lowerBound...)
         }
         let parts = text.split(separator: "@", omittingEmptySubsequences: false)
         let sizes = (parts.first ?? "").split(separator: "-").compactMap { Double($0) }
@@ -155,9 +158,8 @@ final class RoverSupport {
         var brake = false
     }
 
-    private var target: (rock: RoverRockPlacement, aim: SIMD2<Double>, lane: SIMD2<Double>)?
+    private var target: (rock: RoverRockPlacement, aim: SIMD2<Double>)?
     private var searched = false
-    private var parked = false
     private var lastReport = -Double.infinity
 
     /// Re-parks the rover a few metres short of the nearest boulder of the wanted size and
@@ -181,29 +183,22 @@ final class RoverSupport {
                          time, simd_distance(here, rock), target.rock.diameter / 2, rover.speed, rover.grounded, rover.chassisContact ? 1 : 0))
             fflush(stdout)
         }
-        let steer = min(max(3 * simd_dot(to, left), -1), 1)
-        if aim.park {
-            // Creep up and brake so that the front axle stops over the rock
-            let rock = SIMD2(target.rock.origin.x, target.rock.origin.z)
-            let ahead = simd_dot(rock - here, target.lane) - 1.15
-            if parked || ahead <= rover.speed * rover.speed / 2.4 {
-                parked = true
-                return Controls(brake: true)
-            }
-            if ahead < 5 && rover.speed > 1 { return Controls(steer: steer) }
-        }
-        return Controls(throttle: 1, steer: steer)
+        return Controls(throttle: 1, steer: min(max(3 * simd_dot(to, left), -1), 1))
     }
 
     private func takeAim(_ rover: RoverBody, _ aim: RockAim) {
         let p = rover.position
         let here = SIMD2(p.x, p.z)
-        let rocks = renderer.rockPlacements(x: p.x, z: p.z, reach: 150)
+        let rocks = renderer.rockPlacements(x: p.x, z: p.z, reach: 300)
             .filter { aim.diameters.contains($0.diameter) }
             .sorted { simd_distance(SIMD2($0.origin.x, $0.origin.z), here) < simd_distance(SIMD2($1.origin.x, $1.origin.z), here) }
         let runUp = 9.0
+        var tallest = 0.0
         for rock in rocks {
             let c = SIMD2(rock.origin.x, rock.origin.z)
+            let height = self.height(of: rock)
+            tallest = max(tallest, height)
+            guard height >= aim.minHeight else { continue }
             for k in 0..<12 {
                 // The rover starts at c + back * runUp (+ the sideways offset) and drives along -back
                 let a = Double(k) * .pi / 6
@@ -226,15 +221,21 @@ final class RoverSupport {
                 guard clear, abs(ground.height(c.x, c.y) - ground.height(start.x, start.y)) < 1 else { continue }
                 rover.reset(spawn: SIMD3(start.x, site.y, start.y), yaw: atan2(back.x, back.y))
                 spawn = rover.position
-                target = (rock, c + side - back * 40, -back)
-                parked = false
-                print(String(format: "ROVER-ROCK target at %.1f,%.1f diameter=%.2f shape=%d; rover starts %.1f m back at %.1f,%.1f",
-                             c.x, c.y, rock.diameter, rock.shape, runUp, start.x, start.y))
+                target = (rock, c + side - back * 40)
+                print(String(format: "ROVER-ROCK target at %.1f,%.1f diameter=%.2f height=%.2f shape=%d; rover starts %.1f m back at %.1f,%.1f",
+                             c.x, c.y, rock.diameter, height, rock.shape, runUp, start.x, start.y))
                 fflush(stdout)
                 return
             }
         }
-        print("ROVER-ROCK no boulder of \(aim.diameters.lowerBound)-\(aim.diameters.upperBound) m with a clear run-up within 150 m")
+        print("ROVER-ROCK no boulder of \(aim.diameters.lowerBound)-\(aim.diameters.upperBound) m, at least \(aim.minHeight) m tall, with a clear run-up within 300 m (\(rocks.count) of that size, the tallest \(tallest) m)")
         fflush(stdout)
+    }
+
+    /// How far the drawn rock stands above the terrain at its centre.
+    private func height(of rock: RoverRockPlacement) -> Double {
+        guard let mesh = renderer.rockShape(rock.shape) else { return 0 }
+        let top = mesh.positions.map { (rock.basis * SIMD3<Double>($0)).y }.max() ?? 0
+        return rock.origin.y + top - ground.height(rock.origin.x, rock.origin.z)
     }
 }

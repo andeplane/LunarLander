@@ -16,11 +16,12 @@
 //                       rover, none) from run time T, to check the menu backdrop
 //   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
 //                       and --camera cab[@T] switches to the driver's seat
-//   --drive-at-rock [MIN-MAX][@OFFSET][,park]
+//   --drive-at-rock [MIN-MAX][@OFFSET][,tall[=H]]
 //                       drive the rover (implies --drive): once the ground has loaded, park it 9 m short of
-//                       the nearest drawn boulder MIN to MAX metres across (default 1.2-3) and drive straight at
-//                       it, passing OFFSET metres to the side of its centre (0.915 = under the right wheels);
-//                       with ,park it brakes with the front axle over the rock instead of driving on.
+//                       the nearest drawn boulder MIN to MAX metres across and drive straight at it, passing
+//                       OFFSET metres to the side of its centre (0.915 = under the right wheels). ,tall takes
+//                       only boulders at least H m high (default 1.1; the rover slides over lower ones on its
+//                       belly). Default: 1.2-5,tall.
 //                       Prints ROVER-ROCK lines with the distance to the rock and the speed
 //   --rover-orbit AZ,EL[@T];...
 //                       chase camera angles in degrees from run time T (azimuth 0 = behind the rover,
