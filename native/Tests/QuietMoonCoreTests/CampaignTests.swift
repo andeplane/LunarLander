@@ -185,7 +185,7 @@ final class DescentPlanTests: XCTestCase {
 
     func testHandLandingTankSpansTheHandoffToTheDryReading() {
         let handoff = ClimbGauge.propellantKg(forTanks: DescentPlan.tanksAtHandoff, dryKg: PloverSpec.dryKg)
-        let fuel = DescentPlan.landerFuel(ploverPropellantKg: handoff)
+        let fuel = DescentPlan.landerFuel(ploverPropellantKg: handoff, atHandoffKg: handoff)
         XCTAssertEqual(fuel, DescentPlan.landingTankKg, accuracy: 1e-6)
         let back = DescentPlan.ploverPropellant(landerFuelKg: fuel, atHandoffKg: handoff)
         XCTAssertEqual(back, handoff, accuracy: 1e-6)
@@ -193,7 +193,12 @@ final class DescentPlanTests: XCTestCase {
         XCTAssertEqual(ClimbGauge.tanks(propellantKg: dry, dryKg: PloverSpec.dryKg), DescentPlan.tanksWhenDry, accuracy: 1e-6)
         // The story's 78 sits inside the hand landing's range
         let p78 = ClimbGauge.propellantKg(forTanks: 78, dryKg: PloverSpec.dryKg)
-        XCTAssertGreaterThan(DescentPlan.landerFuel(ploverPropellantKg: p78), 0)
+        XCTAssertGreaterThan(DescentPlan.landerFuel(ploverPropellantKg: p78, atHandoffKg: handoff), 0)
+        // A handoff below plan still starts with a full tank and no jump in the reading
+        let low = ClimbGauge.propellantKg(forTanks: 100, dryKg: PloverSpec.dryKg)
+        let lowFuel = DescentPlan.landerFuel(ploverPropellantKg: low, atHandoffKg: low)
+        XCTAssertEqual(lowFuel, DescentPlan.landingTankKg, accuracy: 1e-6)
+        XCTAssertEqual(DescentPlan.ploverPropellant(landerFuelKg: lowFuel, atHandoffKg: low), low, accuracy: 1e-6)
     }
 
     func testHoverCostsAQuarterPointASecond() {

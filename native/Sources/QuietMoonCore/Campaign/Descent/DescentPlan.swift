@@ -45,13 +45,16 @@ public enum DescentPlan {
         return floor + max(0, fuel) * perKg
     }
 
-    /// The lander game's propellant that stands for this much Plover propellant.
-    public static func landerFuel(ploverPropellantKg p: Double) -> Double {
+    /// The lander game's propellant that stands for this much Plover propellant (the inverse of
+    /// `ploverPropellant(landerFuelKg:atHandoffKg:)`; at the handoff the tank is full).
+    public static func landerFuel(ploverPropellantKg p: Double, atHandoffKg handoff: Double) -> Double {
         let floor = ClimbGauge.propellantKg(forTanks: tanksWhenDry, dryKg: PloverSpec.dryKg)
-        let handoff = ClimbGauge.propellantKg(forTanks: tanksAtHandoff, dryKg: PloverSpec.dryKg)
         guard handoff > floor else { return 0 }
         return min(landingTankKg, max(0, (p - floor) / (handoff - floor) * landingTankKg))
     }
+
+    /// Propellant at the handoff when the flight computer flew the descent as planned.
+    public static var plannedHandoffKg: Double { ClimbGauge.propellantKg(forTanks: tanksAtHandoff, dryKg: PloverSpec.dryKg) }
 
     /// CLIMB points a hover costs per second at this load (the story's "a tenth of a point a
     /// second, near enough"; the game's is steeper so the hand landing is short).

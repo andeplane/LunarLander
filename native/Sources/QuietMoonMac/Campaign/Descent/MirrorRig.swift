@@ -149,7 +149,9 @@ struct MirrorRig {
         let rel = SIMD3(x - site.mirror.x, 0, z - site.mirror.z)
         let right = simd_normalize(simd_cross(SIMD3(0, 1, 0), facingDirection))
         let across = simd_dot(rel, right), depth = simd_dot(rel, facingDirection)
-        if abs(across) < 2.3 && abs(depth) < 0.45 { return true }
+        // The panels lean back, so the masts stand behind the base and the bottom row hangs in front
+        let reach = 0.45 + 1.5 * max(normal.y, 0) + 0.15
+        if abs(across) < 2.3 && abs(depth) < reach { return true }
         let cairn = SIMD2(x - site.cairn.x, z - site.cairn.z)
         return simd_length(cairn) < 0.45
     }

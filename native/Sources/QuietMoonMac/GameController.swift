@@ -224,6 +224,7 @@ final class GameController: NSObject, MTKViewDelegate {
         // After the renderer and the Sun options, so the lighting it restores later is the run's own
         if options.campaign != nil {
             campaign.autoCards = options.autoplay ? 1.5 : nil
+            campaign.logStory = options.offscreen || options.autoplay
             campaign.start(game: self, newGame: true, phase: options.campaignPhase, checkpoint: options.campaignCheckpoint)
             syncMode()
         }

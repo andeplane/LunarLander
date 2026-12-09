@@ -132,7 +132,11 @@ public final class LanderGame {
         let yaw = atan2(-velocity.x, -velocity.z)
         fuelCapacityKg = fuelCapacity(for: mission)
         body.spawn(position: spawn, yawHeading: yaw, velocity: velocity, fuelCapacityKg: fuelCapacityKg)
+        resetRound()
+    }
 
+    /// Clears everything one flight leaves behind (score, grading window, camera).
+    private func resetRound() {
         phase = .briefing
         score = nil
         previousBest = nil
@@ -155,7 +159,9 @@ public final class LanderGame {
     /// The touchdown is graded as usual; `pad` is where the pad designator points.
     public func startFlight(pad site: PadSite, padRadius: Double, position: SIMD3<Double>, velocity: SIMD3<Double>,
                             yaw: Double, fuelKg: Double, capacityKg: Double, landed: Bool = false) {
-        startMission(0)
+        missionIndex = 0
+        mission = missionParams(index: 0)
+        resetRound()
         freeFlight = true
         mission.padRadius = padRadius
         mission.padMultiplier = 1

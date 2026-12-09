@@ -295,10 +295,13 @@ final class DescentPhase: CampaignPhaseHost {
         game.driving = false
         director.clockRate = 1.0 / 3600
         director.setClock(hours: -0.05)
-        let atHandoff = propellant ?? ClimbGauge.propellantKg(forTanks: DescentPlan.tanksAtHandoff, dryKg: PloverSpec.dryKg)
+        // A retry starts with what the descent left at 300 m (saved at the checkpoint); a jump straight
+        // to this checkpoint, with tanks still full from orbit, starts with the planned amount
+        let saved = director.state.ploverPropellantKg
+        let atHandoff = propellant ?? (director.state.tanks < 120 ? saved : DescentPlan.plannedHandoffKg)
         handoffPropellant = atHandoff
         director.update { $0.ploverPropellantKg = atHandoff }
-        let fuel = DescentPlan.landerFuel(ploverPropellantKg: atHandoff)
+        let fuel = DescentPlan.landerFuel(ploverPropellantKg: atHandoff, atHandoffKg: atHandoff)
         let v = site.spawnVelocity
         game.game.startFlight(pad: site.landing, padRadius: 10, position: site.spawn, velocity: v,
                               yaw: atan2(-v.x, -v.z), fuelKg: fuel, capacityKg: DescentPlan.landingTankKg)
@@ -411,11 +414,15 @@ final class DescentPhase: CampaignPhaseHost {
         director.setClock(hours: 9)
         director.update { $0.sunElevationDeg = 37 }
         game.campaign.setSky(game: game, sunElevationDeg: 37)
+        // The mirror's lean and glint follow the Sun it is lit by now
+        mirror = MirrorRig(site: site, sun: game.renderer.lighting.sunDirection, earth: game.renderer.lighting.earthDirection,
+                           sampler: game.sampler)
         // The Plover parked where it came down (or on the landing ground when resuming without a place)
         let place = director.state.places["lander"] ?? CampaignPlace(x: site.landing.x, z: site.landing.z)
         let ground = game.sampler.height(place.x, place.z)
         let landerPosition = SIMD3(place.x, ground + LanderConfig.gearHeight + 0.15, place.z)
-        let fuel = DescentPlan.landerFuel(ploverPropellantKg: director.state.ploverPropellantKg)
+        let fuel = DescentPlan.landerFuel(ploverPropellantKg: director.state.ploverPropellantKg,
+                                          atHandoffKg: DescentPlan.plannedHandoffKg)
         game.game.startFlight(pad: site.landing, padRadius: 10, position: landerPosition, velocity: .zero,
                               yaw: atan2(site.mirror.x - place.x, site.mirror.z - place.z) + .pi,
                               fuelKg: fuel, capacityKg: DescentPlan.landingTankKg, landed: true)
@@ -426,7 +433,12 @@ final class DescentPhase: CampaignPhaseHost {
                          yaw: atan2(-toMirror.x, -toMirror.y))
         game.front.mode = .explore
         director.checkpoint(DescentPlan.Checkpoint.porch.rawValue)
-        director.objectives.resume(at: "walk")
+        // Resuming after the note was read goes straight to the trail
+        cairnOpened = director.state.has("readCairnNote")
+        onTrail = false
+        limitCalled = false
+        limitTimer = 0
+        director.objectives.resume(at: cairnOpened ? "trail" : "walk")
         director.showTanks()
         director.say(.narration, "The dust took my boot the way damp sand does and kept the print, every tread bar of it.")
         director.say(.narration, "West, the Earth, low, two widths above the edge of things. Up the rise, the mirror with its back to me.")
@@ -464,7 +476,7 @@ final class DescentPhase: CampaignPhaseHost {
     }
 
     private func updatePorch(game: GameController, director: CampaignDirector, scene: inout SceneState, dt: Double, frozen: Bool) {
-        guard let site, let mirror, stage == .porch, game.onFoot != nil else { return }
+        guard let site, let mirror, stage == .porch || stage == .done, game.onFoot != nil else { return }
         // On foot: the walker's camera, the parked Plover in view, no lander markers
         var script: OnFootInput?
         if let auto = autoWalk, let walker = game.onFoot, !frozen {
@@ -481,13 +493,18 @@ final class DescentPhase: CampaignPhaseHost {
                 game.onFoot?.pitch = atan2(d.y, simd_length(SIMD2(d.x, d.z)))
             }
         }
-        let blocked: (Double, Double) -> Bool = { [mirror] x, z in mirror.blocks(x: x, z: z) }
+        let parked = director.state.places["lander"].map { SIMD2($0.x, $0.z) }
+        let blocked: (Double, Double) -> Bool = { [mirror] x, z in
+            // The frame, the cairn, and the Plover's legs and hull
+            if let parked, simd_length(SIMD2(x, z) - parked) < 3.0 { return true }
+            return mirror.blocks(x: x, z: z)
+        }
         scene.camera = game.stepOnFoot(dt: frozen ? 0 : dt, script: script, blocked: blocked)
         scene.drawLander = true
         scene.drawCockpit = false
         scene.engineThrottle = 0
         scene.padCenter = nil
-        guard let walker = game.onFoot, dt > 0 else { return }
+        guard let walker = game.onFoot, dt > 0, stage == .porch else { return }
         let p = walker.position
         let toMirror = SIMD2(site.mirror.x - p.x, site.mirror.z - p.z)
         let distance = simd_length(toMirror)
