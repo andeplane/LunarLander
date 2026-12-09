@@ -44,6 +44,10 @@ public final class LanderGame {
     public private(set) var fuelCapacityKg = 0.0
 
     private var usedExternalCam = false
+    /// An outside view (belly or chase) was used in flight this mission: no "Instruments only" bonus.
+    public var usedExternalCamera: Bool { usedExternalCam }
+    /// The debrief offers the next mission only after a landing (a crash unlocks nothing).
+    public var canAdvance: Bool { score.map { $0.grade != .crash } ?? false }
     private var legsWereDown = false
     private var events: [LanderGameEvent] = []
     /// Attitude command magnitude 0...1 of the last step (drives the RCS hiss).
@@ -70,8 +74,16 @@ public final class LanderGame {
     private var pendingCut = false
     private var pendingHover = false
 
-    public init(sampler: TerrainHeightSampler) {
+    /// Chooses the landing pad for a mission around its landing area (nil: nothing landable found).
+    public typealias PadFinder = (_ mission: MissionParams, _ centerX: Double, _ centerZ: Double) -> PadSite?
+    private let padFinder: PadFinder
+
+    /// `padFinder` defaults to the real pad search; tests pass a fixed site to skip it.
+    public init(sampler: TerrainHeightSampler, padFinder: PadFinder? = nil) {
         self.sampler = sampler
+        self.padFinder = padFinder ?? { [sampler] mission, cx, cz in
+            LanderGame.searchPad(sampler: sampler, mission: mission, centerX: cx, centerZ: cz)
+        }
         body = LanderPhysics(sampler: sampler)
         mission = missionParams(index: 0)
         startMission(0)
@@ -85,11 +97,8 @@ public final class LanderGame {
         return (cos(angle) * dist, sin(angle) * dist, rng)
     }
 
-    public func startMission(_ index: Int) {
-        missionIndex = index
-        mission = missionParams(index: index)
-        var (cx, cz, rng) = Self.landingArea(for: mission)
-        // Pad search with rock exclusion (ADR-0004 §1)
+    /// Pad search with rock exclusion (ADR-0004 §1), relaxing the limits until something fits.
+    public static func searchPad(sampler: TerrainHeightSampler, mission: MissionParams, centerX cx: Double, centerZ cz: Double) -> PadSite? {
         let rocks = RockPlacer(terrainSeed: sampler.config.seed).rocksInArea(
             chunkWidth: sampler.config.chunkWidth, chunkDepth: sampler.config.chunkDepth,
             minX: cx - 400, maxX: cx + 400, minZ: cz - 400, maxZ: cz + 400)
@@ -101,6 +110,14 @@ public final class LanderGame {
                                    maxHeightSpread: 2.5 * relax, rocks: rocks, rng: &padRng)
             if found != nil { break }
         }
+        return found
+    }
+
+    public func startMission(_ index: Int) {
+        missionIndex = index
+        mission = missionParams(index: index)
+        var (cx, cz, rng) = Self.landingArea(for: mission)
+        let found = padFinder(mission, cx, cz)
         pad = found ?? PadSite(x: cx, z: cz, y: sampler.height(cx, cz), maxSlopeDeg: 0, heightSpread: 0, quality: 0)
         cx = pad.x; cz = pad.z
 
@@ -120,7 +137,9 @@ public final class LanderGame {
         previousBest = nil
         isNewBest = false
         crashReason = nil
-        usedExternalCam = cameraMode != .cockpit
+        // Every mission starts in the cockpit with a clean "Instruments only" record (LanderMode.startMission)
+        cameraMode = .cockpit
+        usedExternalCam = false
         windowOpen = false
         legsWereDown = false
         attitudeCommandMagnitude = 0
@@ -133,7 +152,8 @@ public final class LanderGame {
     /// Advance the game by one rendered frame. Returns the interpolation alpha.
     @discardableResult
     public func update(frameDt: Double, input: LanderInput) -> Double {
-        if input.cameraCycle {
+        // C changes the view only in flight (and around the wreck); the briefing and debrief stay put
+        if input.cameraCycle && (phase == .flying || phase == .crashed) {
             let all = LanderCameraMode.allCases
             cameraMode = all[(cameraMode.rawValue + 1) % all.count]
             if cameraMode != .cockpit && phase == .flying { usedExternalCam = true }
@@ -144,6 +164,7 @@ public final class LanderGame {
         case .briefing:
             if input.confirm {
                 phase = .flying
+                usedExternalCam = false
                 body.launch()
             }
         case .debrief:

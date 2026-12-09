@@ -11,6 +11,19 @@
 //   --snapshot-dir DIR  where snapshots go (default /tmp)
 //   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
 //   --quit-after S      with --offscreen: quit after S seconds
+//   --hud-snapshot      with --offscreen: draw the SwiftUI HUD, lander screens and menus into the
+//                       snapshot PNGs (rendered in memory with ImageRenderer; still no window)
+//   --snapshot-agl A,B  with --offscreen: also write qm_agl_AAA.png the first time the flying lander
+//                       sinks below each height above ground (metres)
+//   --missions          open the lander's mission picker at start (headless checks of the picker)
+//   --controls          open the ? controls panel at start (headless checks of the key lists)
+//   --demo-scores LIST  best results for this run only, as M:SCORE:STARS,... (M is 0-based); kept in
+//                       memory, the saved scores are neither read nor written
+//   --stage NAME        put the lander in a state worth a screenshot: drop (60 m over the pad, engine
+//                       off: crash and debrief), final (30 m over the pad; with --autoplay it lands),
+//                       hold (hover hold on after launch), turned (facing away from the pad, hover
+//                       hold on), slope (hovering 9 m over steep ground). Without --autoplay the
+//                       stage launches by itself and --camera applies
 //   --explore           start in Explore (free flight); Tab switches between it and the lander
 //   --menu [M@T,...]    stay on the mode menu (also offscreen), hovering mode M (explore, lander,
 //                       rover, none) from run time T, to check the menu backdrop
@@ -50,6 +63,13 @@ struct LaunchOptions {
     var noRocks = false
     var noAudio = false
     var noPebbles = false
+    /// Lander staging and HUD snapshots for headless checks (see the header and LanderHost.swift).
+    var hudSnapshot = false
+    var snapshotAGL: [Double] = []
+    var missions = false
+    var showControls = false
+    var demoScores: [(Int, Double, Int)] = []
+    var stage: String?
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
     var camera: String?
     var cameraAt = 0.0
@@ -95,6 +115,18 @@ struct LaunchOptions {
             case "--no-rocks": o.noRocks = true
             case "--no-audio": o.noAudio = true
             case "--no-pebbles": o.noPebbles = true
+            case "--hud-snapshot": o.hudSnapshot = true
+            case "--snapshot-agl": i += 1; o.snapshotAGL = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
+            case "--missions": o.missions = true
+            case "--controls": o.showControls = true
+            case "--demo-scores":
+                i += 1
+                o.demoScores = (args[safe: i] ?? "").split(separator: ",").compactMap { item in
+                    let parts = item.split(separator: ":")
+                    guard parts.count == 3, let m = Int(parts[0]), let score = Double(parts[1]), let stars = Int(parts[2]) else { return nil }
+                    return (m, score, stars)
+                }
+            case "--stage": i += 1; o.stage = args[safe: i]
             case "--camera":
                 i += 1
                 let parts = (args[safe: i] ?? "").split(separator: "@")
@@ -193,6 +225,7 @@ struct QuietMoonApp: App {
                         MetalGameView(controller: controller)
                         HUDView(model: controller.hud)
                             .allowsHitTesting(false)
+                        LanderScreensView(hud: controller.hud, model: controller.landerScreens)
                         HelpOverlay(model: controller.front)
                             .allowsHitTesting(false)
                         FrontEndView(model: controller.front)

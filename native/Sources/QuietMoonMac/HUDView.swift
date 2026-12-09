@@ -1,4 +1,5 @@
-// Instruments HUD and mission screens (simplified ADR-0003 layout).
+// Instruments HUD (simplified ADR-0003 layout). The lander's briefing, debrief and
+// mission picker take clicks and live in LanderScreens.swift.
 
 import QuietMoonCore
 import SwiftUI
@@ -34,12 +35,11 @@ struct HUDView: View {
             if d.driving { roverOverlay }
             if !d.explore && !d.driving && (d.phase == .flying || d.phase == .landed || d.phase == .crashed) {
                 instruments
+                LanderInstrumentsOverlay(d: d, overlay: model.landerOverlay)
             }
-            if !d.explore && !d.driving && d.phase == .briefing { briefing }
             if !d.explore && !d.driving && d.phase == .crashed, let reason = d.crashReason {
                 banner(reason, color: .red)
             }
-            if !d.explore && !d.driving && d.phase == .debrief { debrief }
     }
 
     private var exploreOverlay: some View {
@@ -104,9 +104,9 @@ struct HUDView: View {
                 VStack(alignment: .trailing, spacing: 6) {
                     readout("PAD", String(format: "%.0f m", d.padDistance))
                     readout("BRG", String(format: "%+.0f°", d.padBearingDeg))
-                    readout("FUEL", String(format: "%.0f%%  %.0f kg", d.fuelFraction * 100, d.fuelKg),
-                            color: d.fuelFraction < 0.15 ? .red : .white)
+                    readout("FUEL", d.fuelReadout, color: d.fuelColor)
                     if d.hoverHold { Text("HOVER HOLD").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundColor(.cyan) }
+                    if d.lander.hoverHoldUsed { LanderAssistTag() }
                     if d.autoplay { Text("AUTOPILOT").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundColor(.yellow) }
                 }
             }
@@ -156,88 +156,5 @@ struct HUDView: View {
                 .padding(.top, 120)
             Spacer()
         }
-    }
-
-    private var briefing: some View {
-        panel {
-            HStack(spacing: 16) {
-                Text("◀").opacity(d.missionIndex > 0 ? 0.8 : 0.15)
-                Text("Mission \(d.missionIndex + 1)").font(.system(size: 28, weight: .bold))
-                Text("▶").opacity(d.missionIndex < d.highestUnlocked ? 0.8 : 0.15)
-            }
-            if let best = d.bestScore {
-                Text("Best \(Int(best))  " + String(repeating: "★", count: d.bestStars) + String(repeating: "☆", count: 3 - d.bestStars))
-                    .foregroundColor(.yellow).opacity(0.9)
-            }
-            Text(String(format: "Pad %.0f m away  ·  fuel %.0f kg  ·  pad bonus ×%.1f", d.padDistance, d.fuelKg, d.padMultiplier))
-                .opacity(0.8)
-            Divider().background(Color.white.opacity(0.3))
-            controlsHelp
-            Text("? for all controls  ·  Esc menu").font(.system(size: 12)).opacity(0.6)
-            Text(d.terrainReady ? "Press Return to begin descent" : "Preparing terrain…")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(d.terrainReady ? .green : .orange)
-        }
-    }
-
-    private var controlsHelp: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("W/S A/D  tilt (release to level)    Q/E  yaw")
-            Text("↑/↓  throttle    Space  full thrust    X  cut")
-            Text("H  hover hold    V  glance down    C  camera    R  restart")
-        }
-        .font(.system(size: 13, design: .monospaced))
-        .opacity(0.85)
-    }
-
-    private var debrief: some View {
-        panel {
-            if let s = d.score {
-                Text(s.grade == .crash ? "Crashed" : s.grade.rawValue.capitalized)
-                    .font(.system(size: 32, weight: .bold))
-                    .foregroundColor(s.grade == .crash ? .red : (s.grade == .hard ? .orange : .green))
-                if let reason = d.crashReason, s.grade == .crash { Text(reason).opacity(0.85) }
-                if s.grade != .crash {
-                    Text(String(repeating: "★", count: s.stars) + String(repeating: "☆", count: 3 - s.stars))
-                        .font(.system(size: 26)).foregroundColor(.yellow)
-                    VStack(alignment: .leading, spacing: 3) {
-                        row("Touchdown", s.touchdownPoints)
-                        row("Softness", s.softness)
-                        row("Precision", s.precision)
-                        row("Fuel", s.fuelBonus)
-                        if s.padMultiplier != 1 { Text(String(format: "Pad multiplier ×%.2f", s.padMultiplier)) }
-                        if s.assistMultiplier != 1 { Text(String(format: "Hover hold ×%.2f", s.assistMultiplier)) }
-                        if s.instrumentsBonus > 0 { row("Instruments only", s.instrumentsBonus) }
-                    }
-                    .font(.system(size: 14, design: .monospaced))
-                    Text("Score \(Int(s.total))").font(.system(size: 24, weight: .bold))
-                    if d.isNewBest {
-                        Text("NEW BEST").font(.system(size: 16, weight: .heavy)).foregroundColor(.yellow)
-                    }
-                    if let best = d.previousBest {
-                        Text("Best: \(Int(best.score)) " + String(repeating: "★", count: best.stars)).opacity(0.75)
-                    } else if d.isNewBest {
-                        Text("First landing on this mission").opacity(0.75)
-                    }
-                }
-                Text(String(format: "Impact %.1f m/s  ·  drift %.1f m/s  ·  tilt %.0f°  ·  %.1f m from pad",
-                            d.stats.maxVerticalSpeed, d.stats.maxDriftSpeed, d.stats.maxTiltDeg, d.stats.distanceToPadCenter))
-                    .font(.system(size: 12)).opacity(0.7)
-                Text(s.grade == .crash ? "Return to retry  ·  R restart" : "Return for the next mission  ·  R retry")
-                    .font(.system(size: 16, weight: .semibold)).foregroundColor(.green)
-            }
-        }
-    }
-
-    private func row(_ label: String, _ value: Double) -> some View {
-        HStack { Text(label); Spacer(); Text("\(Int(value.rounded()))") }.frame(width: 260)
-    }
-
-    private func panel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 12, content: content)
-            .padding(28)
-            .background(Color.black.opacity(0.65))
-            .cornerRadius(12)
-            .frame(maxWidth: 560)
     }
 }

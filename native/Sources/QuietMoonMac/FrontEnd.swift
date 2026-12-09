@@ -34,10 +34,11 @@ enum PlayMode: String, CaseIterable {
                     ("Shift", "Speed boost"), ("Scroll", "Adjust speed"), ("?", "Show or hide controls"),
                     ("Esc", "Release the mouse and pause")]
         case .lander:
-            return [("W / S", "Tilt forward / back"), ("A / D", "Tilt left / right"), ("Q / E", "Yaw"),
+            return [("W / S", "Tilt forward / back"), ("A / D", "Tilt left / right"), ("Q / E, ← / →", "Yaw"),
                     ("↑ / ↓", "Throttle up / down (tap for 5%)"), ("Space", "Full thrust"), ("X", "Cut the engine"),
                     ("H", "Hover hold"), ("V (hold)", "Glance down at the instruments"), ("C", "Cockpit, belly or chase camera"),
-                    ("Drag / scroll", "Orbit and zoom the chase camera"), ("Return", "Begin descent / next mission"),
+                    ("Drag / scroll", "Orbit and zoom the chase camera"), ("← / →", "Choose the mission (on the briefing)"),
+                    ("Return / Space", "Launch / next mission"),
                     ("R", "Restart"), ("M", "Mute"), ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
         case .rover:
             return [("W / S", "Drive / reverse"), ("A / D", "Steer"), ("Space", "Brake"),

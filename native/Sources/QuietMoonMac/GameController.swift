@@ -31,6 +31,8 @@ struct HUDData {
     var legContacts = 0
     var terrainReady = false
     var cameraMode: LanderCameraMode = .cockpit
+    /// Drift, attitude, burn time, readiness and slope for the lander instruments.
+    var lander = LanderReadouts()
     var score: ScoreBreakdown?
     var stats = TouchdownStats()
     var crashReason: String?
@@ -63,6 +65,8 @@ struct HUDData {
 
 final class HUDModel: ObservableObject {
     @Published var data = HUDData()
+    /// Lander markers that follow the camera every frame (pad designator).
+    let landerOverlay = LanderOverlayModel()
 }
 
 final class KeyState {
@@ -103,6 +107,7 @@ final class GameController: NSObject, MTKViewDelegate {
     let hud = HUDModel()
     let front = FrontEndModel()
     let photo = PhotoMode()
+    let landerScreens = LanderScreensModel()
     /// Gives keyboard focus back to the Metal view after a menu click.
     var focusGame: () -> Void = {}
     let options: LaunchOptions
@@ -175,6 +180,7 @@ final class GameController: NSObject, MTKViewDelegate {
         super.init()
         if options.drive { toggleDriving() }
         setUpFrontEnd()
+        setUpLanderScreens()
         renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
         hud.data.autoplay = options.autoplay
@@ -208,6 +214,7 @@ final class GameController: NSObject, MTKViewDelegate {
             }
         }
         if pressed.contains(Key.slash) { front.showControls.toggle() }
+        if missionPickerActive { handleMissionPickerKeys(pressed); return LanderInput() }
         if pressed.contains(Key.p) { enterPhotoMode(); return LanderInput() }
 
         if driving && !exploring {
@@ -241,6 +248,7 @@ final class GameController: NSObject, MTKViewDelegate {
         input.cameraCycle = pressed.contains(Key.c)
         input.restart = pressed.contains(Key.r)
         input.confirm = pressed.contains(Key.returnKey) || (pressed.contains(Key.space) && game.phase != .flying)
+        applyLanderScreenClicks(to: &input)
         // A single tap of up/down nudges the lever by one 5% step (holding slews it)
         if pressed.contains(Key.up) && input.throttleAbsolute == nil {
             input.throttleAbsolute = min(game.body.engine.lever + LanderConfig.throttleStep, 1)
@@ -317,6 +325,7 @@ final class GameController: NSObject, MTKViewDelegate {
             exploring = false
             driving = false
             game.startMission(game.missionIndex)
+            openMissionPicker(reset: false)
             front.intro = false
             front.queueTips(for: .lander)
         case .rover:
@@ -337,6 +346,7 @@ final class GameController: NSObject, MTKViewDelegate {
         case .paused: front.resume()
         case .photo: exitPhotoMode()
         case .playing:
+            if closeMissionPickerToMenu() { return }
             if front.intro { front.mainMenu() }
             else if front.showControls { front.showControls = false }
             else {
@@ -738,6 +748,13 @@ final class GameController: NSObject, MTKViewDelegate {
             pendingSnapshots.removeFirst()
             let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(String(format: "qm_%03.0f.png", next))
             writePNG(target, to: url)
+            finishSnapshot(url)
+            print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
+            fflush(stdout)
+        }
+        for url in dueLanderSnapshots() {
+            writePNG(target, to: url)
+            finishSnapshot(url)
             print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
             fflush(stdout)
         }
@@ -806,6 +823,7 @@ final class GameController: NSObject, MTKViewDelegate {
             if input.restart { autoplayLaunched = false }
             input = auto
         }
+        applyLanderStage(&input, time: time)
         if game.phase == .briefing && !terrainReady { input.confirm = false }
         let previousMission = (game.missionIndex, game.phase)
         // The lander game pauses while exploring or driving
@@ -857,7 +875,9 @@ final class GameController: NSObject, MTKViewDelegate {
             scene.padCenter = nil
         }
 
+        scene.impactPoint = landerImpactPoint()
         photoFrame(&scene, dt: dt, time: time)
+        updateLanderOverlay(camera: scene.camera, aspect: viewAspect)
         render(scene, sampler.height(scene.camera.position.x, scene.camera.position.z))
 
         // Stats
@@ -995,6 +1015,7 @@ final class GameController: NSObject, MTKViewDelegate {
         d.legContacts = body.legContactCount
         d.terrainReady = terrainReady
         d.cameraMode = game.cameraMode
+        d.lander = game.readouts
         d.score = game.score
         d.stats = game.stats
         d.crashReason = game.crashReason

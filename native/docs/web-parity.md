@@ -71,15 +71,15 @@ Status values:
 
 | Feature | Web | Mac | Status |
 | --- | --- | --- | --- |
-| Mission picker: grid of cards with number, stars, best score, locks; at least 8 cards, 3 locked previews; "Menu" button | Yes | No: only ◀ ▶ on the briefing, and every launch starts at mission 1 | **Fix now** (P1): add the picker screen in the menu style; entering Fly the Lander opens it; clicking a card or pressing Return on the highlighted one opens that briefing |
+| Mission picker: grid of cards with number, stars, best score, locks; at least 8 cards, 3 locked previews; "Menu" button | Yes | Yes, in the menu style: entering Fly the Lander opens it, a click or Return/Space on the highlighted card (arrow keys or the mouse move the highlight) opens that briefing, Esc or Menu goes back to the main menu; the newest open mission starts highlighted | Done |
 | Unlock rule: highest landed mission + 1 | Yes | Yes | Same |
 | Briefing: mission number, fuel, pad distance, multiplier, key list | Yes | Yes | Same |
-| Briefing LAUNCH button (disabled with "Preparing terrain…" until the ground has streamed) | Button and Enter | Return only | **Fix now** (P2): clickable LAUNCH button too |
+| Briefing LAUNCH button (disabled with "Preparing terrain…" until the ground has streamed) | Button and Enter | Button, Return and Space | Done |
 | ←/→ on the briefing steps through unlocked missions | No | Yes | Mac extra |
 | Debrief: grade, reason, stars, factor table, multipliers, total, new best, previous best, touchdown stats | Yes | Yes | Same |
-| Debrief buttons: Retry [R], Next Mission [Enter] (off after a crash), Missions | Clickable and keys | Keys only, no way back to a mission list | **Fix now** (P1): the three buttons, with Missions opening the picker |
-| Camera returns to the cockpit at the start of every mission | Yes | No: after a crash it stays in chase | **Fix now** (P1) |
-| C changes camera only while flying | Yes | Any phase, which breaks the "Instruments only" bonus both ways (switching on the briefing is not counted; a retry after a crash is counted as external from the start) | **Fix now** (P1): C only while flying (and in the crash aftermath), bonus flag reset at launch |
+| Debrief buttons: Retry [R], Next Mission [Enter] (off after a crash), Missions | Clickable and keys | Clickable and keys; Next Mission and Return are off after a crash (Retry is the highlighted button then); Missions opens the picker | Done |
+| Camera returns to the cockpit at the start of every mission | Yes | Yes (`LanderGame.startMission`) | Done |
+| C changes camera only while flying | Yes | While flying, and around the wreck in the crash aftermath (the web locks the aftermath to the chase view); only a switch made in flight costs the "Instruments only" bonus, and the flag is cleared at mission start and at launch | Done |
 | Crash: 3.5 s chase view of the wreck, then the debrief | Yes | Yes | Same |
 
 ### Controls
@@ -96,7 +96,7 @@ Status values:
 | C camera: cockpit, belly, chase | Yes | Yes | Same |
 | R restart, Return launch/next, M mute | Yes | Yes | Same |
 | Chase camera drag (0.005 rad/px) and scroll zoom | Pitch −0.35 to 1.45, zoom 6 to 60 m, 2.5 m above ground | Pitch −0.2 to 1.4, zoom 6 to 200 m, 1.5 m above ground | Differs, kept (wider zoom is useful on a big display) |
-| Controls panel (`?`) and briefing key list are complete | Web list omits ←/→ yaw, V and R | Mac list omits ←/→ yaw, ←/→ mission select, Space as confirm | **Fix now** (P2): list them |
+| Controls panel (`?`) and briefing key list are complete | Web list omits ←/→ yaw, V and R | Complete: the briefing key list and the `?` panel both list ←/→ yaw, ←/→ mission select and Space as confirm | Done |
 | M mutes | Lander only | Lander only, but Settings says "in flight" | Same |
 
 ### HUD and world markers
@@ -105,18 +105,18 @@ Status values:
 | --- | --- | --- | --- |
 | Altitude above ground | Yes | Yes | Same |
 | Vertical speed coloured green/amber/red at 2 and 3 m/s | Yes, with ▲/▼ | Yes, signed number | Same |
-| Horizontal speed | Drift scope: dot shows drift relative to the nose, 3 m/s full scale, ring at 1.5 m/s | Number only | **Fix now** (P2): add the drift scope |
-| Attitude | Ball with horizon (roll, pitch ±30°) and "P ±n° R ±n°" | Total tilt in degrees only | **Fix now** (P2): add the attitude ball and P/R readout |
+| Horizontal speed | Drift scope: dot shows drift relative to the nose, 3 m/s full scale, ring at 1.5 m/s | Drift scope on the left edge (same scale and ring), with the H/S number kept | Done |
+| Attitude | Ball with horizon (roll, pitch ±30°) and "P ±n° R ±n°" | Ball with horizon and "P ±n° R ±n°" under the drift scope on the left edge (the web has it at the bottom centre), same signs as the web; TILT number kept | Done |
 | Throttle bar with hover tick | Yes | Yes, plus lever tick | Same |
 | "HOLD" badge while hover hold is on | Yes | "HOVER HOLD" | Same |
-| "ASSIST ×0.8" tag once hover hold has been used this mission | Yes | No | **Fix now** (P2) |
-| Fuel | Bar, amber ≤25%, red ≤10%, seconds of burn left at the current throttle | Percent and kg, red under 15% | **Fix now** (P2): add seconds of burn left and the web colour limits |
-| Pad designator: ◇ with distance over the pad when on screen, edge arrow toward it when off screen | Yes | PAD distance and BRG numbers only | **Fix now** (P2): add the on-screen designator and edge arrow (keep the numbers) |
-| Readiness strip below 15 m: VSPD, DRIFT, TILT pips light when inside the Good limits | Yes | No (`readinessRevealHeight` exists, unused) | **Fix now** (P1) |
-| Blinking SLOPE warning below 15 m over ground steeper than 12° | Yes | No | **Fix now** (P1) |
+| "ASSIST ×0.8" tag once hover hold has been used this mission | Yes | Yes, under the fuel readout | Done |
+| Fuel | Bar, amber ≤25%, red ≤10%, seconds of burn left at the current throttle | Percent, kg and seconds of burn left at the current throttle ("--" with the engine off); amber ≤25%, red ≤10%; no bar | Done |
+| Pad designator: ◇ with distance over the pad when on screen, edge arrow toward it when off screen | Yes | ◇ with distance when on screen, arrow with distance toward the pad when off screen (on an ellipse 39% × 40% out instead of the web's 42% box, to stay clear of the corner readouts); PAD and BRG numbers kept | Done |
+| Readiness strip below 15 m: VSPD, DRIFT, TILT pips light when inside the Good limits | Yes | Yes, top centre (`LanderConfig.HUD.readinessRevealAGL`) | Done |
+| Blinking SLOPE warning below 15 m over ground steeper than 12° | Yes | Yes, under the readiness strip | Done |
 | Pad ring and pulsing beacon column | Yes | Yes | Same |
 | "×n" label on the beacon when the multiplier is above 1 | Yes | No | Later (small; needs text in the 3D scene) |
-| Amber impact reticle at the predicted touchdown point while sinking faster than 0.5 m/s | Yes | No | **Fix now** (P3, only if it can be done with a small renderer hook; otherwise leave as Later) |
+| Amber impact reticle at the predicted touchdown point while sinking faster than 0.5 m/s | Yes | Yes: an amber ground ring (`SceneState.impactPoint`), same size and rule as the web | Done |
 | Camera label | No | Yes | Mac extra |
 | First-run tips | No | Yes | Mac extra |
 
