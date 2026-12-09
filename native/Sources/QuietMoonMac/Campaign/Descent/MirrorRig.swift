@@ -22,7 +22,7 @@ struct MirrorRig {
     private var cairnPieces: [PropInstance] = []
     private var prints: [PropInstance] = []
 
-    static let foil = SIMD3<Float>(0.78, 0.78, 0.80)
+    static let foil = SIMD3<Float>(0.62, 0.62, 0.64)
     static let mast = SIMD3<Float>(0.55, 0.55, 0.56)
     /// Bootprints: disturbed soil a little darker than the ground around them (not black).
     static let print = SIMD3<Float>(0.085, 0.082, 0.078)
@@ -38,6 +38,17 @@ struct MirrorRig {
         let flat = SIMD3(n.x, 0, n.z)
         facingDirection = simd_length(flat) > 1e-6 ? simd_normalize(flat) : PorchSite.west
         build(sampler: sampler)
+    }
+
+    /// Wipe marks: arcs swept from shoulders standing in front of the top row and the middle,
+    /// overlapping; between them the foil keeps its bloom of dust.
+    private static func wiped(u: Double, v: Double) -> Bool {
+        let shoulders: [(Double, Double)] = [(-1.3, 2.3), (0.2, 2.4), (1.5, 2.2), (-0.6, 1.0), (1.0, 0.9)]
+        for (x, y) in shoulders {
+            let r = ((u - x) * (u - x) + (v - y) * (v - y)).squareRoot()
+            if abs(r - 1.05) < 0.14 || abs(r - 1.55) < 0.12 { return true }
+        }
+        return false
     }
 
     /// The frame's local axes: right, up (along the leaning panel) and the front normal.
@@ -57,16 +68,28 @@ struct MirrorRig {
         let centre = base + SIMD3(0, 2.15, 0)
         let lean = Self.basis(right: right, up: up, front: front)
         var rng = Alea(strings: ["long-quiet", "mirror"])
-        // Twelve panels, three rows of four, each creased a few degrees off the frame
+        // Twelve 1 m panels, three rows of four, each crumpled into facets a few degrees off the
+        // frame (the creases that blind the lidar and scatter the glint). Dust dims the foil except
+        // where someone wiped it with long curved strokes, each the reach of an arm.
+        let facets = 4
+        let size = 1.0 / Double(facets)
         for row in 0..<3 {
             for col in 0..<4 {
-                let offset = right * (Double(col) - 1.5) * 1.0 + up * (Double(row) - 1) * 1.0
-                let tilt = simd_quatd(angle: (rng.next() - 0.5) * 0.05, axis: right)
-                    * simd_quatd(angle: (rng.next() - 0.5) * 0.05, axis: up)
-                let q = tilt * lean
-                panels.append((pieces.count, centre + offset, q.act(SIMD3(0, 0, 1))))
-                pieces.append(PropInstance(.box, at: centre + offset, orientation: q,
-                                            scale: [0.97, 0.97, 0.012], color: Self.foil))
+                let panelTilt = (rng.next() - 0.5) * 0.04
+                for fy in 0..<facets {
+                    for fx in 0..<facets {
+                        let u = Double(col) - 2 + (Double(fx) + 0.5) * size      // −2...2 across
+                        let v = Double(row) - 1.5 + (Double(fy) + 0.5) * size    // −1.5...1.5 up
+                        let offset = right * u + up * v
+                        let tilt = simd_quatd(angle: panelTilt + (rng.next() - 0.5) * 0.09, axis: right)
+                            * simd_quatd(angle: (rng.next() - 0.5) * 0.09, axis: up)
+                        let q = tilt * lean
+                        let shade = Float(0.9 + rng.next() * 0.2) * (Self.wiped(u: u, v: v) ? 1.0 : 0.72)
+                        panels.append((pieces.count, centre + offset, q.act(SIMD3(0, 0, 1))))
+                        pieces.append(PropInstance(.box, at: centre + offset, orientation: q,
+                                                   scale: [size * 0.985, size * 0.985, 0.01], color: Self.foil * shade))
+                    }
+                }
             }
         }
         // Masts at both ends (vertical, on the ground) and cross bars along the top, middle and bottom
@@ -113,18 +136,26 @@ struct MirrorRig {
         }
         // Bootprints: one line west, none coming back, and trodden ground in front of the mirror
         for printStep in site.bootprints(count: 110, sampler: sampler) {
-            prints.append(Self.footprint(at: printStep.position, yaw: printStep.yaw, sampler: sampler))
+            prints += Self.footprint(at: printStep.position, yaw: printStep.yaw, sampler: sampler)
         }
         for _ in 0..<40 {
             let a = rng.next() * 2 * .pi, r = 1.5 + rng.next() * 3.5
             let x = base.x + facingDirection.x * 3 + cos(a) * r, z = base.z + facingDirection.z * 3 + sin(a) * r
-            prints.append(Self.footprint(at: SIMD3(x, sampler.height(x, z), z), yaw: rng.next() * 6.3, sampler: sampler))
+            prints += Self.footprint(at: SIMD3(x, sampler.height(x, z), z), yaw: rng.next() * 6.3, sampler: sampler)
         }
     }
 
-    private static func footprint(at p: SIMD3<Double>, yaw: Double, sampler: TerrainHeightSampler) -> PropInstance {
-        PropInstance(.box, at: p + SIMD3(0, 0.002, 0), orientation: simd_quatd(angle: -yaw, axis: [0, 1, 0]),
-                      scale: [0.29, 0.006, 0.11], color: Self.print, castsShadow: false)
+    /// A boot print: a heel and four tread bars across the sole, slightly darker than the soil.
+    private static func footprint(at p: SIMD3<Double>, yaw: Double, sampler: TerrainHeightSampler) -> [PropInstance] {
+        let q = simd_quatd(angle: -yaw, axis: [0, 1, 0])
+        let along = q.act(SIMD3(1, 0, 0))
+        var out = [PropInstance(.box, at: p - along * 0.10 + SIMD3(0, 0.002, 0), orientation: q,
+                                scale: [0.08, 0.005, 0.10], color: Self.print, castsShadow: false)]
+        for k in 0..<4 {
+            let c = p + along * (0.0 + Double(k) * 0.045) + SIMD3(0, 0.002, 0)
+            out.append(PropInstance(.box, at: c, orientation: q, scale: [0.026, 0.005, 0.115], color: Self.print, castsShadow: false))
+        }
+        return out
     }
 
     /// A thin rod between two points (cylinder along +y).
@@ -168,12 +199,12 @@ struct MirrorRig {
             let reflected = 2 * simd_dot(n, sun) * n - sun
             let alignment = max(0, simd_dot(reflected, toEye))
             // A hard specular lobe (about 1.5°) and a soft sheen around it
-            let flare = pow(alignment, 4000) * 60 + pow(alignment, 60) * 0.6
+            let flare = pow(alignment, 3000) * 40 + pow(alignment, 80) * 0.5
             if flare > 0.001 { all[panel.index].emissive = SIMD3<Float>(1, 0.97, 0.9) * Float(flare) }
         }
         all += cairnPieces
         // Prints only near the eye (they are tiny)
-        for print in prints where simd_length_squared(print.position - camera.position) < 120 * 120 { all.append(print) }
+        for print in prints where simd_length_squared(print.position - camera.position) < 60 * 60 { all.append(print) }
         scene.props += all
     }
 }

@@ -86,7 +86,7 @@ final class DescentPhase: CampaignPhaseHost {
         // Afternoon on the Porch: the Sun and the Earth both low in the west, behind the mirror
         // as you come in from the east (sky directions: x = sin(azimuth), z = cos(azimuth))
         game.campaign.setSky(game: game, sunElevationDeg: director.state.sunElevationDeg, sunAzimuth: -.pi / 2 + 0.55,
-                             earthAzimuth: -.pi / 2 + 0.08, earthElevationDeg: 9)
+                             earthAzimuth: -.pi / 2 + 0.08, earthElevationDeg: 4.5)
         mirror = MirrorRig(site: site, sun: game.renderer.lighting.sunDirection, earth: game.renderer.lighting.earthDirection,
                            sampler: game.sampler)
         director.objectives.set([
@@ -598,7 +598,8 @@ private struct AutoWalk {
             target = p.x > mirror.x - 1 ? mirror + SIMD2(2, -6.5) : mirror + SIMD2(-8, 0)
             if p.y < mirror.y - 5.5, p.x > mirror.x - 1 { return go(to: mirror + SIMD2(-8, -6.5), from: p, lope: false) }
         case "cairn"?:
-            target = SIMD2(site.cairn.x, site.cairn.z) + SIMD2(-1.6, 0)
+            // In front of the cairn, with the foil face at an angle beyond it
+            target = SIMD2(site.cairn.x, site.cairn.z) + SIMD2(-1.8, 0.4)
             interact = simd_length(SIMD2(site.cairn.x, site.cairn.z) - p) < 2.4
         case "trail"?: target = SIMD2(site.trailStart.x, site.trailStart.z) + SIMD2(site.trailDirection.x, site.trailDirection.z) * 44
         default: return (OnFootInput(), nil, false)
@@ -611,7 +612,8 @@ private struct AutoWalk {
     /// Where to look while standing (nil = keep the heading).
     func lookTarget(objective: String?) -> SIMD3<Double>? {
         switch objective {
-        case "front"?, "cairn"?: return site.mirror + SIMD3(0, 1.8, 0)
+        case "front"?: return site.mirror + SIMD3(0, 1.8, 0)
+        case "cairn"?: return site.mirror + SIMD3(0, 1.3, -1.2)
         case "trail"?: return site.trailStart + site.trailDirection * 30
         default: return nil
         }

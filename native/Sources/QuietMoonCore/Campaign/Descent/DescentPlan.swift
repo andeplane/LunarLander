@@ -140,7 +140,8 @@ public struct PorchSite: Sendable {
         }
         func ground(_ x: Double, _ z: Double) -> SIMD3<Double> { SIMD3(x, sampler.height(x, z), z) }
         let mirror = ground(best.x, best.z)
-        let cairn = ground(best.x + 0.6, best.z - 3)            // north is −Z
+        // North (−Z) of the frame and a little in front of it, where the trodden ground is
+        let cairn = ground(best.x - 1.2, best.z - 3.2)
         let trailStart = ground(best.x - 4, best.z + 0.5)
         let spawnGround = SIMD2(pad.x + spawnDistance, pad.z)
         let spawn = SIMD3(spawnGround.x, sampler.height(spawnGround.x, spawnGround.y) + DescentPlan.lidarFailureAltitude, spawnGround.y)
