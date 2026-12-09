@@ -434,7 +434,7 @@ public struct WellPhase: Sendable, Equatable {
         } else if bottle <= 0 {
             mode = .failed("The bottle ran dry.")
             events.append(.failed("The bottle ran dry."))
-        } else if clock >= Self.deadline + 0.5 {
+        } else if clock >= Self.deadline {
             let why = "Too late. Eighty kilometres to the Porch at eleven an hour, and the window will not wait."
             mode = .failed(why)
             events.append(.failed(why))
@@ -600,7 +600,9 @@ public struct WellPhase: Sendable, Equatable {
             if !roverWoken, near(crewRover, 4) || near(buggyPosition, 4) {
                 return WellAction(task: .jumper, prompt: "Bring the buggy round and run the jumper leads to the crew rover")
             }
-            if near(winch, 3.4), !carrying {
+            // A pack at her feet comes before the winch's jobs (it was set down there, or unhooked)
+            let packAtFeet = nearestGroundPack(level: .rim).map { !packs[$0].cracked && near(groundSpot($0), 1.2) } ?? false
+            if near(winch, 3.4), !carrying, !packAtFeet {
                 if !lineRigged { return WellAction(task: .splice, prompt: "Splice the crew's line to yours and rig the descent") }
                 if hoist.arrived, !hoist.clips.isEmpty {
                     return WellAction(task: .unhook, prompt: "Hook in a hanging pack and walk it in over the lip")
@@ -655,13 +657,18 @@ public struct WellPhase: Sendable, Equatable {
         return nil
     }
 
+    private func groundSpot(_ i: Int) -> SIMD3<Double> {
+        if case .ground(let g) = packs[i].place { return g }
+        return position
+    }
+
     private func nearestGroundPack(level: WellLevel) -> Int? {
         var best: (Int, Double)?
         for (i, p) in packs.enumerated() {
             var spot: SIMD3<Double>?
             switch p.place {
             case .cache(let slot) where level == .floor: spot = site.cacheSlot(slot)
-            case .ground(let g) where (g.y < site.rimY - 3) == (level == .floor): spot = g
+            case .ground(let g) where site.isFloor(y: g.y) == (level == .floor): spot = g
             default: break
             }
             guard let s = spot else { continue }
@@ -692,10 +699,9 @@ public struct WellPhase: Sendable, Equatable {
             if spareLine == .peg { /* stays on its peg */ }
         case .listen:
             mode = .listening
-            captions = WellStory.recording
-            captionAge = 0
-            captionSerial += 1
-            listenLeft = WellStory.recording.count
+            // After whatever is still being said (the packs' note, the recorder's tag)
+            say(WellStory.recording)
+            listenLeft = captions.count
         default:
             if case .walk(let level) = mode {
                 mode = .task(action, elapsed: 0, level: level)
@@ -724,7 +730,7 @@ public struct WellPhase: Sendable, Equatable {
             if !packs[p].cracked, let slot = freeTrailerSlot() {
                 packs[p].place = .trailer(slot)
             } else {
-                let w = winch + SIMD3(1.5, 0, Double(p % 3) - 1)
+                let w = winch + SIMD3(2.0 + Double(p % 3) * 0.6, 0, Double(p % 2) * 3.2 - 1.6)
                 packs[p].place = .ground([w.x, terrain(w.x, w.z), w.z])
             }
             if packs[p].cracked { say([WellCaption(.kaia, "This one is venting. It stays on the rim; it's worth nothing now.", 3.5)]) }

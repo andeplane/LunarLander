@@ -143,6 +143,10 @@ public struct WellSite: Sendable, Equatable {
     /// Depth below the rim of a world height.
     public func depth(ofY y: Double) -> Double { rimY - y }
 
+    /// Whether something at height y lies in the pit rather than on the ground around it (rim
+    /// ground can sit some metres under the mean rim height; the floor is a hundred metres down).
+    public func isFloor(y: Double) -> Bool { y < rimY - Self.depth / 2 }
+
     /// How far a floor point may go from the axis before it meets the wall (with clearance).
     public func floorReach(bearing a: Double, clearance: Double) -> Double {
         Self.wallRadius(depth: Self.depth - 1.5, bearing: a) - clearance
@@ -153,9 +157,14 @@ public struct WellSite: Sendable, Equatable {
     /// True if `p` sees the sun `sun` (unit vector towards it) past the rim. Points above the
     /// rim are lit. Inside, the ray towards the sun must pass the mouth at the rim and at the
     /// foot of the straight throat (the narrowest places; the chamber below only widens).
+    /// How far rim ground may dip below the mean rim height and still be rim, not pit (m).
+    public static let rimDip = 3.0
+
     public func sunlit(_ p: SIMD3<Double>, sun: SIMD3<Double>) -> Bool {
         let d = rimY - p.y
         if d <= 0.05 { return true }
+        // Open ground beside the mouth that only dips under the mean rim height: not in the pit
+        if d < Self.rimDip, radius(p.x, p.z) > Self.wallRadius(depth: 0, bearing: bearing(p.x, p.z)) + Self.rimDip { return true }
         if sun.y <= 1e-4 { return false }
         for plane in [0.0, Self.shaftDepth * 0.5, Self.shaftDepth] where plane < d {
             let t = (d - plane) / sun.y

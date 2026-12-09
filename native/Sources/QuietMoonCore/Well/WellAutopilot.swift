@@ -48,7 +48,7 @@ public struct WellAutopilot: Sendable {
         let committed = p.packs.filter { pack in
             switch pack.place {
             case .cache: return false
-            case .ground(let g): return g.y > p.site.rimY - 3 && !pack.cracked
+            case .ground(let g): return !p.site.isFloor(y: g.y) && !pack.cracked
             default: return !pack.cracked
             }
         }.count
@@ -116,7 +116,7 @@ public struct WellAutopilot: Sendable {
 
     private func rimPack(_ p: WellPhase) -> SIMD3<Double>? {
         for pack in p.packs where !pack.cracked {
-            if case .ground(let g) = pack.place, g.y > p.site.rimY - 3 { return g }
+            if case .ground(let g) = pack.place, !p.site.isFloor(y: g.y) { return g }
         }
         return nil
     }

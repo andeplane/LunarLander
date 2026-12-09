@@ -144,8 +144,9 @@ public struct WellHoist: Sendable, Equatable {
             let length = max(lift - h, 0.6)
             c.phase += (1.62 / length).squareRoot() * dt
             let depth = lift - pulleyAboveRim - h
+            // The swing goes on after the wheel stops, and so does the rock
             let x = c.amplitude * sin(c.phase)
-            if !arrived, speed > 0.01, depth > 0.5, depth < WellSite.shaftDepth, x > Self.clearance {
+            if !arrived, c.lifted, depth > 0.5, depth < WellSite.shaftDepth, x > Self.clearance {
                 // Bounces back off the rock with most of its swing gone
                 c.amplitude *= 0.35
                 c.phase = .pi - c.phase

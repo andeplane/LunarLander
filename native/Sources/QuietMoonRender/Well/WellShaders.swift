@@ -142,8 +142,12 @@ fragment float4 well_fragment(WellVSOut in [[stage_in]],
 
     // Sun: shadow maps above the rim, the exact mouth test inside the pit
     float depth = w.axis.z - world.y;
+    float2 fromAxis = world.xz - w.axis.xy;
+    // Rim ground can dip a little under the mean rim height: away from the mouth it is still open
+    // ground under the shadow maps, not pit
+    bool besideMouth = depth < 3.0 && length(fromAxis) > w.axis.w * wellOutline(atan2(fromAxis.y, fromAxis.x)) + 3.0;
     float sunVis;
-    if (depth < 0.3) {
+    if (depth < 0.3 || besideMouth) {
         sunVis = dot(meshNormal, l) > -0.02 ? SUN_VISIBILITY(in.rel, meshNormal) : 1.0;
     } else {
         sunVis = wellSunlit(world + meshNormal * 0.05, l, w) ? 1.0 : 0.0;

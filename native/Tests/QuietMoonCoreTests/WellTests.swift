@@ -84,6 +84,18 @@ final class WellSiteTests: XCTestCase {
     }
 }
 
+final class WellRimTests: XCTestCase {
+    func testRimGroundBelowTheMeanHeightIsStillRim() {
+        let site = WellSite(center: [0, 0], rimY: 0)
+        let sun = WellPhase.sunDirection(clock: 66)
+        // East of the mouth, a metre under the mean rim height: open ground in the Sun
+        let p = SIMD3<Double>(WellSite.mouthRadius * WellSite.outlineScale(0) + 12, -1, 0)
+        XCTAssertTrue(site.sunlit(p, sun: sun))
+        XCTAssertFalse(site.isFloor(y: -3.5))
+        XCTAssertTrue(site.isFloor(y: -100))
+    }
+}
+
 final class WellHoistTests: XCTestCase {
     /// Hauls five packs at one setting without stopping; returns (strikes, battery used, seconds).
     private func haul(setting: Int, stutter: Bool = false) -> (strikes: Int, battery: Double, seconds: Double) {
