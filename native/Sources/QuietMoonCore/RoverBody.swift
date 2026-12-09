@@ -21,6 +21,49 @@ public protocol RoverGround: AnyObject {
     func raycast(origin: SIMD3<Double>, direction: SIMD3<Double>, maxDistance: Double) -> (t: Double, normal: SIMD3<Double>)?
     /// Signed distance above the surface (negative inside) and the surface normal, for chassis contacts.
     func penetration(_ p: SIMD3<Double>) -> (depth: Double, normal: SIMD3<Double>)
+    /// Suspension contact of one wheel. Defaults to the centre ray (`raycast`); grounds with
+    /// obstacles let the whole tyre disc ride over them (see RoverRockGround).
+    func wheelcast(_ wheel: RoverWheelRay) -> (t: Double, normal: SIMD3<Double>)?
+    /// Rigid contacts of the chassis and wheels with obstacles on the ground (none on bare terrain).
+    func obstacleContacts(_ rover: RoverContactQuery) -> [RoverObstacleContact]
+    /// Top of whatever stands at (x, z): the ground itself, or an obstacle resting on it.
+    func surfaceHeight(_ x: Double, _ z: Double) -> Double
+}
+
+/// One wheel's suspension query: the hard point on the chassis and the wheel's frame.
+public struct RoverWheelRay {
+    /// Suspension hard point (ray origin) and the unit chassis-down axis.
+    public var origin, down: SIMD3<Double>
+    /// Unit rolling direction and axle of the steered wheel.
+    public var forward, axle: SIMD3<Double>
+    public var maxDistance, radius: Double
+    public init(origin: SIMD3<Double>, down: SIMD3<Double>, forward: SIMD3<Double>, axle: SIMD3<Double>,
+                maxDistance: Double, radius: Double) {
+        self.origin = origin; self.down = down; self.forward = forward; self.axle = axle
+        self.maxDistance = maxDistance; self.radius = radius
+    }
+}
+
+/// The rover's pose for obstacle contacts: chassis transform and the four wheels where they are drawn.
+public struct RoverContactQuery {
+    public var position: SIMD3<Double>
+    public var orientation: simd_quatd
+    /// Wheel centres, unit axles and whether the suspension is at its compression stop.
+    public var hubs, axles: [SIMD3<Double>]
+    public var bottomed: [Bool]
+    public init(position: SIMD3<Double>, orientation: simd_quatd, hubs: [SIMD3<Double>], axles: [SIMD3<Double>], bottomed: [Bool]) {
+        self.position = position; self.orientation = orientation
+        self.hubs = hubs; self.axles = axles; self.bottomed = bottomed
+    }
+}
+
+/// A rigid contact for the chassis solver: `normal` pushes the rover, `depth` is negative inside.
+public struct RoverObstacleContact {
+    public var point, normal: SIMD3<Double>
+    public var depth, friction: Double
+    public init(point: SIMD3<Double>, normal: SIMD3<Double>, depth: Double, friction: Double) {
+        self.point = point; self.normal = normal; self.depth = depth; self.friction = friction
+    }
 }
 
 public extension RoverGround {
@@ -60,6 +103,14 @@ public extension RoverGround {
         let n = normal(p.x, p.z, baseline: 0.3)
         return ((p.y - height(p.x, p.z)) * n.y, n)
     }
+
+    func wheelcast(_ wheel: RoverWheelRay) -> (t: Double, normal: SIMD3<Double>)? {
+        raycast(origin: wheel.origin, direction: wheel.down, maxDistance: wheel.maxDistance)
+    }
+
+    func obstacleContacts(_ rover: RoverContactQuery) -> [RoverObstacleContact] { [] }
+
+    func surfaceHeight(_ x: Double, _ z: Double) -> Double { height(x, z) }
 }
 
 /// The streamed terrain as rover ground.
@@ -80,11 +131,36 @@ public enum RoverConfig {
     static let frictionSlip = 1.05, sideFrictionStiffness = 0.9
     static let angularDamping = 0.09
     static let chassisFriction = 0.65
+    /// Half the width of the tyre tread (RoverModel.ts wheel profile).
+    public static let treadHalfWidth = 0.052
     /// Body-local boxes: (centre, half extents, mass).
     static let boxes: [(SIMD3<Double>, SIMD3<Double>, Double)] = [
         ([0, 0, 0], [0.6, 0.12, 1.25], 365),
         ([0, 0.38, 0.93], [0.48, 0.29, 0.27], 55),
     ]
+    /// Body-local boxes (centre, half extents) around what the model shows beyond the two mass
+    /// boxes: the batteries, console and camera on the nose. They weigh nothing and only meet
+    /// boulders, so the terrain dynamics stay those of the web's two cuboids.
+    static let equipmentBoxes: [(SIMD3<Double>, SIMD3<Double>)] = [
+        ([0, 0.43, -1.2], [0.58, 0.42, 0.4]),
+    ]
+    /// Body-local points over the faces of every box, at most 0.2 m apart, tested against boulders
+    /// (a rock's flat face can meet a chassis face between its corners).
+    static let obstaclePoints: [SIMD3<Double>] = {
+        var out: [SIMD3<Double>] = []
+        for (center, half) in boxes.map({ ($0.0, $0.1) }) + equipmentBoxes {
+            let n = (0..<3).map { max(1, Int((2 * half[$0] / 0.2).rounded(.up))) }
+            for i in 0...n[0] {
+                for j in 0...n[1] {
+                    for k in 0...n[2] where i == 0 || i == n[0] || j == 0 || j == n[1] || k == 0 || k == n[2] {
+                        let unit = SIMD3(Double(i) / Double(n[0]), Double(j) / Double(n[1]), Double(k) / Double(n[2]))
+                        out.append(center + half * (2 * unit - 1))
+                    }
+                }
+            }
+        }
+        return out
+    }()
     /// Camera seat in the cab, body-local.
     public static let driverEye = SIMD3<Double>(-0.33, 1.12, 0.08)
     public static let cabRestPitch = atan2(-1.38, 8.08)
@@ -249,7 +325,9 @@ public final class RoverBody {
 
             let hard = position + orientation.act(w)
             let rayLength = RoverConfig.restLength + RoverConfig.wheelRadius
-            guard let hit = ground.raycast(origin: hard, direction: down, maxDistance: rayLength) else {
+            let wheel = RoverWheelRay(origin: hard, down: down, forward: simd_cross(axles[i], down), axle: axles[i],
+                                      maxDistance: rayLength, radius: RoverConfig.wheelRadius)
+            guard let hit = ground.wheelcast(wheel) else {
                 lengths[i] = RoverConfig.restLength
                 contacting[i] = false
                 continue
@@ -340,6 +418,18 @@ public final class RoverBody {
         var kn: Double, k1: Double, k2: Double
         var jn = 0.0, j1 = 0.0, j2 = 0.0
         var bias: Double
+        var friction = RoverConfig.chassisFriction
+    }
+
+    /// Where the wheels are right now, for obstacle contacts.
+    private var contactQuery: RoverContactQuery {
+        let down = orientation.act([0, -1, 0])
+        let minLength = RoverConfig.restLength - RoverConfig.maxTravel
+        return RoverContactQuery(
+            position: position, orientation: orientation,
+            hubs: (0..<4).map { position + orientation.act(RoverConfig.wheels[$0]) + down * lengths[$0] },
+            axles: (0..<4).map { orientation.act(simd_quatd(angle: angles[$0], axis: [0, 1, 0]).act([1, 0, 0])) },
+            bottomed: (0..<4).map { contacting[$0] && lengths[$0] <= minLength + 1e-9 })
     }
 
     private func solveChassisContacts(dt: Double) {
@@ -355,6 +445,16 @@ public final class RoverBody {
                                       k2: 1 / impulseDenominator(p, t2),
                                       bias: depth < -0.005 ? -0.25 * (depth + 0.005) / dt : 0))
         }
+        // Boulders against the chassis faces and the tyres (nothing on bare terrain)
+        for c in ground.obstacleContacts(contactQuery) {
+            let n = c.normal
+            let t1 = simd_normalize(abs(n.y) < 0.9 ? simd_cross(n, [0, 1, 0]) : simd_cross(n, [1, 0, 0]))
+            let t2 = simd_cross(n, t1)
+            list.append(CornerContact(point: c.point, normal: n, depth: c.depth, t1: t1, t2: t2,
+                                      kn: 1 / impulseDenominator(c.point, n), k1: 1 / impulseDenominator(c.point, t1),
+                                      k2: 1 / impulseDenominator(c.point, t2),
+                                      bias: c.depth < -0.005 ? -0.25 * (c.depth + 0.005) / dt : 0, friction: c.friction))
+        }
         chassisContact = !list.isEmpty
         guard !list.isEmpty else { return }
         for _ in 0..<8 {
@@ -367,7 +467,7 @@ public final class RoverBody {
                 let jn = max(c.jn + (target - vn) * c.kn, 0)
                 applyImpulse(c.normal * (jn - c.jn), at: c.point)
                 c.jn = jn
-                let limit = RoverConfig.chassisFriction * c.jn
+                let limit = c.friction * c.jn
                 let v2 = velocity(at: c.point)
                 let j1 = min(max(c.j1 - simd_dot(v2, c.t1) * c.k1, -limit), limit)
                 applyImpulse(c.t1 * (j1 - c.j1), at: c.point)

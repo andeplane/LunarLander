@@ -13,6 +13,19 @@
 //   --quit-after S      with --offscreen: quit after S seconds
 //   --settle            with --snapshot: each snapshot also waits until the terrain and surface map
 //                       have finished loading for its view (later snapshots and the quit wait with it)
+//   --hud-snapshot      with --offscreen: draw the SwiftUI HUD, lander screens and menus into the
+//                       snapshot PNGs (rendered in memory with ImageRenderer; still no window)
+//   --snapshot-agl A,B  with --offscreen: also write qm_agl_AAA.png the first time the flying lander
+//                       sinks below each height above ground (metres)
+//   --missions          open the lander's mission picker at start (headless checks of the picker)
+//   --controls          open the ? controls panel at start (headless checks of the key lists)
+//   --demo-scores LIST  best results for this run only, as M:SCORE:STARS,... (M is 0-based); kept in
+//                       memory, the saved scores are neither read nor written
+//   --stage NAME        put the lander in a state worth a screenshot: drop (60 m over the pad, engine
+//                       off: crash and debrief), final (30 m over the pad; with --autoplay it lands),
+//                       hold (hover hold on after launch), turned (facing away from the pad, hover
+//                       hold on), slope (hovering 9 m over steep ground). Without --autoplay the
+//                       stage launches by itself and --camera applies
 //   --explore           start in Explore (free flight); Tab switches between it and the lander
 //   --menu [M@T,...]    stay on the mode menu (also offscreen), hovering mode M (explore, lander,
 //                       rover, none) from run time T, to check the menu backdrop
@@ -22,6 +35,18 @@
 //   --surface-tune K=V,...  override surface map settings for a run: tone, ejecta, slope, cut (shader
 //                       strengths) and young, full, large, bowl, halo, rayYouth, rayShare, rayLength,
 //                       dark, highland, floor (SurfaceVariety)
+//   --drive-at-rock [MIN-MAX][@OFFSET][,tall[=H]]
+//                       drive the rover (implies --drive): once the ground has loaded, park it 9 m short of
+//                       the nearest drawn boulder MIN to MAX metres across and drive straight at it, passing
+//                       OFFSET metres to the side of its centre (0.915 = under the right wheels). ,tall takes
+//                       only boulders at least H m high (default 1.1; the rover slides over lower ones on its
+//                       belly). Default: 1.2-5,tall.
+//                       Prints ROVER-ROCK lines with the distance to the rock and the speed
+//   --rover-orbit AZ,EL[@T];...
+//                       chase camera angles in degrees from run time T (azimuth 0 = behind the rover,
+//                       90 = on its right); the camera then stays where it is put
+//   --rover-panel PATH  with --drive: also write the instrument panel artwork to a PNG
+//   --rover-hud PATH    with --drive: also write the driving HUD (which headless runs do not draw) to a PNG
 //   --orbit             start in Orbital descent (18 km parking orbit); with --autoplay the guided
 //                       descent flies it down, --camera map[@T] opens the orbit map (map-lm also
 //                       zooms in on the module), and offscreen snapshots include the instruments
@@ -49,6 +74,17 @@
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
+//   --photo SCRIPT      photo mode on a timeline (headless checks). SCRIPT is
+//                       T,dx,dy,dz,yawDeg,pitchDeg,sunDeg[,key=value...]: enter photo mode at run
+//                       time T, move the camera from the view it started at (x right, y up, z back,
+//                       along that view kept level), turn it (left and up positive) and set the sun
+//                       elevation. Trailing numbers may be left out. Keys: fov=DEG, roll=DEG,
+//                       az=DEG (sun direction), aim=1 (point at the starting place, the ship, before
+//                       the turn), save=T (Save photo at run time T), ui=T (write photo-ui.png: the
+//                       panel over the view), exit=T (leave photo mode). Prints PHOTO lines with the
+//                       lander and rover state on entry and exit and the view before and after
+//   --photo-dir DIR     where Save photo writes (default ~/Pictures/Quiet Moon; with --offscreen
+//                       the snapshot folder)
 
 import AppKit
 import MetalKit
@@ -73,6 +109,13 @@ struct LaunchOptions {
     var noPebbles = false
     var noSurfaceMap = false
     var surfaceTune: [String: Double] = [:]
+    /// Lander staging and HUD snapshots for headless checks (see the header and LanderHost.swift).
+    var hudSnapshot = false
+    var snapshotAGL: [Double] = []
+    var missions = false
+    var showControls = false
+    var demoScores: [(Int, Double, Int)] = []
+    var stage: String?
     /// --no-effects: no dust, tyre tracks or exhaust plume (for before/after renders).
     var noEffects = false
     /// --bench-effects: headless runs leave the effects out of every other frame and log the GPU
@@ -90,6 +133,10 @@ struct LaunchOptions {
     var poses: [CameraPose] = []
     var explore = false
     var drive = false
+    var driveAtRock: RockAim?
+    var roverOrbits: [(angles: SIMD2<Double>, from: Double)] = []
+    var roverPanelPath: String?
+    var roverHUDPath: String?
     /// --orbit: start in Orbital descent; --warp N requests a time warp there.
     var orbit = false
     var warp = 1.0
@@ -104,6 +151,9 @@ struct LaunchOptions {
     var upscaler: Renderer.Upscaler?
     /// --menu [MODE@T,...]: stay on the mode menu, hovering these modes from time T (headless checks).
     var menuScript: [(String, Double)]?
+    /// --photo SCRIPT (parsed by PhotoMode) and --photo-dir DIR.
+    var photoScript: String?
+    var photoDir: String?
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -113,6 +163,21 @@ struct LaunchOptions {
             case "--autoplay": o.autoplay = true
             case "--explore": o.explore = true
             case "--drive": o.drive = true
+            case "--drive-at-rock":
+                o.drive = true
+                let next = args[safe: i + 1].flatMap { $0.hasPrefix("--") ? nil : $0 }
+                if next != nil { i += 1 }
+                o.driveAtRock = RockAim(next)
+            case "--rover-orbit":
+                i += 1
+                o.roverOrbits = (args[safe: i] ?? "").split(separator: ";").compactMap { item in
+                    let parts = item.split(separator: "@")
+                    let v = (parts.first ?? "").split(separator: ",").compactMap { Double($0) }
+                    guard v.count == 2 else { return nil }
+                    return (SIMD2(v[0], v[1]) * .pi / 180, parts.count > 1 ? Double(parts[1]) ?? 0 : 0)
+                }
+            case "--rover-panel": i += 1; o.roverPanelPath = args[safe: i]
+            case "--rover-hud": i += 1; o.roverHUDPath = args[safe: i]
             case "--orbit": o.orbit = true
             case "--warp": i += 1; o.warp = Double(args[safe: i] ?? "") ?? 1
             case "--orbit-skip":
@@ -153,6 +218,18 @@ struct LaunchOptions {
                     let parts = item.split(separator: "=")
                     if parts.count == 2, let value = Double(parts[1]) { o.surfaceTune[String(parts[0])] = value }
                 }
+            case "--hud-snapshot": o.hudSnapshot = true
+            case "--snapshot-agl": i += 1; o.snapshotAGL = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
+            case "--missions": o.missions = true
+            case "--controls": o.showControls = true
+            case "--demo-scores":
+                i += 1
+                o.demoScores = (args[safe: i] ?? "").split(separator: ",").compactMap { item in
+                    let parts = item.split(separator: ":")
+                    guard parts.count == 3, let m = Int(parts[0]), let score = Double(parts[1]), let stars = Int(parts[2]) else { return nil }
+                    return (m, score, stars)
+                }
+            case "--stage": i += 1; o.stage = args[safe: i]
             case "--hdr":
                 o.hdrPeak = 4
                 if let next = args[safe: i + 1], let peak = Double(next) { o.hdrPeak = max(peak, 1); i += 1 }
@@ -173,6 +250,8 @@ struct LaunchOptions {
             case "--poses":
                 i += 1
                 o.poses = (args[safe: i] ?? "").split(separator: ";").compactMap { CameraPose(String($0)) }
+            case "--photo": i += 1; o.photoScript = args[safe: i]
+            case "--photo-dir": i += 1; o.photoDir = args[safe: i]
             case "--quit-after": i += 1; o.quitAfter = Double(args[safe: i] ?? "") ?? 0
             default: break
             }
@@ -261,10 +340,12 @@ struct QuietMoonApp: App {
                         MetalGameView(controller: controller)
                         HUDView(model: controller.hud)
                             .allowsHitTesting(false)
+                        LanderScreensView(hud: controller.hud, model: controller.landerScreens)
                         HelpOverlay(model: controller.front)
                             .allowsHitTesting(false)
                         OrbitHUDView(model: controller.orbitHUD, front: controller.front)
                         FrontEndView(model: controller.front)
+                        PhotoOverlay(controller: controller)
                     }
                 } else {
                     Text(holder.error ?? "Starting…").foregroundColor(.white)
@@ -326,6 +407,9 @@ final class GameMTKView: MTKView {
         // Shift arrives as a modifier change, not a key press
         if event.modifierFlags.contains(.shift) { controller?.keys.keyDown(Key.shift, isRepeat: true) }
         else { controller?.keys.keyUp(Key.shift); controller?.keys.keyUp(Key.rightShift) }
+        // Option slows the photo camera
+        if event.modifierFlags.contains(.option) { controller?.keys.keyDown(Key.option, isRepeat: true) }
+        else { controller?.keys.keyUp(Key.option) }
     }
     override func resignFirstResponder() -> Bool { controller?.keys.releaseAll(); setCapture(false); return true }
     override func mouseDown(with event: NSEvent) {
@@ -373,6 +457,7 @@ final class GameMTKView: MTKView {
         controller?.cabLookTarget = .zero
     }
     override func mouseDragged(with event: NSEvent) {
+        if let controller, controller.photoActive { controller.photoLook(dx: Double(event.deltaX), dy: Double(event.deltaY)); return }
         guard let controller, !controller.front.blocksGame else { return }
         if captured { mouseMoved(with: event); return }
         guard let last = lastDrag else { return }
@@ -402,6 +487,7 @@ final class GameMTKView: MTKView {
         controller.orbitPitch = min(max(controller.orbitPitch - Double(p.y - last.y) * 0.005, -0.2), 1.4)
     }
     override func scrollWheel(with event: NSEvent) {
+        if let controller, controller.photoActive { controller.photoScroll(Double(event.scrollingDeltaY)); return }
         guard let controller, !controller.front.blocksGame else { return }
         if controller.orbiting {
             // Web wheel deltaY: scrolling up is negative and zooms in; a notched wheel reports lines
@@ -433,6 +519,7 @@ struct MetalGameView: NSViewRepresentable {
         view.autoResizeDrawable = false
         controller.focusGame = { [weak view] in view?.window?.makeFirstResponder(view) }
         controller.setMouseCapture = { [weak view] on in view?.setCapture(on) }
+        controller.photo.viewSize = { [weak view] in view.map { (Int($0.drawableSize.width), Int($0.drawableSize.height)) } }
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         return view
     }
