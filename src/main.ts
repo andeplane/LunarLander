@@ -187,6 +187,7 @@ function applyVideoSettings(): void {
   rockManager.getMaterial().setParam('rockBump', settings.rockBump);
   engine.getSunShadows().setRoverShadowQuality(settings.shadowQuality);
   engine.setRenderScale(settings.renderScale);
+  engine.setViewAdaptationEnabled(settings.eyeAdaptation);
   engine.requestRender();
 }
 applyVideoSettings();

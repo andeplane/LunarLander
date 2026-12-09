@@ -566,6 +566,8 @@ final class GameController: NSObject, MTKViewDelegate {
         renderer.renderScale = Float(options.renderScale ?? (options.offscreen ? 1 : s.renderScale))
         renderer.upscaler = options.upscaler ?? (s.metalFXOn ? .metalFX : .bilinear)
         renderer.contactShading = !options.noContact
+        // Headless runs keep the default (on) so stills are repeatable; --no-adaptation turns it off
+        renderer.viewAdaptation.enabled = !options.noAdaptation && (options.offscreen || s.eyeAdaptationOn)
         if front.screen != .menu {
             renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
         }
