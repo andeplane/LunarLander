@@ -246,10 +246,12 @@ public final class Renderer {
             d.rasterSampleCount = 4
             return try device.makeRenderPipelineState(descriptor: d)
         }
-        terrainPipeline = try pipeline("mesh_vertex", "terrain_fragment")
-        let holeOn = MTLFunctionConstantValues()
-        var on = true
+        // terrain_fragment declares a function constant, so both variants are made with values for it
+        let holeOff = MTLFunctionConstantValues(), holeOn = MTLFunctionConstantValues()
+        var off = false, on = true
+        holeOff.setConstantValue(&off, type: .bool, index: 20)
         holeOn.setConstantValue(&on, type: .bool, index: 20)
+        terrainPipeline = try pipeline("mesh_vertex", "terrain_fragment", constants: holeOff)
         terrainHolePipeline = try pipeline("mesh_vertex", "terrain_fragment", constants: holeOn)
         meshPipeline = try pipeline("mesh_vertex", "mesh_fragment")
         rockPipeline = try pipeline("rock_vertex", "rock_fragment")
