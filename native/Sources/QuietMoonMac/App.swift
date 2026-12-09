@@ -16,6 +16,10 @@
 //                       rover, none) from run time T, to check the menu backdrop
 //   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
 //                       and --camera cab[@T] switches to the driver's seat
+//   --no-surface-map    turn the surface map off (terrain as it was without it: mesh normals, even grey)
+//   --surface-tune K=V,...  override surface map settings for a run: tone, ejecta, slope, cut (shader
+//                       strengths) and young, full, halo, rayYouth, rayShare, rayLength, dark, highland,
+//                       floor (SurfaceVariety)
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -39,6 +43,8 @@ struct LaunchOptions {
     var noRocks = false
     var noAudio = false
     var noPebbles = false
+    var noSurfaceMap = false
+    var surfaceTune: [String: Double] = [:]
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
     var camera: String?
     var cameraAt = 0.0
@@ -81,6 +87,13 @@ struct LaunchOptions {
             case "--no-rocks": o.noRocks = true
             case "--no-audio": o.noAudio = true
             case "--no-pebbles": o.noPebbles = true
+            case "--no-surface-map": o.noSurfaceMap = true
+            case "--surface-tune":
+                i += 1
+                for item in (args[safe: i] ?? "").split(separator: ",") {
+                    let parts = item.split(separator: "=")
+                    if parts.count == 2, let value = Double(parts[1]) { o.surfaceTune[String(parts[0])] = value }
+                }
             case "--camera":
                 i += 1
                 let parts = (args[safe: i] ?? "").split(separator: "@")

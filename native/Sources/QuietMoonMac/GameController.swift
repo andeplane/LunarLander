@@ -172,6 +172,7 @@ final class GameController: NSObject, MTKViewDelegate {
         setUpFrontEnd()
         renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
+        applySurfaceOptions()
         hud.data.autoplay = options.autoplay
     }
 
@@ -454,6 +455,32 @@ final class GameController: NSObject, MTKViewDelegate {
             case .explore: break
             }
         }
+    }
+
+    /// --no-surface-map and --surface-tune.
+    private func applySurfaceOptions() {
+        let surface = renderer.surface
+        surface.enabled = !options.noSurfaceMap
+        var variety = surface.variety
+        for (key, value) in options.surfaceTune {
+            switch key {
+            case "tone": surface.toneStrength = Float(value)
+            case "ejecta": surface.ejectaBrightness = Float(value)
+            case "slope": surface.slopeDarkening = Float(value)
+            case "cut": surface.craterletCut = Float(value)
+            case "young": variety.youngStart = value
+            case "full": variety.youngFull = value
+            case "halo": variety.haloExtent = value
+            case "rayYouth": variety.rayYouth = value
+            case "rayShare": variety.rayShare = value
+            case "rayLength": variety.rayLength = value
+            case "dark": variety.darkPatch = value
+            case "highland": variety.highland = value
+            case "floor": variety.oldFloor = value
+            default: print("surface-tune: unknown key \(key)")
+            }
+        }
+        surface.variety = variety
     }
 
     /// Applies saved settings to the renderer (cheap, every frame).
