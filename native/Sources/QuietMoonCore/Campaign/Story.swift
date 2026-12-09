@@ -76,6 +76,7 @@ public struct CaptionQueue: Sendable {
             if remaining > 0 { return nil }
             showing = nil
             gapLeft = gap
+            return nil  // the gap starts on the next step, so lines never run back to back
         }
         if gapLeft > 0 {
             gapLeft -= dt
