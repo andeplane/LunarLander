@@ -87,11 +87,15 @@ void main() {
 
   // Direct sunlight, dimmed and reddened by the long air path near the terminator
   vec3 sunlight = sunTransmittance(mu0) * sunRadiance;
-  vec3 color = albedo * max(mu0, 0.0) * sunlight;
+  // Mostly Lambert, part Lommel-Seeliger (clouds and haze scatter in depth):
+  // the day side stays bright closer to the terminator, which reads sharper.
+  float lit = max(mu0, 0.0);
+  float diffuse = 0.65 * lit + 0.7 * lit / (lit + max(mu, 0.3));
+  vec3 color = albedo * diffuse * sunlight;
 
   // Glint of the Sun on open water
   vec3 h = normalize(l + v);
-  float glint = pow(max(dot(n, h), 0.0), 180.0) * 2.5 + pow(max(dot(n, h), 0.0), 24.0) * 0.06;
+  float glint = pow(max(dot(n, h), 0.0), 220.0) * 0.8 + pow(max(dot(n, h), 0.0), 30.0) * 0.03;
   color += sunlight * glint * water * (1.0 - cloud) * smoothstep(0.0, 0.1, mu0);
 
   // Blue air over the lit side: thicker towards the limb. The air stays lit a

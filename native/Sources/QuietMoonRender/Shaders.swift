@@ -834,11 +834,15 @@ static float3 earthSurface(float3 n, float3 v, float3 l, float2 uv, texture2d<fl
 
     float3 albedo = mix(day, float3(0.82), cloud);
     float3 sunlight = sunTransmittance(mu0) * EARTH_SUN_RADIANCE;
-    float3 color = albedo * max(mu0, 0.0) * sunlight;
+    // Mostly Lambert, part Lommel-Seeliger (clouds and haze scatter in depth):
+    // the day side stays bright closer to the terminator, which reads sharper.
+    float lit = max(mu0, 0.0);
+    float diffuse = 0.65 * lit + 0.7 * lit / (lit + max(mu, 0.3));
+    float3 color = albedo * diffuse * sunlight;
 
     // Sun glint on open water
     float nh = max(dot(n, normalize(l + v)), 0.0);
-    float glint = pow(nh, 180.0) * 2.5 + pow(nh, 24.0) * 0.06;
+    float glint = pow(nh, 220.0) * 0.8 + pow(nh, 30.0) * 0.03;
     color += sunlight * glint * water * (1.0 - cloud) * smoothstep(0.0, 0.1, mu0);
 
     // Blue air over the lit side, thicker towards the limb; lit a little past the terminator
