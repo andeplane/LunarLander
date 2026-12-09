@@ -101,7 +101,6 @@ extension GameController {
         keys.blockHeld()         // keys held for the game do not move the camera
         photo.camera = nil
         photo.start = nil
-        photo.returning = nil
         photo.observerAtEntry = photo.lastGameView
         logPhotoState("enter")
         photo.saveRequested = false
@@ -167,12 +166,13 @@ extension GameController {
     /// it swaps in the free camera and the panel's sun; otherwise it only finishes a restore.
     func photoFrame(_ scene: inout SceneState, dt: Double, time: Double) {
         runPhotoScript(time: time)
+        if !photoActive, photo.logRestoredView {
+            photo.logRestoredView = false
+            logPhotoView("restored", camera: scene.camera, time: time)
+        }
+        // Also when photo mode was left and entered again before a frame was drawn
+        finishPhotoExit(gameCamera: scene.camera)
         guard photoActive else {
-            if photo.logRestoredView {
-                photo.logRestoredView = false
-                logPhotoView("restored", camera: scene.camera, time: time)
-            }
-            finishPhotoExit(gameCamera: scene.camera)
             photo.lastGameView = scene.camera.position
             return
         }
