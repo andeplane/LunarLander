@@ -239,6 +239,7 @@ final class VisionMoonEngine {
 
         var scene = SceneState()
         scene.time = now - startTime
+        scene.paused = held   // dust and tracks freeze with the game
         let rig = makeRig(&scene, roverAlpha: roverAlpha, dt: held ? 0 : dt)
 
         var views: [Renderer.RenderView] = []
