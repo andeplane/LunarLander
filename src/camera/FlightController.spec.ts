@@ -82,7 +82,8 @@ function makeController(options?: {
   const chunkManager =
     options?.withTerrain === false
       ? undefined
-      : makeChunkManagerStub(options?.terrainHeight ?? 0).stub;
+      : // null means terrain not loaded yet (so not `?? 0`)
+        makeChunkManagerStub(options?.terrainHeight === undefined ? 0 : options.terrainHeight).stub;
   const controller = new FlightController(camera, input, config, chunkManager);
   return { controller, camera, input, config };
 }
@@ -256,7 +257,9 @@ describe(FlightController.name, () => {
       const { controller, input } = makeController({ cameraY: agl, terrainHeight: 0 });
       input.state.keys.add('q');
       controller.update(DT);
-      return controller.getCurrentSpeed();
+      // Divide out the altitude factor every direction shares, leaving the
+      // extra descent slowdown (on a 10 m/s base)
+      return controller.getCurrentSpeed() / groundSpeedFactor(agl);
     }
 
     it('applies no slowdown above 50m AGL', () => {
@@ -275,18 +278,19 @@ describe(FlightController.name, () => {
       expect(descentSpeedAtAgl(0.5)).toBeCloseTo(0, 5);
     });
 
-    it('does not slow upward movement near the ground', () => {
+    it('does not apply the descent slowdown to upward movement', () => {
       const { controller, input } = makeController({ cameraY: 1, terrainHeight: 0 });
       input.state.keys.add('e');
       controller.update(DT);
-      expect(controller.getCurrentSpeed()).toBeCloseTo(10, 3);
+      // Only the altitude factor shared by all directions
+      expect(controller.getCurrentSpeed()).toBeCloseTo(10 * groundSpeedFactor(1), 3);
     });
   });
 
   describe('ground speed scaling', () => {
     /** Horizontal speed from holding W for one update at the given AGL (terrain at 0). */
-    function forwardSpeedAtAgl(agl: number, terrainHeight: number | null = 0): number {
-      const { controller, input } = makeController({ cameraY: agl, terrainHeight });
+    function forwardSpeedAtAgl(agl: number): number {
+      const { controller, input } = makeController({ cameraY: agl, terrainHeight: 0 });
       input.state.keys.add('w');
       controller.update(DT);
       return controller.getCurrentSpeed();
@@ -338,9 +342,35 @@ describe(FlightController.name, () => {
       expect(controller.getCurrentSpeed()).toBeCloseTo(10 * groundSpeedFactor(2), 2);
     });
 
-    it('does not scale vertical speed', () => {
-      const { controller, input } = makeController({ cameraY: 1, terrainHeight: 0 });
+    it('scales climbing too, so the direction of travel is kept', () => {
+      const { controller, input } = makeController({ cameraY: 2, terrainHeight: 0 });
       input.state.keys.add('e');
+      controller.update(DT);
+      expect(controller.getCurrentSpeed()).toBeCloseTo(10 * groundSpeedFactor(2), 3);
+
+      // W + E climbs at 45 degrees near the ground, as it does high up
+      const diagonal = makeController({ cameraY: 2, terrainHeight: 0 });
+      diagonal.input.state.keys.add('w');
+      diagonal.input.state.keys.add('e');
+      const start = diagonal.camera.position.clone();
+      diagonal.controller.update(DT);
+      const moved = diagonal.camera.position.clone().sub(start);
+      expect(moved.y).toBeCloseTo(-moved.z, 9);
+    });
+
+    it('forgets the old altitude factor after the camera is moved externally', () => {
+      const terrain = makeChunkManagerStub(0);
+      const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 100000);
+      camera.position.set(0, 1, 0);
+      const input = makeInputStub();
+      const controller = new FlightController(camera, input, BASE_CONFIG, terrain.stub);
+      input.state.keys.add('w');
+      controller.update(DT);
+      expect(controller.getCurrentSpeed()).toBeLessThan(1);
+      // Teleport over terrain that has not loaded yet
+      terrain.getHeightAt.mockReturnValue(null as unknown as number);
+      camera.position.set(0, 500, 0);
+      controller.syncFromCamera();
       controller.update(DT);
       expect(controller.getCurrentSpeed()).toBeCloseTo(10, 3);
     });

@@ -10,12 +10,12 @@ export const GROUND_SPEED_SCALE_HEIGHT = 60;
 export const GROUND_SPEED_HEIGHT_OFFSET = 3;
 
 /**
- * Fraction of the commanded horizontal speed allowed at `altitudeAGL` metres
+ * Fraction of the commanded flight speed allowed at `altitudeAGL` metres
  * above the ground: 1 - exp(-(h + 3) / 60). Flying low feels as fast as it
- * looks: with the 50 m/s base about 3 m/s at the 0.5 m floor, 6.5 m/s at 5 m,
+ * looks: with the 50 m/s base about 3 m/s at the 0.5 m floor, 6 m/s at 5 m,
  * 10 m/s at 10 m, 30 m/s at 50 m, 41 m/s at 100 m and full speed from a few
- * hundred metres up. Smooth and monotonic, so crossing a crater rim eases the
- * speed instead of stepping it.
+ * hundred metres up. Smooth and monotonic in altitude; where the altitude
+ * itself jumps (off a cliff edge) the velocity easing smooths the change.
  */
 export function groundSpeedFactor(altitudeAGL: number): number {
   const h = Math.max(altitudeAGL, 0);
@@ -27,7 +27,7 @@ export function groundSpeedFactor(altitudeAGL: number): number {
  * - Free-flight 5DOF camera controls (no roll)
  * - Smooth acceleration/deceleration
  * - Speed adjustment via scroll wheel
- * - Horizontal speed that slows near the ground (groundSpeedFactor)
+ * - Flight speed that slows near the ground (groundSpeedFactor)
  * - Camera movement based on input
  * - Terrain collision prevention
  */
@@ -46,9 +46,9 @@ export class FlightController {
   // Shift key speed boost multiplier
   private readonly shiftSpeedMultiplier: number = 3.0;
 
-  // Horizontal speed factor from the last altitude we could measure (kept
-  // while the terrain under the camera is still loading)
-  private horizontalSpeedFactor: number = 1.0;
+  // Speed factor from the last altitude we could measure (kept while the
+  // terrain under the camera is still loading; reset by syncFromCamera)
+  private altitudeSpeedFactor: number = 1.0;
   
   // Euler angles for rotation (pitch, yaw only - no roll)
   private pitch: number = 0; // Up/down rotation
@@ -94,6 +94,8 @@ export class FlightController {
     this.yaw = this.rotationEuler.y;
     this.pitch = this.rotationEuler.x;
     this.velocity.set(0, 0, 0);
+    // The camera may have moved anywhere; forget the old altitude's factor
+    this.altitudeSpeedFactor = 1.0;
   }
 
   /**
@@ -231,13 +233,14 @@ export class FlightController {
     const baseTargetSpeed = this.config.baseSpeed * this.speedMultiplier * shiftBoost;
 
     // Speed scaling based on Altitude Above Ground Level (AGL):
-    // - horizontal speed (relative to the surface) shrinks near the ground
+    // - the whole flight speed shrinks near the ground (the direction of
+    //   travel is kept, so W+E or W+Q still flies the same angle)
     // - descending slows further approaching the minimum altitude
     let ySpeedFactor = 1.0;
     const terrainHeight = this.chunkManager?.getHeightAt(this.camera.position.x, this.camera.position.z) ?? null;
     if (terrainHeight !== null) {
       const altitudeAGL = this.camera.position.y - terrainHeight;
-      this.horizontalSpeedFactor = groundSpeedFactor(altitudeAGL);
+      this.altitudeSpeedFactor = groundSpeedFactor(altitudeAGL);
 
       if (this.moveDirection.y < 0) {
         // Custom smooth slowdown curve (breakpoints intentionally hardcoded;
@@ -263,14 +266,13 @@ export class FlightController {
         }
       }
     }
-    const horizontalSpeed = baseTargetSpeed * this.horizontalSpeedFactor;
+    const targetSpeed = baseTargetSpeed * this.altitudeSpeedFactor;
 
-    // Split movement into horizontal and vertical components to apply scaling separately
     // (reusable vector, avoids per-frame allocation)
     this.targetVelocity.set(
-      this.moveDirection.x * horizontalSpeed, // Horizontal X - scaled by altitude
-      this.moveDirection.y * baseTargetSpeed * ySpeedFactor, // Vertical Y - scaled by ySpeedFactor
-      this.moveDirection.z * horizontalSpeed // Horizontal Z - scaled by altitude
+      this.moveDirection.x * targetSpeed,
+      this.moveDirection.y * targetSpeed * ySpeedFactor, // Vertical Y - descent also scaled by ySpeedFactor
+      this.moveDirection.z * targetSpeed
     );
 
     // Smooth acceleration/deceleration using exponential decay
@@ -284,9 +286,9 @@ export class FlightController {
     // Prevent collision with terrain
     if (this.chunkManager) {
       // 1. Ensure current altitude is respected (prevents sinking if terrain loads under us)
-      const currentTerrainHeight = this.chunkManager.getHeightAt(this.camera.position.x, this.camera.position.z);
-      if (currentTerrainHeight !== null) {
-        const minHeight = currentTerrainHeight + this.config.minAltitudeAGL;
+      // (the camera has not moved since terrainHeight was sampled above)
+      if (terrainHeight !== null) {
+        const minHeight = terrainHeight + this.config.minAltitudeAGL;
         if (this.camera.position.y < minHeight) {
           this.camera.position.y = minHeight;
           // Sync targetPosition if we were forced up

@@ -178,10 +178,10 @@ final class FreeFlightTests: XCTestCase {
         XCTAssertEqual(FreeFlight.descentFactor(altitude: 1), 0.25, accuracy: 1e-12)
         XCTAssertEqual(FreeFlight.descentFactor(altitude: 0.5), 0)
         XCTAssertEqual(FreeFlight.descentFactor(altitude: 27.5), 0.75, accuracy: 1e-12)
-        // Climbing is never slowed
+        // Climbing gets only the altitude factor every direction shares, no descent slowdown
         let up = FreeFlight(position: [0, 0.6, 0], baseSpeed: 10)
         fly(up, seconds: 3, move: [0, 1, 0], ground: flat)
-        XCTAssertEqual(up.velocity.y, 10, accuracy: 0.05)
+        XCTAssertEqual(up.velocity.y, 10 * FreeFlight.groundSpeedFactor(altitude: up.altitude), accuracy: 0.1)
     }
 
     func testHorizontalSpeedShrinksNearTheGround() {
@@ -196,7 +196,7 @@ final class FreeFlightTests: XCTestCase {
             XCTAssertGreaterThan(k, previous)
             previous = k
         }
-        // 50 m/s base: about 4 m/s skimming at 2 m, 41 m/s at 100 m; climbing is not slowed
+        // 50 m/s base: about 4 m/s skimming at 2 m, 41 m/s at 100 m
         let low = FreeFlight(position: [0, 2, 0], baseSpeed: 50)
         fly(low, seconds: 3, move: low.forward, ground: flat)
         XCTAssertEqual(low.speed, 50 * FreeFlight.groundSpeedFactor(altitude: 2), accuracy: 0.05)
@@ -204,9 +204,11 @@ final class FreeFlightTests: XCTestCase {
         let mid = FreeFlight(position: [0, 100, 0], baseSpeed: 50)
         fly(mid, seconds: 3, move: mid.forward, ground: flat)
         XCTAssertEqual(mid.speed, 41, accuracy: 0.5)
-        let climb = FreeFlight(position: [0, 2, 0], baseSpeed: 50)
-        fly(climb, seconds: 0.5, move: [0, 1, 0], ground: flat)
-        XCTAssertGreaterThan(climb.velocity.y, 40)
+        // The whole wish is scaled, so a 10° look-up climb stays 10° near the ground
+        let climb = FreeFlight(position: [0, 2, 0], baseSpeed: 20)
+        let pitch = 10 * Double.pi / 180
+        climb.step(dt: 1.0 / 60, move: [0, sin(pitch), -cos(pitch)], ground: flat)
+        XCTAssertEqual(atan2(climb.velocity.y, -climb.velocity.z), pitch, accuracy: 1e-9)
     }
 
     func testPlacementHeadingAndSpeedScaling() {

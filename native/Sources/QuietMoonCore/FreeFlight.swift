@@ -3,8 +3,9 @@
 // it, so a keyboard, a game controller or a headset can drive it.
 //
 // The velocity eases toward the wished velocity (rate 5), the boost triples
-// the speed, horizontal speed shrinks near the ground (groundSpeedFactor),
-// descent slows near the ground and the flyer never goes below 0.5 m above it.
+// the speed, all speed shrinks near the ground (groundSpeedFactor, keeping the
+// direction), descent slows further near the ground and the flyer never goes
+// below 0.5 m above it.
 
 import Foundation
 import simd
@@ -50,7 +51,7 @@ public final class FreeFlight {
         baseSpeed = min(max(baseSpeed * factor, Self.speedRange.lowerBound), Self.speedRange.upperBound)
     }
 
-    /// Fraction of the commanded horizontal speed allowed at `altitude` metres above the ground,
+    /// Fraction of the commanded flight speed allowed at `altitude` metres above the ground,
     /// 1 - exp(-(h + 3) / 60), as groundSpeedFactor in src/camera/FlightController.ts: with a
     /// 50 m/s base about 3 m/s at the 0.5 m floor, 10 m/s at 10 m, 30 m/s at 50 m, 41 m/s at
     /// 100 m and full speed from a few hundred metres up.
@@ -78,8 +79,9 @@ public final class FreeFlight {
         let speed = baseSpeed * (boost ? Self.boostFactor : 1)
         let here = ground(position.x, position.z)
         let ySpeed = wish.y < 0 ? Self.descentFactor(altitude: position.y - here) : 1
-        let surfaceSpeed = speed * Self.groundSpeedFactor(altitude: position.y - here)
-        let target = SIMD3(wish.x * surfaceSpeed, wish.y * speed * ySpeed, wish.z * surfaceSpeed)
+        // The whole wish is scaled, so flying where you look keeps its angle near the ground
+        let scaled = speed * Self.groundSpeedFactor(altitude: position.y - here)
+        let target = SIMD3(wish.x * scaled, wish.y * scaled * ySpeed, wish.z * scaled)
         velocity += (target - velocity) * (1 - exp(-Self.response * dt))
         position.y = max(position.y, here + Self.groundClearance)
         var next = position + velocity * dt
