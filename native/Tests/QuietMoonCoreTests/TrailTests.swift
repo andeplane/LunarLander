@@ -9,6 +9,9 @@ final class TrailTests: XCTestCase {
     private static let sampler = TerrainHeightSampler()
     private static let plover = SIMD2<Double>(0, 0)
     private static let route = TrailRoute(plover: plover) { sampler.height($0, $1) }
+    /// Where the Mac's campaign puts the Plover when phase 2 is started on its own (the lander
+    /// game's first pad).
+    private static let padPlover = SIMD2<Double>(608, -2761)
 
     func testRouteRunsEastAboutFourKilometresOverGentleGround() {
         let route = Self.route
@@ -130,11 +133,43 @@ final class TrailTests: XCTestCase {
         XCTAssertTrue(phase.isActive("depotTwo"))
     }
 
+    /// Wherever the Plover stands, the autopilot finds a second station for each depot from
+    /// where its first bearing would be taken, and the two bearings make a fix near the stake.
+    func testSecondBearingStationsGiveAFix() {
+        let sampler = Self.sampler
+        let height: (Double, Double) -> Double = { sampler.height($0, $1) }
+        for plover in [Self.plover, Self.padPlover, SIMD2(-1500, 900), SIMD2(2500, 2500)] {
+            let route = TrailRoute(plover: plover, height: height)
+            for depot in [TrailSiteID.depotTwo, .depotOne] {
+                let stake = route.site(depot).position
+                // First heard along the line (or beside the stake when the ground hides it)
+                var station = stake + simd_normalize(route.points[0] - stake) * 8
+                var d = 0.0
+                while d < route.worldLength {
+                    let q = route.point(at: d)
+                    if TrailPinger.audible(receiver: q, stake: stake, height: height) { station = q; break }
+                    d += 2
+                }
+                let first = TrailBearing(station: station, degrees: TrailPinger.loopReading(from: station, to: stake), target: depot)
+                let stations = TrailAutopilot.secondStations(first: first, stake: stake, height: height)
+                guard simd_distance(station, stake) > 40 else { continue }
+                XCTAssertFalse(stations.isEmpty, "no second station for \(depot) with the Plover at \(plover)")
+                for q in stations {
+                    let second = TrailBearing(station: q, degrees: TrailPinger.loopReading(from: q, to: stake), target: depot)
+                    let fix = TrailPinger.cross(first, second)
+                    XCTAssertNotNil(fix, "station \(q) gives no fix for \(depot)")
+                    if let fix { XCTAssertLessThan(simd_distance(fix, stake), 25) }
+                }
+            }
+        }
+    }
+
     /// The whole phase, played by the autopilot on the real terrain with the real rover body.
     func testAutopilotCompletesTheTrail() {
         let sampler = Self.sampler
         let ground = TerrainRoverGround(sampler: sampler)
-        let phase = TrailPhase(route: Self.route) { sampler.height($0, $1) }
+        let route = TrailRoute(plover: Self.padPlover) { sampler.height($0, $1) }
+        let phase = TrailPhase(route: route) { sampler.height($0, $1) }
         let start = phase.route.points[0]
         let spot = RoverParking.spot(nearX: start.x, z: start.y) { sampler.height($0, $1) }
         let rover = RoverBody(ground: ground, spawn: spot, yaw: -.pi / 2)

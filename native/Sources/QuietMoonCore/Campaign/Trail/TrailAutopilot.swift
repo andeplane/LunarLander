@@ -40,6 +40,7 @@ public final class TrailAutopilot {
     /// The second-bearing station being driven to (this frame's goal), and the last one tried per depot.
     private var currentStation: Int?
     private var triedStation: [TrailSiteID: Int] = [:]
+    private var stationCache: [TrailSiteID: [SIMD2<Double>]] = [:]
     /// Depots whose fix the buggy has reached: from there it heads for the stake itself.
     private var closingIn: Set<TrailSiteID> = []
     /// Times the autopilot asked for the buggy to be put back on its wheels.
@@ -149,6 +150,33 @@ public final class TrailAutopilot {
         return c
     }
 
+    /// Places for the second bearing, best first: in earshot of the stake, at least 40 m from the
+    /// first station, and seen from the stake 35 to 70 degrees away from it, so the two lines cross
+    /// well over the 20 degrees a fix needs. The autopilot knows where the stake is; a player
+    /// learns it by driving across the line.
+    public static func secondStations(first: TrailBearing, stake: SIMD2<Double>,
+                                      height: (Double, Double) -> Double) -> [SIMD2<Double>] {
+        let out = first.station - stake
+        guard simd_length(out) > 1 else { return [] }
+        let back = simd_normalize(out)
+        let reach = simd_length(out)
+        var result: [SIMD2<Double>] = []
+        for degrees in [40.0, -40, 55, -55, 70, -70] {
+            let a = degrees * .pi / 180
+            let dir = SIMD2(back.x * cos(a) - back.y * sin(a), back.x * sin(a) + back.y * cos(a))
+            for r in [reach * 0.8, reach * 0.6, reach * 0.95, reach * 0.4] where r >= 30 {
+                let q = stake + dir * r
+                if simd_distance(q, first.station) >= TrailPinger.minimumBaseline + 5,
+                   TrailPinger.audible(receiver: q, stake: stake, height: height) {
+                    result.append(q)
+                    break
+                }
+            }
+        }
+        // Nearest to the first station first: the shortest drive
+        return result.sorted { simd_distance($0, first.station) < simd_distance($1, first.station) }
+    }
+
     /// Rest whenever the phase wants the night spent, and the clock is short of the last pass.
     private func wantsRest(_ phase: TrailPhase) -> Bool {
         guard let last = HeronPasses.passes.last else { return false }
@@ -192,15 +220,13 @@ public final class TrailAutopilot {
             }
             let mine = phase.progress.bearings.filter { $0.target == depot }
             if let first = mine.first {
-                // Drive square across the first line to a second station, on ground where it still hears
-                let dir = TrailPinger.direction(first.degrees)
-                let across = SIMD2(-dir.y, dir.x)
-                var candidates: [SIMD2<Double>] = []
-                for (a, b) in [(60.0, 0.0), (-60, 0), (45, 30), (-45, 30), (90, 0), (-90, 0), (40, -20), (-40, -20)] {
-                    let q = first.station + across * a + dir * b
-                    if TrailPinger.audible(receiver: q, stake: stake, height: phase.groundHeight) { candidates.append(q) }
+                // A second station where the stake is still heard and the lines will cross steeply
+                var candidates = stationCache[depot] ?? Self.secondStations(first: first, stake: stake, height: phase.groundHeight)
+                stationCache[depot] = candidates
+                if candidates.isEmpty {
+                    let dir = TrailPinger.direction(first.degrees)
+                    candidates = [first.station + SIMD2(-dir.y, dir.x) * 80]
                 }
-                if candidates.isEmpty { candidates = [first.station + across * 60] }
                 let index = (stationAttempts[depot] ?? 0) % candidates.count
                 let station = candidates[index]
                 if simd_distance(p, station) <= 4.5, rover.stopped {
