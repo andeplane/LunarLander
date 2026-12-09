@@ -89,7 +89,7 @@ final class HomePhase: CampaignPhaseHost {
                                 slug: HomeClock.statusLine(hours: HomeClock.lowRoad - 0.01, tanks: state.tanks, lowRoad: true),
                                 paragraphs: ["Strapped in, in the dark. Teo comes over the hill at L+110 and the engine lights on his mark.",
                                              "W / S (or ↑ / ↓) pitch the nose over and back. Fly the green cue: flat, ugly, and on time. 1–6 warp the coast, C the map."],
-                                button: "LIGHT IT")
+                                button: "STRAP IN")
         case "porch":
             return CampaignCard(style: .title, kicker: id.kicker, title: "THE PORCH",
                                 slug: HomeClock.statusLine(hours: state.clockHours, tanks: tanks, lowRoad: true),
@@ -207,7 +207,15 @@ final class HomePhase: CampaignPhaseHost {
     }
 
     /// Kept more than three: a real climb on the pass after the window, and no time for the walk.
-    private var ordinaryRoad: Bool { packsKept > 3 }
+    /// Decided by the gauge, not the count: the tanks once every kept pack is in read 100 or more.
+    private var ordinaryRoad: Bool { tanksWithAllPacks(packsKept) >= 100 }
+
+    /// CLIMB once `packs` packs are pumped in (on top of what is already in the Plover).
+    private func tanksWithAllPacks(_ packs: Int) -> Double {
+        guard let state = director?.state else { return 84 + Double(packs) * HomeClock.tanksPerPack }
+        let full = state.ploverPropellantKg + Double(max(0, packs - packsPumped)) * PloverSpec.packKg
+        return ClimbGauge.tanks(propellantKg: full, dryKg: state.ploverDryKg)
+    }
 
     /// The tanks the drive starts from: the campaign's, if they make sense for the story here.
     static func startingTanks(_ state: CampaignState) -> Double {
@@ -325,7 +333,7 @@ final class HomePhase: CampaignPhaseHost {
 
     private func handle(_ event: DriveEvent, game: GameController, director: CampaignDirector) {
         let plan = drive.choiceMade ? drive.plan(keeping: drive.packs) : nil
-        for line in GettingHomeScript.drive(event, plan: plan, loaded: drive.loaded) { director.say(line) }
+        for line in GettingHomeScript.drive(event, plan: plan, loaded: drive.loaded, km: drive.km) { director.say(line) }
         switch event {
         case .choice:
             director.objectives.activate(GettingHomeScript.Step.choose.rawValue)
@@ -361,9 +369,9 @@ final class HomePhase: CampaignPhaseHost {
             slug: HomeClock.statusLine(hours: drive.hours, tanks: drive.tanksAtPorch),
             paragraphs: [
                 String(format: "Keep all %d: %.1f km/h. The Porch at %@, the last pack in at %@. CLIMB %.0f, a real climb, but not on the window. Heron's next pass is at L+110, and no time for anything but the pump.",
-                       all, HomeClock.buggySpeed(packs: all), clock(six.arrival), clock(six.fuelled), six.tanks),
+                       all, HomeClock.buggySpeed(packs: all), clock(six.arrival), clock(six.fuelled), tanksWithAllPacks(all).rounded(.down)),
                 String(format: "Drop to three: 12.5 km/h. The Porch at %@, pumped by %@ for the window pass. CLIMB %.0f, and Jonah's pencil says ninety-five: the low road. And an hour at the Porch.",
-                       clock(three.arrival), clock(three.fuelled), three.tanks),
+                       clock(three.arrival), clock(three.fuelled), tanksWithAllPacks(3).rounded(.down)),
             ],
             figure: String(format: "%.0f", drive.tanksAtPorch), figureCaption: "CLIMB IN THE PLOVER NOW",
             button: "DROP TO THREE", secondaryButton: "KEEP ALL \(all)", lockSeconds: 1.2)
@@ -374,11 +382,11 @@ final class HomePhase: CampaignPhaseHost {
             director.objectives.complete(GettingHomeScript.Step.choose.rawValue, activateNext: false)
             director.objectives.setTitle(GettingHomeScript.Step.choose.rawValue,
                                          keep > 3 ? "Kilometre 30: kept all \(keep) packs" : "Kilometre 30: dropped to three packs")
-            if keep > 3 {
-                director.objectives.setTitle(GettingHomeScript.Step.launch.rawValue, "Light on Teo's mark and climb to Heron's orbit")
-            }
             director.update { $0.counts["homePacks"] = keep }
             self.packsKept = keep
+            if self.ordinaryRoad {
+                director.objectives.setTitle(GettingHomeScript.Step.launch.rawValue, "Light on Teo's mark and climb to Heron's orbit")
+            }
         }
     }
 
@@ -464,7 +472,7 @@ final class HomePhase: CampaignPhaseHost {
         setSky(game: game, sun: HomeClock.porchSun(hours: now))
 
         // The window pass
-        if !signalled, !signalling, now >= HomeClock.window - 0.5 / 60 {
+        if !signalled, !signalling, !awaitingRetry, dt > 0, now >= HomeClock.window - 0.5 / 60 {
             beginSignal(director: director)
         }
         if signalling { updateSignal(game: game, director: director) }
@@ -584,6 +592,7 @@ final class HomePhase: CampaignPhaseHost {
         // Heron has set: nothing heard
         if passTime > 0 && elevation < 0 {
             signalling = false
+            awaitingRetry = true
             game.lowRoadHUD.data.signal = nil
             game.campaign.showCard(CampaignCard(
                 style: .warning, kicker: "ORBIT SIXTY-SEVEN", title: "NOTHING HEARD",
@@ -592,12 +601,15 @@ final class HomePhase: CampaignPhaseHost {
                              "Look at the moving star and the mirror puts the Sun on it. Hold it there a moment, then look away, three times."],
                 button: "TRY THE PASS AGAIN")) { [weak self, weak director] _ in
                 guard let self, let director else { return }
+                self.awaitingRetry = false
                 self.beginSignal(director: director)
             }
         }
     }
 
     private var lastDt = 1.0 / 60
+    /// The "nothing heard" card is up: the pass restarts only from its button.
+    private var awaitingRetry = false
 
     private func afterSignal(director: CampaignDirector) {
         if !allPumped {

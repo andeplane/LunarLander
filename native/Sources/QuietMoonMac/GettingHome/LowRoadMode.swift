@@ -210,9 +210,11 @@ final class LowRoadMode {
             marker = SIMD2((ndc.x + 1) / 2, (1 - ndc.y) / 2)
         }
         let range = simd_distance(road.heron.position, road.plover.position)
-        if hud.data.heronMarker != marker || hud.data.mapView != (viewMode == .map) {
-            hud.data.heronMarker = range > 60 ? marker : nil
-            hud.data.heronMarkerLabel = Self.distance(range)
+        let shown = range > 60 ? marker : nil
+        let label = shown == nil ? hud.data.heronMarkerLabel : Self.distance(range)
+        if hud.data.heronMarker != shown || hud.data.heronMarkerLabel != label || hud.data.mapView != (viewMode == .map) {
+            hud.data.heronMarker = shown
+            hud.data.heronMarkerLabel = label
             hud.data.mapView = viewMode == .map
         }
         return scene

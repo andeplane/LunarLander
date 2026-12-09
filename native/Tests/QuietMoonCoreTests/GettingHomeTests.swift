@@ -332,4 +332,20 @@ final class GettingHomeTests: XCTestCase {
         XCTAssertEqual(GettingHomeScript.spokenSpeed(11.5), "eleven and a half")
         XCTAssertEqual("six packs".capitalizedFirst, "Six packs")
     }
+
+    func testNoIgnitionBeforeTheMark() {
+        let road = LowRoad(geology: Self.geology, config: Self.config(tanks: 96))
+        road.ignite()
+        XCTAssertEqual(road.phase, .countdown, "Space at T-30 is ignored")
+        _ = road.step(seconds: road.markTime - 0.5)
+        road.ignite()
+        XCTAssertEqual(road.phase, .burning)
+    }
+
+    func testDriveLinesFollowTheLoad() {
+        let three = GettingHomeScript.drive(.heronPass(orbit: 66), plan: HomeClock.plan(keeping: 3, tanksNow: 84), loaded: 3, km: 70)
+        XCTAssertTrue(three.contains { $0.text.contains("Three packs came out of the Well") })
+        let one = GettingHomeScript.drive(.dropped(packs: 1), plan: nil)
+        XCTAssertEqual(one.first?.text.hasPrefix("One pack stands"), true)
+    }
 }

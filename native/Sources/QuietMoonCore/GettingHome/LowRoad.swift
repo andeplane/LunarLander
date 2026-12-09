@@ -230,12 +230,15 @@ public final class LowRoad {
     public var timeToImpact: Double? { impactTime.map { $0 - time } }
 
     public var countdownRemaining: Double { max(0, markTime - time) }
+    /// The engine lights at most this long before the mark.
+    public static let earliestIgnition = 1.0
 
     // MARK: Control
 
-    /// Light the engine. Ignored once lit or after Teo has gone round.
+    /// Light the engine. Ignored before the last second of the count (Heron is placed for a
+    /// lift-off on the mark), once lit, or after Teo has gone round.
     public func ignite() {
-        guard phase == .countdown else { return }
+        guard phase == .countdown, countdownRemaining <= Self.earliestIgnition else { return }
         ignitionTime = time
         phase = .burning
         lastSolve = -1
@@ -264,10 +267,14 @@ public final class LowRoad {
             return 1
         case .coasting, .transfer:
             var limit = min(requested, 32)
-            let soon = [plan?.transferTime, plan.map { $0.arrivalTime - 120 }, impactTime.map { $0 - 120 }]
-                .compactMap { $0 }.filter { $0 > time }.min()
-            if let soon, soon - time < 60 { limit = 1 }
-            else if let soon, soon - time < 300 { limit = min(limit, 4) }
+            // Each event still ahead, with how long before it the warp must already be off
+            let events: [(at: Double, lead: Double)] = [
+                plan.map { ($0.transferTime, 0) }, plan.map { ($0.arrivalTime, 120) }, impactTime.map { ($0, 120) },
+            ].compactMap { $0 }.filter { $0.at > time }
+            for event in events {
+                let gap = event.at - event.lead - time
+                if gap < 60 { limit = 1 } else if gap < 300 { limit = min(limit, 4) }
+            }
             return max(1, limit)
         }
     }

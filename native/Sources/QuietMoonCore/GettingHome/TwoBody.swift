@@ -156,7 +156,14 @@ public enum TwoBody {
         var t = 0.0
         var last = s
         while t < horizon {
-            let next = min(horizon, t + step)
+            // Low over the ground, step short enough that no ridge fits between two samples
+            // (slopes under about 30°); high above every mountain, the full step.
+            var h = step
+            if simd_length(last.position) - moonRadius <= OrbitGeology.maxHeight + margin + 2_000 {
+                let speed = max(1, simd_length(last.velocity))
+                h = min(step, max(0.25, clearance(last.position) / (0.6 * speed)))
+            }
+            let next = min(horizon, t + h)
             let state = propagate(s, by: next)
             let r = simd_length(state.position)
             if r - moonRadius <= OrbitGeology.maxHeight + margin + 50, clearance(state.position) <= 0 {
