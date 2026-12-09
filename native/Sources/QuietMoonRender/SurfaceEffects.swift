@@ -40,7 +40,7 @@ public final class SurfaceEffects {
     public private(set) var blast: BlastState?
 
     // Look (tuned against offscreen renders)
-    public var plumeBrightness: Float = 0.9
+    public var plumeBrightness: Float = 1.1
     public var engineGlow: Float = 0.5
 
     private let trackPipeline: MTLRenderPipelineState

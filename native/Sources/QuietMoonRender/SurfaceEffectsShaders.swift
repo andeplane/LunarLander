@@ -10,12 +10,13 @@ let surfaceEffectsShaderSource = #"""
 /// Airborne fines are brighter than the packed surface they came from.
 constant float3 DUST_ALBEDO = float3(0.205, 0.188, 0.165);
 
-/// Light scattered by a thin cloud of grains: every grain faces the sun on one side,
-/// so the cloud is brightest with the sun behind the viewer and glows again around the sun.
+/// Light scattered by a thin cloud of grains. Unlike the ground, whose brightness falls with
+/// the sine of the sun's height, every grain is lit square on, so under a low sun the cloud is
+/// brighter than the surface from any side, and brightest looking towards the sun.
 static float3 dustLight(constant FrameUniforms& f, float3 toEye, float sunVis) {
     float cosPhase = dot(toEye, f.sunDir.xyz);
-    float lit = 0.3 + 0.7 * pow(0.5 + 0.5 * cosPhase, 1.5);
-    float forward = 1.8 * pow(saturate(0.5 - 0.5 * cosPhase), 10.0);
+    float lit = 0.55 + 0.45 * pow(0.5 + 0.5 * cosPhase, 1.5);
+    float forward = 2.0 * pow(saturate(0.5 - 0.5 * cosPhase), 3.0);
     float3 sun = float3(1.0) * (f.sunDir.w * sunVis * (lit + forward));
     float3 earth = float3(0.667, 0.733, 0.8) * (f.earthDir.w * 0.6);
     float3 ambient = float3(1.0, 0.96, 0.9) * (f.params0.y * f.params1.z);
@@ -38,6 +39,14 @@ static float ringNoise(float turn, float along, float cells) {
     float a1 = fmod(a0 + 1.0, cells);
     return mix(mix(dustHash(float2(a0, x0)), dustHash(float2(a1, x0)), ta),
                mix(dustHash(float2(a0, x0 + 1.0)), dustHash(float2(a1, x0 + 1.0)), ta), tx);
+}
+
+/// Value noise on a plane, one cell per unit.
+static float soilNoise(float2 p) {
+    float2 i = floor(p), t = p - i;
+    t = t * t * (3.0 - 2.0 * t);
+    return mix(mix(dustHash(i), dustHash(i + float2(1.0, 0.0)), t.x),
+               mix(dustHash(i + float2(0.0, 1.0)), dustHash(i + float2(1.0, 1.0)), t.x), t.y);
 }
 
 // --- Tyre tracks: ribbons pressed into the ground, multiplied over the terrain ---
@@ -92,16 +101,22 @@ constant float TRACK_HALF_WIDTH = 0.125;
 /// The tyres were woven wire mesh with titanium chevron cleats over half the tread.
 static float2 trackPrint(float across, float along, float chevronFade, float meshFade) {
     float a = abs(across) / TRACK_HALF_WIDTH;
-    float tread = 1.0 - smoothstep(0.66, 0.9, a);
-    float h = -0.007 * tread;                                                   // pressed floor
-    h += 0.0035 * smoothstep(0.7, 0.9, a) * (1.0 - smoothstep(0.9, 1.0, a));    // soil squeezed up at the edges
+    float tread = 1.0 - smoothstep(0.62, 0.92, a);
+    // Soil is not uniform: the print is deep and sharp in places, shallow and crumbled in others
+    float firm = 0.7 + 0.3 * soilNoise(float2(across * 3.0, along * 1.3));
+    // Rotated off the tread axes, or the noise lattice shows as rows of dots
+    float crumble = soilNoise(float2(across * 0.80 + along * 0.60, along * 0.80 - across * 0.60) * 47.0);
+    float h = -0.006 * tread * firm;                                            // pressed floor
+    h += 0.003 * smoothstep(0.66, 0.9, a) * (1.0 - smoothstep(0.9, 1.0, a));    // soil squeezed up at the edges
     float phase = along / 0.066 + a * 1.2;                                      // chevrons, point leading
     float tri = abs(fract(phase) - 0.5) * 2.0;
-    float cleat = smoothstep(0.38, 0.62, tri) * tread * chevronFade;
-    h -= 0.0045 * cleat;
+    // Rounded ridges, not cut steps: regolith slumps as the cleat lifts out
+    float cleat = smoothstep(0.24, 0.76, tri) * tread * chevronFade * firm;
+    h -= 0.0045 * cleat * (0.7 + 0.3 * crumble);
+    h += 0.0005 * (crumble - 0.5) * tread * chevronFade;                        // loose crumbs in the print
     float2 m = float2(across + along, across - along) * (PI_F / 0.00825);       // wire mesh between the cleats
-    h += 0.0007 * sin(m.x) * sin(m.y) * tread * (1.0 - cleat) * meshFade;
-    return float2(h, 0.13 * tread + 0.07 * cleat);
+    h += 0.0003 * sin(m.x) * sin(m.y) * tread * (1.0 - cleat) * meshFade;
+    return float2(h, 0.09 * tread + 0.03 * cleat);
 }
 
 fragment float4 track_fragment(TrackVSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS) {
@@ -110,7 +125,7 @@ fragment float4 track_fragment(TrackVSOut in [[stage_in]], constant FrameUniform
     // Fade each scale of relief before it turns to noise in the distance
     float footprint = max(fwidth(along), fwidth(across));
     float chevronFade = 1.0 - smoothstep(0.012, 0.045, footprint);
-    float meshFade = 1.0 - smoothstep(0.002, 0.006, footprint);
+    float meshFade = 1.0 - smoothstep(0.001, 0.003, footprint);
     float rutFade = 1.0 - smoothstep(0.05, 0.2, footprint);
 
     float3 n = normalize(in.normal);
@@ -191,9 +206,9 @@ fragment float4 blast_fragment(VSOut in [[stage_in]], constant FrameUniforms& f 
     // (the "blast zones" still visible from orbit around every Apollo landing site).
     if (swept) {
         float turn = atan2(ds.y, ds.x) / (2.0 * PI_F) + 0.5;
-        float rays = 0.5 + 1.6 * ringNoise(turn, rs * 0.07, 71.0) * ringNoise(turn, rs * 0.045 + 9.0, 19.0);
+        float rays = 0.25 + 2.6 * ringNoise(turn, rs * 0.07, 71.0) * ringNoise(turn, rs * 0.045 + 9.0, 19.0);
         float fall = 1.0 - smoothstep(2.0, SCOUR_REACH, rs);
-        added += shadeRegolith(f, MOON_SOIL_COLOR, n, v, sunVis, float3(0.0)) * (0.22 * b.scour.w * fall * rays);
+        added += shadeRegolith(f, MOON_SOIL_COLOR, n, v, sunVis, float3(0.0)) * (0.34 * b.scour.w * fall * rays);
     }
 
     // Light from the exhaust on the ground under the engine
@@ -212,23 +227,36 @@ fragment float4 blast_fragment(VSOut in [[stage_in]], constant FrameUniforms& f 
         if (s > 0.001) {
             float ring = b.params.y;
             float rise = smoothstep(0.3 * ring, ring, r);
-            float fall = pow(ring / max(r, ring), 1.1);
+            // The sheet thins with distance from a fixed radius, not from the ring: close to the ground
+            // the ring is small but the engine digs harder, and the far sheet must not thin
+            float fall = min(pow(8.0 / max(r, ring), 0.8), 1.6);
             float edge = 1.0 - smoothstep(0.5 * outer, outer, r);
             float turn = atan2(d.y, d.x) / (2.0 * PI_F) + 0.5;
             float xi = r - b.params.x;
             float lobes = ringNoise(turn, xi * 0.03, 23.0);
             float streaks = ringNoise(turn, xi * 0.10 + 17.0, 97.0);
             float fine = ringNoise(turn, xi * 0.27 + 5.0, 389.0);
-            float pattern = (0.3 + lobes) * (0.2 + 1.6 * streaks * streaks) * (0.55 + 0.9 * fine);
+            float hair = ringNoise(turn, xi * 0.45 + 31.0, 1021.0);
+            // Fade each scale of streak before it is finer than a pixel
+            float turnWidth = length(fwidth(d)) / (2.0 * PI_F * max(r, 0.5));
+            float fineFade = 1.0 - smoothstep(0.25, 0.7, turnWidth * 389.0);
+            float hairFade = 1.0 - smoothstep(0.25, 0.7, turnWidth * 1021.0);
+            float pattern = (0.3 + lobes) * (0.15 + 1.7 * streaks * streaks)
+                * mix(1.0, 0.4 + 1.2 * fine, fineFade) * mix(1.0, 0.45 + 1.1 * hair, hairFade);
             // Ground facing the flow catches the sheet; ground falling away behind a rim lies in its lee
             float2 outward = d / max(r, 1e-3);
             float lee = dot(n.xz, outward) / max(n.y, 0.2);
-            float catches = mix(1.25, 0.55, smoothstep(-0.12, 0.10, lee));
-            float depth = s * rise * fall * edge * pattern * catches * 2.2;
+            float catches = mix(1.2, 0.6, smoothstep(-0.3, 0.3, lee));
+            float depth = s * rise * fall * edge * pattern * catches * 2.4;
             // A thin sheet looks denser the more edge-on it is seen
             float grazing = clamp(dot(v, n), 0.14, 1.0);
-            alpha = min(1.0 - exp(-depth / grazing), 0.86);
-            dust = dustLight(f, v, sunVis);
+            alpha = min(1.0 - exp(-depth / grazing), 0.82);
+            // Thin dust is lit square on, but where the sheet is opaque it is a surface again and
+            // dims with the sun's height like the ground does (Lommel-Seeliger), so under a low sun
+            // it cannot outshine the ground many times over
+            float sunHeight = max(dot(n, f.sunDir.xyz), 0.0);
+            float selfShade = mix(1.0, min(2.0 * sunHeight / (sunHeight + grazing), 1.0), alpha);
+            dust = dustLight(f, v, sunVis * selfShade);
         }
     }
     if (alpha < 0.002 && max(added.r, max(added.g, added.b)) < 0.00004) discard_fragment();
@@ -302,7 +330,7 @@ fragment float4 plume_fragment(PlumeVSOut in [[stage_in]], constant PlumeUniform
     float3 color = mix(float3(0.70, 0.47, 0.35), float3(0.40, 0.40, 0.53), smoothstep(0.0, 0.39, progress));
     // Beyond the web plume: a hot core in the first radii below the bell, bright enough to bloom
     float core = exp(-7.0 * r2) * exp(-0.9 * aft) * in.stepLength * power;
-    float3 radiance = color * opacity + float3(1.0, 0.86, 0.7) * (core * 1.6);
+    float3 radiance = color * opacity + float3(1.0, 0.86, 0.7) * (core * 2.2);
     return float4(radiance * u.look.x, 0.0);
 }
 
@@ -366,7 +394,7 @@ vertex GrainVSOut dust_grain_vertex(uint vid [[vertex_id]], uint iid [[instance_
     float3 streak = cross(toEye, across);
 
     // A clump of fines spreads and thins as it flies
-    float spread = 1.0 + 1.4 * age;
+    float spread = 1.0 + 0.8 * age;
     float halfWidth = g.size * spread;
     // Never thinner than about a pixel: widen and fade instead, so distant dust does not sparkle
     float pixels = halfWidth * u.params.x / dist;
@@ -381,7 +409,7 @@ vertex GrainVSOut dust_grain_vertex(uint vid [[vertex_id]], uint iid [[instance_
     o.aspect = halfLength / halfWidth;
     float fadeIn = saturate(age / 0.05);
     float fadeOut = 1.0 - smoothstep(0.8, 1.0, age / g.life);
-    o.alpha = g.opacity * fadeIn * fadeOut / (widen * pow(spread, 1.2) * sqrt(o.aspect));
+    o.alpha = g.opacity * fadeIn * fadeOut / (widen * pow(spread, 1.2) * pow(o.aspect, 0.25));
     float3 viewRel;
     o.position = curvedClip(f, rel, 1.0, viewRel);
     return o;
@@ -395,6 +423,8 @@ fragment float4 dust_grain_fragment(GrainVSOut in [[stage_in]], constant FrameUn
     if (a < 0.003) discard_fragment();
     float3 toEye = normalize(-in.rel);
     float sunVis = sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, float3(0.0, 1.0, 0.0));
+    // Thin dust in shadow hides almost nothing of the lit ground beyond it
+    a *= mix(0.3, 1.0, sunVis);
     return float4(dustLight(f, toEye, sunVis) * a, a);
 }
 """#
