@@ -376,7 +376,10 @@ celestialSystem.setCamera(engine.getCamera());
 engine.setCelestialSystem(celestialSystem);
 
 // Load the sky: the Milky Way glow (stars removed) and the stars as points
-celestialSystem.loadStarField(`${import.meta.env.BASE_URL}textures/star-points.bin`);
+celestialSystem.loadStarField(
+  `${import.meta.env.BASE_URL}textures/star-points.bin`,
+  `${import.meta.env.BASE_URL}textures/8k_stars_milky_way.jpg`
+);
 celestialSystem.loadSkyboxTexture(
   `${import.meta.env.BASE_URL}textures/milky-way-glow.jpg`,
   () => {

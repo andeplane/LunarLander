@@ -132,7 +132,11 @@ def main():
     ra = np.array([f["geometry"]["coordinates"][0] for f in feats]) % 360.0
     dec = np.array([f["geometry"]["coordinates"][1] for f in feats])
     mag = np.array([f["properties"]["mag"] for f in feats], dtype=np.float64)
-    bv = np.array([float(f["properties"].get("bv") or 0.6) for f in feats])
+    def color_index(props):
+        value = props.get("bv")
+        return 0.6 if value is None or value == "" else float(value)
+
+    bv = np.array([color_index(f["properties"]) for f in feats])
     cu, cv = radec_to_uv(ra, dec, args.lon_offset)
     cdir = uv_to_dir(cu, cv)
     crgb = bv_to_rgb(bv)

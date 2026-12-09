@@ -169,8 +169,6 @@ public final class Renderer {
     private var earthCloudsTexture: MTLTexture?
     private var earthWaterTexture: MTLTexture?
     private var starField: StarField?
-    /// Scales the point stars' brightness (1 = dark-adapted eye).
-    public var starVisibility: Float = 1
     private let box: SimpleMesh
     private let cylinder: SimpleMesh
     private let propRenderer: PropRenderer
@@ -767,7 +765,7 @@ public final class Renderer {
         if let starField, skyGlowTexture != nil {
             starField.draw(enc, viewProj: frame.viewProj, skyRotation: frame.skyRotation,
                            earthDirection: SIMD3<Float>(frame.earthDir.x, frame.earthDir.y, frame.earthDir.z), earthAngularRadius: StarField.earthAngularRadius,
-                           visibility: starVisibility, renderHeight: hdrResolved?.height ?? 900)
+                           visibility: frame.params1.w / StarField.referenceBrightness, renderHeight: hdrResolved?.height ?? 900)
             drawCalls += 1
         }
 

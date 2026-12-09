@@ -861,16 +861,19 @@ static float3 earthHalo(float height, float3 up, float3 l) {
     return AIR_COLOR * sunTransmittance(mu0 + 0.1) * lit * density * EARTH_SUN_RADIANCE * 0.4;
 }
 
-/// The Sun without air: a hard white disc with limb darkening and a short glare. sunAngle in radians.
-static float3 sunRadiance(float sunAngle) {
+/// The Sun without air: a hard white disc with limb darkening and a short glare (web SunMaterial:
+/// disc intensity 6, SunGlareMaterial). sunAngle in radians; pixelAngle = its change across one pixel.
+static float3 sunRadiance(float sunAngle, float pixelAngle) {
     float r = sunAngle / SUN_ANGULAR_RADIUS;   // in sun radii
     float3 white = float3(1.0, 0.98, 0.94);
-    if (r < 1.0) {
-        float mu = sqrt(max(1.0 - r * r, 0.0));
-        return white * (30.0 * (1.0 - 0.55 * (1.0 - mu)) + 0.38);
-    }
-    float glare = 0.35 * exp(-(r - 1.0) * 2.5) + 0.03 * exp(-(r - 1.0) * 0.5);
-    return white * glare * (1.0 - smoothstep(8.4, 14.0, r));
+    float mu = sqrt(max(1.0 - r * r, 0.0));
+    float disc = 6.0 * (1.0 - 0.55 * (1.0 - mu)) + 0.38;
+    float glare = r < 1.0 ? 0.38
+        : (0.35 * exp(-(r - 1.0) * 2.5) + 0.03 * exp(-(r - 1.0) * 0.5)) * (1.0 - smoothstep(8.4, 14.0, r));
+    // Hard edge, anti-aliased over one pixel (the disc is only a few pixels across)
+    float edge = max(pixelAngle / SUN_ANGULAR_RADIUS, 1e-4);
+    float inside = 1.0 - smoothstep(1.0 - edge, 1.0, r);
+    return white * mix(glare, disc, inside);
 }
 
 fragment float4 sky_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]],
@@ -901,7 +904,7 @@ fragment float4 sky_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[
     // Sun disc and glare
     float3 l = f.sunDir.xyz;
     float sunAngle = acos(clamp(dot(dir, l), -1.0, 1.0));
-    color += sunRadiance(sunAngle) * f.params1.z;
+    color += sunRadiance(sunAngle, fwidth(sunAngle)) * f.params1.z;
 
     // Earth: lit sphere with clouds, air, glint and city lights; a thin halo of air around it
     float3 e = f.earthDir.xyz;
@@ -919,8 +922,9 @@ fragment float4 sky_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[
             float lat = 0.5 - asin(clamp(p.y, -1.0, 1.0)) / PI_F;
             float2 euv = float2(fract(lon + 0.3 * f.params1.y / 600.0), lat);
             float3 earthColor = earthSurface(sn, -dir, l, euv, earthTex, earthNight, earthClouds, earthWater, s);
-            // Anti-aliased edge over the halo
-            float3 halo = earthHalo(0.0, normalize(p.x * right + p.y * eup), l);
+            // Anti-aliased edge over the halo (no direction at the very centre: the halo is hidden there)
+            float3 limbUp = rr > 1e-4 ? (p.x * right + p.y * eup) / rr : eup;
+            float3 halo = earthHalo(0.0, limbUp, l);
             float px = length(fwidth(p));
             float cover = 1.0 - smoothstep(1.0 - px, 1.0, rr);
             color = mix(color + halo, earthColor, cover);

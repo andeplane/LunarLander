@@ -45,7 +45,8 @@ void main() {
   float flux = fluxMag0 * visibility * pow(10.0, -0.4 * magnitude);
   // Gaussian spot: sharp (sigma 0.65 px) until the core reaches maxPeak,
   // then wider so the total flux is kept.
-  float sigma = max(0.65, sqrt(flux / (6.2831853 * maxPeak))) * pixelRatio;
+  // (at least 0.6 device px, or a scaled-down render would undersample the spot)
+  float sigma = max(max(0.65, sqrt(flux / (6.2831853 * maxPeak))) * pixelRatio, 0.6);
   float peak = flux / (6.2831853 * sigma * sigma) * pixelRatio * pixelRatio;
   vColor = starColor * peak;
   vSigma = sigma;

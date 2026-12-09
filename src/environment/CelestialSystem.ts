@@ -164,6 +164,8 @@ export class CelestialSystem {
   // renders often enough that the rotation never visibly snaps after idling
   private pendingEarthRotation = 0;
   private disposed = false;
+  private starFieldRequested = false;
+  private skyboxRequest = '';
 
   // Current sun horizon fade (0 = below horizon, 1 = above horizon)
   private currentSunHorizonFade: number = 1.0;
@@ -314,7 +316,9 @@ export class CelestialSystem {
    * They are a child of the sky sphere, so they turn with it. Without them
    * the sky just shows the Milky Way glow.
    */
-  loadStarField(url: string): void {
+  loadStarField(url: string, fallbackSkyUrl?: string): void {
+    if (this.starFieldRequested) return;
+    this.starFieldRequested = true;
     fetch(url)
       .then(response => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -324,6 +328,9 @@ export class CelestialSystem {
         if (this.disposed) return;
         // Inside the sky sphere (radius 90 km) and within the camera's far plane
         const stars = createStarField(data, 85000);
+        stars.material.uniforms.visibility.value = this.starVisibility;
+        // Additive: draw first among the transparent objects, so markers blend over the stars
+        stars.renderOrder = -1e6;
         const size = new THREE.Vector2();
         stars.onBeforeRender = renderer => {
           // Device pixels per CSS pixel of the target being drawn (the
@@ -337,7 +344,11 @@ export class CelestialSystem {
         this.skyboxMesh.add(stars);
         this.requestRender();
       })
-      .catch(error => console.error('Failed to load star field:', error));
+      .catch(error => {
+        console.error('Failed to load star field:', error);
+        // The glow texture has no stars of its own: fall back to the photo
+        if (fallbackSkyUrl && !this.disposed) this.loadSkyboxTexture(fallbackSkyUrl);
+      });
   }
 
   /**
@@ -348,16 +359,24 @@ export class CelestialSystem {
    */
   loadSkyboxTexture(texturePath: string, onLoad?: () => void, onError?: () => void): void {
     const loader = new THREE.TextureLoader();
-    
+    // The latest request wins (a fallback may be asked for while the first still loads)
+    this.skyboxRequest = texturePath;
+
     loader.load(
       texturePath,
       (texture) => {
+        if (this.disposed || texturePath !== this.skyboxRequest) {
+          texture.dispose();
+          onLoad?.();
+          return;
+        }
+        this.skyboxTexture?.dispose();
         // Configure for correct display on sphere interior
         texture.colorSpace = THREE.SRGBColorSpace;
         
         // Apply to skybox material
-        // The star map is exposed for the Milky Way; push it past 1.0 so stars
-        // survive the daylight exposure and the brightest ones pick up bloom
+        // The Milky Way glow (stars are drawn as points by StarField); the
+        // photo it came from is dim, so lift it past 1.0
         const material = this.skyboxMesh.material as THREE.MeshBasicMaterial;
         material.map = texture;
         material.color.setScalar(SKYBOX_BRIGHTNESS * this.starVisibility);
@@ -573,6 +592,8 @@ export class CelestialSystem {
       
       // Store for external access
       this.currentSunHorizonFade = horizonFade;
+      // The glare goes with the sun (the disc itself sinks behind the terrain)
+      this.sunGlare.material.uniforms.intensity.value = horizonFade;
       
       // Apply fade to sun light intensity only
       this.sunLight.intensity = this.config.sunIntensity * horizonFade;
@@ -583,6 +604,7 @@ export class CelestialSystem {
     } else {
       // Sun is at origin or invalid - treat as below horizon
       this.currentSunHorizonFade = 0.0;
+      this.sunGlare.material.uniforms.intensity.value = 0;
       this.sunLight.intensity = 0.0;
     }
     
@@ -823,6 +845,10 @@ export class CelestialSystem {
     // Sub-visible steps of an easing that has nearly settled don't need a frame
     if (Math.abs(value - this.starVisibility) < 1e-4) return;
     this.starVisibility = value;
+    if (this.starField) {
+      this.starField.material.uniforms.visibility.value = value;
+      this.requestRender();
+    }
     // The material stays black until the star map has loaded
     if (this.skyboxTexture) {
       (this.skyboxMesh.material as THREE.MeshBasicMaterial).color.setScalar(SKYBOX_BRIGHTNESS * value);

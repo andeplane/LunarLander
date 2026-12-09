@@ -59,7 +59,7 @@ vertex StarOut star_vertex(uint vid [[vertex_id]], const device StarRecord* star
     float flux = u.params.x * pow(10.0, -0.4 * mag);
     float scale = u.params.z;
     // Sharp (sigma 0.65 px) until the core reaches the max peak, then wider so the flux is kept
-    float sigma = max(0.65, sqrt(flux / (6.2831853 * u.params.y))) * scale;
+    float sigma = max(max(0.65, sqrt(flux / (6.2831853 * u.params.y))) * scale, 0.6);
     float peak = flux / (6.2831853 * sigma * sigma) * scale * scale;
     float3 rgb = float3(starSrgbToLinear(cm.x / 255.0), starSrgbToLinear(cm.y / 255.0), starSrgbToLinear(cm.z / 255.0));
     o.color = rgb * peak;
@@ -94,6 +94,9 @@ final class StarField {
     static let maxPeak: Float = 6
     /// Render height that draws stars at 1 pixel per web CSS pixel (a 1440x900 point window).
     static let referenceHeight: Float = 900
+    /// Lighting.starBrightness that draws the stars at full brightness: the sky pass passes
+    /// starBrightness x eye adaptation (FrameUniforms.params1.w), the stars use it relative to this.
+    static let referenceBrightness: Float = 2.6
     /// Earth's angular radius in the sky (Shaders.swift EARTH_ANGULAR_RADIUS): stars behind it are hidden.
     static let earthAngularRadius: Float = 0.0375
 
