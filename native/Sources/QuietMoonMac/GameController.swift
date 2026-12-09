@@ -180,10 +180,9 @@ final class GameController: NSObject, MTKViewDelegate {
     var cabLookTarget = SIMD2<Double>(0, 0)
     private var cabLook = SIMD2<Double>(0, 0)
 
-    // The Long Quiet, phase 2: the trail by buggy (Trail/TrailMode.swift, Trail/TrailHost.swift)
+    // The Long Quiet, phase 2: the trail by buggy (Trail/TrailMode.swift, run by Trail/TrailHost.swift)
     var trail: TrailMode?
     let trailHUD = TrailHUDModel()
-    var trailShotLogged = -1.0
 
     // Orbital descent (web orbit.html): see OrbitMode.swift
     var orbiting = false
@@ -219,7 +218,6 @@ final class GameController: NSObject, MTKViewDelegate {
         exploring = options.explore
         super.init()
         if options.drive { toggleDriving() }
-        if let checkpoint = options.trail { startTrail(checkpoint) }
         if options.orbit { _ = startOrbit() }
         setUpFrontEnd()
         setUpLanderScreens()
@@ -277,7 +275,6 @@ final class GameController: NSObject, MTKViewDelegate {
         if driving && !exploring {
             if pressed.contains(Key.c) { toggleRoverCab() }
             if pressed.contains(Key.r) { recoverRover(); trail?.recovered() }
-            trail?.handleKeys(pressed)
             return LanderInput()
         }
         if exploring || onFoot != nil { return LanderInput() }
@@ -939,6 +936,8 @@ final class GameController: NSObject, MTKViewDelegate {
     /// --fixed-step: the run's own clock, advanced a fixed amount per frame (nil = real time).
     private var steppedClock: Double?
     private func clockNow() -> Double { steppedClock ?? CACurrentMediaTime() }
+    /// Seconds since the run started (the clock headless snapshots are timed on).
+    var runTime: Double { clockNow() - startTime }
     private var gpuTimeSum = 0.0
     private var gpuFrames = 0
     private var lastGPULog = 0.0
@@ -1022,8 +1021,7 @@ final class GameController: NSObject, MTKViewDelegate {
             lastSnapshotAt = time
             let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(String(format: "qm_%03.0f.png", next))
             // The Metal target holds only the 3D view: lay the orbit instruments over it
-            writeFrame(target, to: url, overlay: orbitHUDImage(width: target.width, height: target.height)
-                       ?? trailHUDImage(width: target.width, height: target.height))
+            writeFrame(target, to: url, overlay: orbitHUDImage(width: target.width, height: target.height))
             finishSnapshot(url)
             print("SNAPSHOT \(url.path) t=\(String(format: "%.1f", time)) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
             fflush(stdout)
@@ -1227,7 +1225,6 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         // The landing-pad beacon only means something in the lander game
         if driving || exploring { scene.padCenter = nil }
-        if trail != nil, driving, !exploring, front.screen != .menu { trailFrame(&scene, dt: dt, time: time, frozen: frozen) }
         if front.screen == .menu { menuScene(&scene, time: time, dt: dt) }
         wasInMenu = front.screen == .menu
         if orbiting && front.screen != .menu {

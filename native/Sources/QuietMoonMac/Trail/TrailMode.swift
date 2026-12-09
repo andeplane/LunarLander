@@ -1,11 +1,10 @@
 // The Long Quiet, phase 2 on the Mac: the trail by buggy (QuietMoonCore/Campaign/Trail).
-// GameController owns one of these while the phase runs (--trail, or the campaign). It turns key
-// presses into the phase's input, caps the rover's throttle with the phase's speed limit, steers
-// for the autopilot, sets the sky from the story clock, builds the props and feeds the trail HUD.
+// TrailPhaseHost (TrailHost.swift) makes one when the campaign reaches phase 2 and hangs it on
+// GameController.trail. It turns key presses into the phase's input, caps the rover's throttle
+// with the phase's speed limit, steers for the autopilot, sets the sky from the story clock,
+// builds the props and feeds the trail HUD.
 
-import AppKit
 import Foundation
-import QuietMoonAssets
 import QuietMoonCore
 import QuietMoonRender
 import simd
@@ -23,7 +22,6 @@ final class TrailMode {
     private var dismissRequested = false
     private var hudClock = 0.0
     private var clickFlash = 0.0
-    private var lastClues: [String] = []
     /// Clue ids opened so far, with the run time they opened at (headless snapshots).
     private(set) var clueLog: [(id: String, time: Double)] = []
 
@@ -58,19 +56,12 @@ final class TrailMode {
 
     // MARK: Input
 
-    /// E, B and Z this frame; Return or Space closes a clue card. True when a key was used.
-    @discardableResult
-    func handleKeys(_ pressed: Set<UInt16>) -> Bool {
-        var used = false
-        if phase.openClue != nil, pressed.contains(Key.returnKey) || pressed.contains(Key.space) || pressed.contains(Key.e) {
-            dismissRequested = true
-            return true
-        }
-        if pressed.contains(Key.e) { input.interact = true; used = true }
-        if pressed.contains(Key.b) { input.bearing = true; used = true }
-        if pressed.contains(Key.z) { input.rest = true; used = true }
-        if pressed.contains(Key.n) { hud.data.showNotes.toggle(); used = true }
-        return used
+    /// E, B, Z and N this frame (clue cards are campaign cards, closed by the campaign).
+    func handleKeys(_ pressed: Set<UInt16>) {
+        if pressed.contains(Key.e) { input.interact = true }
+        if pressed.contains(Key.b) { input.bearing = true }
+        if pressed.contains(Key.z) { input.rest = true }
+        if pressed.contains(Key.n) { hud.data.showNotes.toggle() }
     }
 
     /// The rover's controls this frame: the player's (or the autopilot's), within the phase's limit.
@@ -145,30 +136,14 @@ final class TrailMode {
 
     // MARK: HUD
 
-    /// Publishes the HUD ten times a second (and at once when something changed).
-    func publishHUD(rover: RoverBody?, dt: Double, force: Bool = false) {
+    /// Publishes the trail HUD ten times a second (and at once when something changed).
+    func publishHUD(rover: RoverBody?, dt: Double, visible: Bool) {
         hudClock += dt
-        guard force || hudClock >= 0.1 || clickFlash > 0 else { return }
+        guard visible != hud.data.visible || hudClock >= 0.1 || clickFlash > 0 else { return }
         hudClock = 0
         var d = hud.data
-        d.visible = true
-        d.objectives = phase.objectives.filter { $0.state != .pending }
-        d.caption = phase.currentCaption
-        d.prompt = phase.prompt
-        d.clue = phase.openClue
-        if let id = d.clue?.image, d.clueImageName != id {
-            d.clueImageName = id
-            d.clueImage = QuietMoonAssets.url(id).flatMap { NSImage(contentsOf: $0) }
-        } else if d.clue?.image == nil {
-            d.clueImageName = nil
-            d.clueImage = nil
-        }
+        d.visible = visible
         d.clock = TrailClock.label(phase.hours)
-        d.sun = String(format: "%.0f°", phase.sunElevationDeg)
-        d.tanks = phase.progress.tanks
-        d.air = phase.progress.supplies.bottlesLabel
-        d.airHours = phase.progress.supplies.airHours
-        d.battery = phase.progress.supplies.battery
         d.radio = phase.radioStatus
         d.hearing = phase.hearing != nil
         d.click = clickFlash > 0
@@ -192,8 +167,6 @@ final class TrailMode {
                 d.waypoint = nil
             }
         }
-        d.completed = phase.completed
-        d.failure = phase.failure
         hud.data = d
     }
 }

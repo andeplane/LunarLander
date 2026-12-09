@@ -3,9 +3,21 @@
 
 import Foundation
 
-/// Who speaks a caption. String-backed to match the campaign's Speaker.
+/// Who speaks a caption: `kaia` is her thoughts (italic, no name), `voice` is Kaia aloud on the
+/// radio, `system` a hint to the player. `speaker` maps them onto the campaign's voices.
 public enum TrailSpeaker: String, Codable, Sendable {
-    case kaia, teo, flight, note, system
+    case kaia, voice, teo, flight, note, system
+
+    public var speaker: Speaker {
+        switch self {
+        case .kaia: return .narration
+        case .voice: return .kaia
+        case .teo: return .teo
+        case .flight: return .flight
+        case .note: return .note
+        case .system: return Speaker("HINT")
+        }
+    }
 }
 
 /// One caption.
@@ -17,8 +29,12 @@ public struct TrailLine: Codable, Sendable, Equatable {
         self.text = text
     }
 
-    /// Seconds a caption stays up: long enough to read.
-    public var readingSeconds: Double { min(9, 2.4 + Double(text.count) * 0.05) }
+    /// The line for the campaign's caption queue.
+    public var storyLine: StoryLine { StoryLine(speaker.speaker, text) }
+
+    /// Seconds a caption takes in the campaign's queue (on screen plus the gap after it), so the
+    /// phase's own copy of the queue, which holds the clock while Teo talks, runs in step with it.
+    public var readingSeconds: Double { storyLine.displaySeconds + 0.35 + 1.0 / 60 }
 }
 
 /// A place investigated: what Kaia finds, the frame from the illustrated novel, and the line she
@@ -57,13 +73,13 @@ public enum TrailStory {
     public static let stripped: [TrailLine] = [
         .init(.note, "CLIMB: 84."),
         .init(.teo, "Twenty-two. Eighty-four. You're practically home."),
-        .init(.kaia, "I'm practically four packs short."),
+        .init(.voice, "I'm practically four packs short."),
         .init(.teo, "That's what I said."),
     ]
 
     public static let earthSets: [TrailLine] = [
         .init(.flight, "Plover, Flight. We'll be here at the window. Drive carefully."),
-        .init(.kaia, "Copy."),
+        .init(.voice, "Copy."),
         .init(.kaia, "The crest came up and covered it. That was Earth. It would not come back unless I did."),
     ]
 
@@ -123,33 +139,33 @@ public enum TrailStory {
         switch orbit {
         case 22: return []   // he speaks when the ship is stripped
         case 23: return [.init(.teo, "Twenty-three. I can see your dust from up here. Well, I can see a pixel I'm choosing to believe is your dust."),
-                         .init(.kaia, "Fourteen an hour. It floats.")]
+                         .init(.voice, "Fourteen an hour. It floats.")]
         case 24: return [.init(.teo, "Twenty-four. Their plan has Depot Two at twenty-seven kilometres. Listen for three clicks a minute."),
                          .init(.teo, "Survey stakes don't talk much. They just won't shut up.")]
         case 25: return foundDepotTwo
             ? [.init(.teo, "Twenty-five. Two dead bottles and a card about seals. Huh. Write it down, Voss. Write everything down.")]
             : [.init(.teo, "Twenty-five. Nothing yet? Hollows eat line of sight. Get up on something.")]
         case 26: return [.init(.teo, "Twenty-six. Battery?"),
-                         .init(.kaia, "Enough, if I don't sightsee."),
+                         .init(.voice, "Enough, if I don't sightsee."),
                          .init(.teo, "Sightseeing is the whole job.")]
         case 27: return [.init(.teo, "Twenty-seven. You should be sleeping. That's an order from nobody.")]
         case 28: return [
             .init(.teo, "Twenty-eight. You're getting hard to reach, Voss. Four minutes, and I'm looking at you sideways."),
-            .init(.kaia, "Teo. Tell me day nine."),
+            .init(.voice, "Teo. Tell me day nine."),
             .init(.teo, "You've read day nine."),
-            .init(.kaia, "I've read the inquiry. I want it from you. Once."),
+            .init(.voice, "I've read the inquiry. I want it from you. Once."),
             .init(.teo, "Thirteen thirty-one, mission time, I broke the Quiet. Storm warning. Nobody acknowledged. Nobody was meant to."),
             .init(.teo, "Then the front came through. Protons. I had a ship and no cellar. Three more passes. I called on each one."),
             .init(.teo, "Then I was ordered home. I burned at nineteen forty-one."),
-            .init(.kaia, "A month later they called you back. For thirty-one hours."),
+            .init(.voice, "A month later they called you back. For thirty-one hours."),
             .init(.teo, "A month later I was in a ward that ran off a generator. I know, Voss. I can subtract."),
             .init(.teo, "That's twenty-eight. One more pass. Then forty hours. Listen for fifty."),
         ]
         case 29: return [
             .init(.teo, "Twenty-nine. Two minutes if we're lucky. You packed?"),
-            .init(.kaia, "Not yet. Depot One next, then the base."),
+            .init(.voice, "Not yet. Depot One next, then the base."),
             .init(.teo, "Drive it like it's borrowed."),
-            .init(.kaia, "It is borrowed. Two universities."),
+            .init(.voice, "It is borrowed. Two universities."),
             .init(.teo, "Then drive it like it's mine. Voss. Forty hours of nobody answering. I've had some practice at that. The trick is—"),
         ]
         default: return []

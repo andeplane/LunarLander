@@ -355,7 +355,7 @@ public final class TrailPhase {
            simd_distance(p, base.gnomon) < 200 || route.storyKm(at: p) >= 78 {
             progress.flags.insert("arrived")
             say(TrailStory.arrival, &events)
-            events.append(.checkpoint("trail.base"))
+            events.append(.checkpoint("base"))
         }
 
         hollows(rover, &events)
@@ -389,6 +389,13 @@ public final class TrailPhase {
 
     /// Closes the clue card on screen.
     public func dismissClue() { openClue = nil }
+
+    /// The player skipped the caption on screen (Tab): keep the phase's copy of the queue in step.
+    public func skipCaption() {
+        guard !captions.isEmpty else { return }
+        captions.removeFirst()
+        captionTime = 0
+    }
 
     /// Terrain height at world (x, z).
     public func groundHeight(_ x: Double, _ z: Double) -> Double { height(x, z) }
@@ -462,7 +469,7 @@ public final class TrailPhase {
             complete("strip", &events)
             activate("depotTwo", &events)
             say(TrailStory.stripped, &events)
-            events.append(.checkpoint("trail.stripped"))
+            events.append(.checkpoint("stripped"))
             return
         }
         if isActive("depotTwo"), near(.depotTwo, p) {
@@ -473,7 +480,7 @@ public final class TrailPhase {
             activate("rest", &events)
             activate("depotOne", &events)
             say(TrailStory.restPrompt, &events)
-            events.append(.checkpoint("trail.depotTwo"))
+            events.append(.checkpoint("depotTwo"))
             return
         }
         if isActive("depotOne"), near(.depotOne, p) {
@@ -483,7 +490,7 @@ public final class TrailPhase {
             complete("depotOne", &events)
             activate("stakes", &events)
             activate("petrel", &events)
-            events.append(.checkpoint("trail.depotOne"))
+            events.append(.checkpoint("depotOne"))
             return
         }
         if isActive("stakes"), near(.stakes, p) {
@@ -506,7 +513,7 @@ public final class TrailPhase {
             complete("shelter", &events)
             activate("kettle", &events)
             activate("cable", &events)
-            events.append(.checkpoint("trail.shelter"))
+            events.append(.checkpoint("shelter"))
             return
         }
         if isActive("kettle"), near(.kettle, p) {

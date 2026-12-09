@@ -1,9 +1,6 @@
-// The Long Quiet, phase 2: the trail HUD. Objectives top left, the story clock and supplies top
-// right, a track map with bearings and fixes under them, captions at the bottom, the action
-// prompt in the middle, and the clue card (with its frame from the illustrated novel) on top.
-// The rover's own HUD (speed, trip, heading, keys) stays underneath.
+// The Long Quiet, phase 2: the trail's own HUD, drawn under the shared campaign HUD (objectives,
+// gauges, captions, prompt, cards) and over the rover's (speed, trip, heading, keys).
 
-import AppKit
 import QuietMoonCore
 import SwiftUI
 import simd
@@ -14,18 +11,7 @@ extension Key {
 
 struct TrailHUDData {
     var visible = false
-    var objectives: [TrailObjective] = []
-    var caption: TrailLine?
-    var prompt: String?
-    var clue: TrailClue?
-    var clueImageName: String?
-    var clueImage: NSImage?
     var clock = ""
-    var sun = ""
-    var tanks = 78
-    var air = ""
-    var airHours = 80.0
-    var battery = 100.0
     var radio = ""
     var hearing = false
     var click = false
@@ -33,8 +19,6 @@ struct TrailHUDData {
     var bogged = false
     var notes: [String] = []
     var showNotes = false
-    var completed = false
-    var failure: String?
     // Map
     var mapRoute: [SIMD2<Double>] = []
     var sites: [(position: SIMD2<Double>, label: String)] = []
@@ -59,6 +43,9 @@ final class TrailHUDModel: ObservableObject {
     @Published var data = TrailHUDData()
 }
 
+/// What the trail adds to the campaign HUD (which has the objectives, gauges, captions, prompt
+/// and cards): the radio and the pinger at the top, the track map with the next waypoint at the
+/// right, the fender notes (N) and the bivvy veil while resting.
 struct TrailHUDView: View {
     @ObservedObject var model: TrailHUDModel
     private var d: TrailHUDData { model.data }
@@ -75,29 +62,21 @@ struct TrailHUDView: View {
             GeometryReader { geo in
                 let edge = min(max(geo.size.width * 0.025, 14), 36)
                 ZStack {
-                    VStack(spacing: 0) {
-                        HStack(alignment: .top) {
-                            objectives
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 10) {
-                                readouts
-                                TrailMapView(d: d).frame(width: 250, height: 250).modifier(Plate())
-                            }
-                        }
-                        Spacer()
-                    }
-                    .padding(edge)
-                    VStack {
-                        Spacer()
-                        if let prompt = d.prompt, d.clue == nil { promptView(prompt) }
-                        if let line = d.caption, d.clue == nil { caption(line) }
-                    }
-                    .padding(.bottom, max(120, geo.size.height * 0.16))
                     if d.resting { restingVeil }
-                    if d.showNotes && d.clue == nil { fender.padding(edge) }
-                    if let clue = d.clue { ClueCardView(clue: clue, image: d.clueImage).padding(edge * 2) }
-                    if d.completed { banner("THE RIM OF THE WELL", sub: "Phase 2 complete") }
-                    if let failure = d.failure { banner(failure.uppercased(), sub: "The trail ends here") }
+                    VStack(spacing: 8) {
+                        status
+                        Spacer()
+                    }
+                    .padding(.top, edge)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        Spacer()
+                        waypoint
+                        TrailMapView(d: d).frame(width: 230, height: 230).modifier(Plate())
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, edge)
+                    .padding(.bottom, max(220, geo.size.height * 0.26))
+                    if d.showNotes { fender.padding(edge) }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
             }
@@ -105,97 +84,37 @@ struct TrailHUDView: View {
         }
     }
 
-    private var objectives: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("THE LONG QUIET · THE TRAIL").font(.system(size: 11, weight: .semibold)).tracking(2.5).foregroundColor(Self.dim)
-            ForEach(d.objectives, id: \.id) { o in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Text(o.state == .done ? "✓" : "○").font(.system(size: 12, weight: .bold))
-                            .foregroundColor(o.state == .done ? Self.dim : Self.amber)
-                        Text(o.title).font(.system(size: 13, weight: o.state == .done ? .regular : .medium))
-                            .foregroundColor(o.state == .done ? Self.dim : Self.ink)
-                            .strikethrough(o.state == .done, color: Self.dim.opacity(0.6))
-                    }
-                    if let p = o.progress, o.state == .active {
-                        Text(p).font(.system(size: 11.5)).foregroundColor(Self.amber).padding(.leading, 19)
-                    }
-                }
-            }
-            if let label = d.waypointLabel {
-                Text(String(format: "▸ %@  %@  %03.0f°", label, Self.distance(d.waypointDistance), d.waypointBearing))
-                    .font(.system(size: 12, design: .monospaced)).foregroundColor(Self.amber).padding(.top, 4)
-            }
-        }
-        .frame(maxWidth: 360, alignment: .leading)
-        .padding(12)
-        .modifier(Plate())
-    }
-
-    private var readouts: some View {
-        VStack(alignment: .trailing, spacing: 5) {
-            HStack(spacing: 14) {
-                reading("CLOCK", d.clock)
-                reading("SUN", d.sun)
-                reading("CLIMB", "\(d.tanks)", warn: d.tanks < 100)
-            }
-            HStack(spacing: 14) {
-                reading("O₂", d.air, warn: d.airHours < 16)
-                reading("BATT", String(format: "%.0f %%", d.battery), warn: d.battery < 20)
-                reading("TRAIL", String(format: "km %.0f / 80", min(80, d.storyKm)))
-            }
+    /// The radio, the trail odometer and, when it is heard, the pinger.
+    private var status: some View {
+        HStack(spacing: 16) {
             HStack(spacing: 6) {
                 Circle().fill(d.radio.hasPrefix("HERON") ? Color.green : Color.gray.opacity(0.6)).frame(width: 7, height: 7)
-                Text(d.radio).font(.system(size: 11.5, design: .monospaced))
+                Text(d.radio).font(.system(size: 12, design: .monospaced))
                     .foregroundColor(d.radio.hasPrefix("HERON") ? Self.teo : Self.dim)
             }
+            Text(String(format: "TRAIL km %.0f / 80", min(80, d.storyKm))).font(.system(size: 12, design: .monospaced))
+                .foregroundColor(Self.dim)
             if d.hearing {
                 HStack(spacing: 6) {
                     Circle().fill(d.click ? Self.amber : Self.amber.opacity(0.25)).frame(width: 9, height: 9)
-                    Text("PINGER  three clicks a minute").font(.system(size: 11.5, design: .monospaced)).foregroundColor(Self.amber)
+                    Text("PINGER").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundColor(Self.amber)
                 }
             }
+            if d.bogged {
+                Text("BOGGED").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundColor(.orange)
+            }
         }
-        .padding(10)
+        .padding(.vertical, 7).padding(.horizontal, 14)
         .modifier(Plate())
     }
 
-    private func reading(_ label: String, _ value: String, warn: Bool = false) -> some View {
-        HStack(spacing: 5) {
-            Text(label).font(.system(size: 10.5, weight: .semibold)).tracking(1).foregroundColor(Self.dim)
-            Text(value).font(.system(size: 14, weight: .medium)).monospacedDigit().foregroundColor(warn ? .orange : .white)
+    @ViewBuilder private var waypoint: some View {
+        if let label = d.waypointLabel {
+            Text(String(format: "▸ %@  %@  %03.0f°", label, Self.distance(d.waypointDistance), d.waypointBearing))
+                .font(.system(size: 12, design: .monospaced)).foregroundColor(Self.amber)
+                .padding(.vertical, 6).padding(.horizontal, 10)
+                .modifier(Plate())
         }
-    }
-
-    private func promptView(_ text: String) -> some View {
-        Text(text).font(.system(size: 15, weight: .semibold)).tracking(0.5)
-            .padding(.vertical, 8).padding(.horizontal, 16)
-            .foregroundColor(Self.amber)
-            .modifier(Plate())
-            .padding(.bottom, 10)
-    }
-
-    private func caption(_ line: TrailLine) -> some View {
-        let (name, color): (String?, Color) = {
-            switch line.speaker {
-            case .teo: return ("TEO", Self.teo)
-            case .flight: return ("FLIGHT", Self.teo)
-            case .kaia: return (nil, Self.ink)
-            case .note: return (nil, Self.amber)
-            case .system: return (nil, Self.dim)
-            }
-        }()
-        return VStack(spacing: 4) {
-            if let name { Text(name).font(.system(size: 11, weight: .bold)).tracking(2).foregroundColor(color) }
-            Text(line.text)
-                .font(line.speaker == .kaia ? .system(size: 17, design: .serif).italic() : .system(size: 16, weight: line.speaker == .note ? .semibold : .regular))
-                .foregroundColor(line.speaker == .teo || line.speaker == .flight ? .white : color)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: 760)
-        .padding(.vertical, 12).padding(.horizontal, 22)
-        .background(Color.black.opacity(0.55))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
     private var restingVeil: some View {
@@ -220,15 +139,6 @@ struct TrailHUDView: View {
         }
         .padding(18)
         .frame(maxWidth: 460, alignment: .leading)
-        .modifier(Plate())
-    }
-
-    private func banner(_ title: String, sub: String) -> some View {
-        VStack(spacing: 6) {
-            Text(title).font(.system(size: 26, weight: .light)).tracking(6)
-            Text(sub).font(.system(size: 13)).foregroundColor(Self.dim)
-        }
-        .padding(24)
         .modifier(Plate())
     }
 
@@ -298,46 +208,5 @@ struct TrailMapView: View {
             ctx.fill(arrow, with: .color(.white))
             ctx.draw(Text("N").font(.system(size: 10, weight: .bold)).foregroundColor(TrailHUDView.dim), at: CGPoint(x: size.width - 12, y: 12))
         }
-    }
-}
-
-/// A place investigated: the frame from the illustrated novel, what Kaia sees, what is written there.
-struct ClueCardView: View {
-    let clue: TrailClue
-    let image: NSImage?
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 22) {
-            if let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: 560)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                Text(clue.slug).font(.system(size: 11, weight: .semibold, design: .monospaced)).tracking(1.5)
-                    .foregroundColor(TrailHUDView.dim)
-                Text(clue.title).font(.system(size: 26, weight: .light))
-                ForEach(Array(clue.body.enumerated()), id: \.offset) { _, para in
-                    Text(para).font(.system(size: 14.5, design: .serif)).fixedSize(horizontal: false, vertical: true)
-                }
-                if let found = clue.found {
-                    Text(found).font(.system(size: 14, weight: .medium, design: .monospaced))
-                        .foregroundColor(TrailHUDView.amber)
-                        .padding(12)
-                        .background(Color.white.opacity(0.06))
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let note = clue.note {
-                    Text("On the fender: \(note)").font(.system(size: 13, design: .serif).italic()).foregroundColor(TrailHUDView.dim)
-                }
-                Text("Return  continue").font(.system(size: 12, weight: .semibold)).foregroundColor(TrailHUDView.amber).padding(.top, 4)
-            }
-            .frame(maxWidth: 460, alignment: .leading)
-        }
-        .padding(24)
-        .background(Color.black.opacity(0.9))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(TrailHUDView.border, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }

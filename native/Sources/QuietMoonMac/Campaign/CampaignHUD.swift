@@ -2,6 +2,8 @@
 // (CLIMB, oxygen, battery) on the right, radio captions at the bottom and
 // full-screen story cards (titles, notes found in the world, results).
 
+import AppKit
+import QuietMoonAssets
 import QuietMoonCore
 import SwiftUI
 
@@ -229,14 +231,16 @@ struct StoryCardView: View {
                 }
                 if card.style == .note {
                     note
-                } else {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(Array(card.paragraphs.enumerated()), id: \.offset) { _, text in
-                            Text(text).font(.system(size: 17, design: .serif)).lineSpacing(4).opacity(0.9)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                } else if let image = card.image.flatMap(CardImages.load) {
+                    // A place found: its picture beside what Kaia sees there
+                    HStack(alignment: .top, spacing: 26) {
+                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: 560, maxHeight: 420)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                        prose.frame(maxWidth: 440, alignment: .leading)
                     }
-                    .frame(maxWidth: 600)
+                } else {
+                    prose.frame(maxWidth: 600)
                 }
                 HStack(spacing: 12) {
                     CardButton(title: card.button, primary: true) { press(true) }
@@ -248,6 +252,24 @@ struct StoryCardView: View {
             .padding(40)
         }
         .foregroundColor(.white)
+    }
+
+    private var prose: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(card.paragraphs.enumerated()), id: \.offset) { _, text in
+                Text(text).font(.system(size: 17, design: .serif)).lineSpacing(4).opacity(0.9)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let quote = card.quote {
+                Text(quote).font(.system(size: 15, weight: .medium, design: .monospaced))
+                    .foregroundColor(amber)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white.opacity(0.07))
+                    .cornerRadius(4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     /// Writing scratched into foil: block capitals on a pale metal panel.
@@ -277,6 +299,17 @@ struct StoryCardView: View {
     }
 
     private var figureColor: Color { card.style == .warning ? red : (card.style == .result ? amber : .white) }
+}
+
+/// Card pictures, loaded once.
+enum CardImages {
+    private static var cache: [String: NSImage] = [:]
+    static func load(_ name: String) -> NSImage? {
+        if let image = cache[name] { return image }
+        guard let url = QuietMoonAssets.url(name), let image = NSImage(contentsOf: url) else { return nil }
+        cache[name] = image
+        return image
+    }
 }
 
 private struct CardButton: View {

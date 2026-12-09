@@ -34,7 +34,8 @@ enum CampaignPhases {
     static func make(_ id: CampaignPhaseID) -> CampaignPhaseHost? {
         switch id {
         case .descent: return nil
-        case .trail, .well, .home: return nil
+        case .trail: return TrailPhaseHost()
+        case .well, .home: return nil
         }
     }
 
@@ -53,6 +54,10 @@ struct CampaignCard: Equatable {
     /// A big number on result cards (the CLIMB reading).
     var figure: String?
     var figureCaption: String?
+    /// A picture beside the text (a QuietMoonAssets resource path, "LongQuiet/ch04_b.jpg").
+    var image: String?
+    /// Words found written on something (a tag, a card), set apart under the paragraphs.
+    var quote: String?
     var button = "CONTINUE"
     var secondaryButton: String?
     /// Return also presses the button; this many seconds pass before it can (so a held key can't skip it).
