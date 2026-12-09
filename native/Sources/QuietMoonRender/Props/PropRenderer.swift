@@ -32,20 +32,21 @@ public struct PropInstance: Sendable {
     public var position: SIMD3<Double>
     public var orientation: simd_quatd
     public var scale: SIMD3<Double>
-    /// Linear albedo. Rocks use it as a tint on the rock material (1, 1, 1 = as generated).
+    /// Linear albedo. Rocks use it as a tint on the rock material (1, 1, 1 = as generated, the default
+    /// for rocks; other shapes default to a mid grey).
     public var color: SIMD3<Float>
     /// Emitted radiance added on top of the lit colour (glints, lamps). Ignored by rocks and the lander.
     public var emissive: SIMD3<Float>
     public var castsShadow: Bool
 
     public init(_ shape: Shape, at position: SIMD3<Double>, orientation: simd_quatd = simd_quatd(angle: 0, axis: [0, 1, 0]),
-                scale: SIMD3<Double> = [1, 1, 1], color: SIMD3<Float> = [0.5, 0.5, 0.5], emissive: SIMD3<Float> = .zero,
+                scale: SIMD3<Double> = [1, 1, 1], color: SIMD3<Float>? = nil, emissive: SIMD3<Float> = .zero,
                 castsShadow: Bool = true) {
         self.shape = shape
         self.position = position
         self.orientation = orientation
         self.scale = scale
-        self.color = color
+        if case .rock = shape { self.color = color ?? [1, 1, 1] } else { self.color = color ?? [0.5, 0.5, 0.5] }
         self.emissive = emissive
         self.castsShadow = castsShadow
     }
