@@ -783,7 +783,13 @@ fragment float4 sky_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[
     float3 sd = float3(local.x, local.z, -local.y);
     float u = atan2(sd.z, -sd.x) / (2.0 * PI_F);  // repeat addressing wraps negatives
     float v = acos(clamp(sd.y, -1.0, 1.0)) / PI_F;
-    float3 color = srgbToLinear(stars.sample(s, float2(u, v)).rgb) * f.params1.w;
+    // u jumps by one where the seam crosses the screen (along the horizon here, since the poles lie in
+    // the horizontal plane), and the raw derivatives there would pick the coarsest mip: a dark line in
+    // the sky. Wrap the u derivatives as orbitGlobeSample does.
+    float2 dx = dfdx(float2(u, v)), dy = dfdy(float2(u, v));
+    dx.x -= floor(dx.x + 0.5);
+    dy.x -= floor(dy.x + 0.5);
+    float3 color = srgbToLinear(stars.sample(s, float2(u, v), gradient2d(dx, dy)).rgb) * f.params1.w;
 
     // Sun disc and halo
     float3 l = f.sunDir.xyz;
