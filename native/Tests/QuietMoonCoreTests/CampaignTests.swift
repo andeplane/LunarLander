@@ -1,4 +1,5 @@
 import XCTest
+import simd
 @testable import QuietMoonCore
 
 final class CampaignTests: XCTestCase {
@@ -171,5 +172,70 @@ final class CampaignTests: XCTestCase {
         }
         // v = 1.6 m/s up at 1.62 m/s²: about two seconds in the air
         XCTAssertEqual(air, 2 * OnFootWalker.jumpSpeed / OnFootWalker.gravity, accuracy: 0.05)
+    }
+}
+
+final class DescentPlanTests: XCTestCase {
+    func testOrbitPropellantRunsFromFullToTheHandoff() {
+        let full = DescentPlan.ploverPropellant(orbitFuelKg: OrbitConstants.fuelCapacity)
+        XCTAssertEqual(ClimbGauge.tanks(propellantKg: full, dryKg: PloverSpec.dryKg), PloverSpec.fullTanks, accuracy: 1e-6)
+        let handoff = DescentPlan.ploverPropellant(orbitFuelKg: DescentPlan.orbitFuelAtHandoff)
+        XCTAssertEqual(ClimbGauge.tanks(propellantKg: handoff, dryKg: PloverSpec.dryKg), DescentPlan.tanksAtHandoff, accuracy: 1e-6)
+    }
+
+    func testHandLandingTankSpansTheHandoffToTheDryReading() {
+        let handoff = ClimbGauge.propellantKg(forTanks: DescentPlan.tanksAtHandoff, dryKg: PloverSpec.dryKg)
+        let fuel = DescentPlan.landerFuel(ploverPropellantKg: handoff, atHandoffKg: handoff)
+        XCTAssertEqual(fuel, DescentPlan.landingTankKg, accuracy: 1e-6)
+        let back = DescentPlan.ploverPropellant(landerFuelKg: fuel, atHandoffKg: handoff)
+        XCTAssertEqual(back, handoff, accuracy: 1e-6)
+        let dry = DescentPlan.ploverPropellant(landerFuelKg: 0, atHandoffKg: handoff)
+        XCTAssertEqual(ClimbGauge.tanks(propellantKg: dry, dryKg: PloverSpec.dryKg), DescentPlan.tanksWhenDry, accuracy: 1e-6)
+        // The story's 78 sits inside the hand landing's range
+        let p78 = ClimbGauge.propellantKg(forTanks: 78, dryKg: PloverSpec.dryKg)
+        XCTAssertGreaterThan(DescentPlan.landerFuel(ploverPropellantKg: p78, atHandoffKg: handoff), 0)
+        // A handoff below plan still starts with a full tank and no jump in the reading
+        let low = ClimbGauge.propellantKg(forTanks: 100, dryKg: PloverSpec.dryKg)
+        let lowFuel = DescentPlan.landerFuel(ploverPropellantKg: low, atHandoffKg: low)
+        XCTAssertEqual(lowFuel, DescentPlan.landingTankKg, accuracy: 1e-6)
+        XCTAssertEqual(DescentPlan.ploverPropellant(landerFuelKg: lowFuel, atHandoffKg: low), low, accuracy: 1e-6)
+    }
+
+    func testHoverCostsAQuarterPointASecond() {
+        let handoff = ClimbGauge.propellantKg(forTanks: DescentPlan.tanksAtHandoff, dryKg: PloverSpec.dryKg)
+        let cost = DescentPlan.hoverCostPerSecond(landerMassKg: LanderConfig.dryMass + LanderConfig.fuelMass * 0.6,
+                                                  atHandoffKg: handoff, ploverPropellantKg: handoff * 0.9)
+        XCTAssertGreaterThan(cost, 0.15)
+        XCTAssertLessThan(cost, 0.4)
+    }
+
+    func testNumbersReadAloud() {
+        XCTAssertEqual(DescentPlan.words(78), "seventy-eight")
+        XCTAssertEqual(DescentPlan.words(90), "ninety")
+        XCTAssertEqual(DescentPlan.words(13), "thirteen")
+        XCTAssertEqual(DescentPlan.words(104), "one hundred and four")
+        XCTAssertEqual(DescentPlan.digits(78), "seven eight")
+    }
+
+    func testPorchIsDeterministicAndLaidOutWestOfTheLanding() {
+        let sampler = TerrainHeightSampler()
+        let a = PorchSite.find(sampler: sampler)
+        let b = PorchSite.find(sampler: sampler)
+        XCTAssertEqual(a.mirror, b.mirror)
+        XCTAssertLessThan(a.mirror.x, a.landing.x)
+        let gap = simd_length(SIMD2(a.mirror.x - a.landing.x, a.mirror.z - a.landing.z))
+        XCTAssertEqual(gap, PorchSite.mirrorDistance, accuracy: 1)
+        XCTAssertEqual(a.mirror.y, sampler.height(a.mirror.x, a.mirror.z), accuracy: 1e-9)
+        XCTAssertEqual(a.spawn.y - sampler.height(a.spawn.x, a.spawn.z), DescentPlan.lidarFailureAltitude, accuracy: 1e-6)
+        let prints = a.bootprints(count: 50, sampler: sampler)
+        XCTAssertEqual(prints.count, 50)
+        XCTAssertLessThan(prints.last!.position.x, prints.first!.position.x - 30)   // walking west
+        XCTAssertEqual(a.distanceAlongTrail(prints[25].position), 20, accuracy: 1)
+        // The trail is found anywhere beside the prints, not only at their first one
+        for print in prints { XCTAssertTrue(a.isOnTrail(print.position)) }
+        let dir = a.trailDirection, side = SIMD3(-dir.z, 0, dir.x)
+        XCTAssertTrue(a.isOnTrail(a.trailStart + dir * 2 + side * 2.5))
+        XCTAssertFalse(a.isOnTrail(a.trailStart + dir * 2 + side * 4))
+        XCTAssertFalse(a.isOnTrail(a.trailStart - dir * 3))
     }
 }

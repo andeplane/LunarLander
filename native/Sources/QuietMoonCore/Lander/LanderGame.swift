@@ -114,6 +114,7 @@ public final class LanderGame {
     }
 
     public func startMission(_ index: Int) {
+        freeFlight = false
         missionIndex = index
         mission = missionParams(index: index)
         var (cx, cz, rng) = Self.landingArea(for: mission)
@@ -131,7 +132,11 @@ public final class LanderGame {
         let yaw = atan2(-velocity.x, -velocity.z)
         fuelCapacityKg = fuelCapacity(for: mission)
         body.spawn(position: spawn, yawHeading: yaw, velocity: velocity, fuelCapacityKg: fuelCapacityKg)
+        resetRound()
+    }
 
+    /// Clears everything one flight leaves behind (score, grading window, camera).
+    private func resetRound() {
         phase = .briefing
         score = nil
         previousBest = nil
@@ -148,6 +153,32 @@ public final class LanderGame {
         accumulator = 0
         aftermathTime = 0
     }
+
+    /// A flight that is not one of the missions (the story campaign): already in the air (or
+    /// parked on the ground with `landed`), no briefing, and no high score is recorded.
+    /// The touchdown is graded as usual; `pad` is where the pad designator points.
+    public func startFlight(pad site: PadSite, padRadius: Double, position: SIMD3<Double>, velocity: SIMD3<Double>,
+                            yaw: Double, fuelKg: Double, capacityKg: Double, landed: Bool = false) {
+        missionIndex = 0
+        mission = missionParams(index: 0)
+        resetRound()
+        freeFlight = true
+        mission.padRadius = padRadius
+        mission.padMultiplier = 1
+        pad = site
+        fuelCapacityKg = capacityKg
+        body.spawn(position: position, yawHeading: yaw, velocity: velocity, fuelCapacityKg: capacityKg, fuelKg: fuelKg)
+        if landed {
+            // Parked: the body stays frozen where it was put
+            phase = .landed
+        } else {
+            phase = .flying
+            body.launch()
+        }
+    }
+
+    /// The current flight was started with startFlight (no mission, no high scores).
+    public private(set) var freeFlight = false
 
     /// Advance the game by one rendered frame. Returns the interpolation alpha.
     @discardableResult
@@ -283,9 +314,10 @@ public final class LanderGame {
         let result = scoreLanding(s, mission: mission)
         score = result
         if result.grade == .crash, crashReason == nil { crashReason = "Crashed" }
-        previousBest = highScores?.best(mission: missionIndex)
+        let scores = freeFlight ? nil : highScores
+        previousBest = scores?.best(mission: missionIndex)
         isNewBest = result.grade != .crash
-            && (highScores?.record(mission: missionIndex, score: result.total, stars: result.stars) ?? false)
+            && (scores?.record(mission: missionIndex, score: result.total, stars: result.stars) ?? false)
         phase = .debrief
     }
 }
