@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
-import { FlightController } from './FlightController';
+import { FlightController, groundSpeedFactor } from './FlightController';
 import type { InputManager } from '../core/InputManager';
 import type { ChunkManager } from '../terrain/ChunkManager';
 import type { CameraConfig } from '../types';
@@ -75,7 +75,8 @@ function makeController(options?: {
   cameraY?: number;
 }) {
   const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 100000);
-  camera.position.set(0, options?.cameraY ?? 100, 0);
+  // Default high above the ground, where the horizontal speed is not scaled down
+  camera.position.set(0, options?.cameraY ?? 10_000, 0);
   const input = makeInputStub();
   const config = { ...BASE_CONFIG, ...options?.config };
   const chunkManager =
@@ -274,14 +275,70 @@ describe(FlightController.name, () => {
       expect(descentSpeedAtAgl(0.5)).toBeCloseTo(0, 5);
     });
 
-    it('does not slow horizontal movement near the ground', () => {
+    it('does not slow upward movement near the ground', () => {
       const { controller, input } = makeController({ cameraY: 1, terrainHeight: 0 });
-      input.state.keys.add('w');
+      input.state.keys.add('e');
       controller.update(DT);
       expect(controller.getCurrentSpeed()).toBeCloseTo(10, 3);
     });
+  });
 
-    it('does not slow upward movement near the ground', () => {
+  describe('ground speed scaling', () => {
+    /** Horizontal speed from holding W for one update at the given AGL (terrain at 0). */
+    function forwardSpeedAtAgl(agl: number, terrainHeight: number | null = 0): number {
+      const { controller, input } = makeController({ cameraY: agl, terrainHeight });
+      input.state.keys.add('w');
+      controller.update(DT);
+      return controller.getCurrentSpeed();
+    }
+
+    it('follows 1 - exp(-(h + 3) / 60)', () => {
+      expect(groundSpeedFactor(0.5)).toBeCloseTo(1 - Math.exp(-3.5 / 60), 12);
+      expect(groundSpeedFactor(57)).toBeCloseTo(1 - Math.exp(-1), 12);
+      // Never zero at (or under) the ground, approaches 1 far above it
+      expect(groundSpeedFactor(-5)).toBeCloseTo(groundSpeedFactor(0), 12);
+      expect(groundSpeedFactor(0)).toBeGreaterThan(0.04);
+      expect(groundSpeedFactor(1000)).toBeGreaterThan(0.9999);
+    });
+
+    it('rises monotonically with altitude', () => {
+      let previous = 0;
+      for (const h of [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500]) {
+        const f = groundSpeedFactor(h);
+        expect(f).toBeGreaterThan(previous);
+        expect(f).toBeLessThanOrEqual(1);
+        previous = f;
+      }
+    });
+
+    it('slows horizontal flight near the ground', () => {
+      expect(forwardSpeedAtAgl(1)).toBeCloseTo(10 * groundSpeedFactor(1), 3);
+      expect(forwardSpeedAtAgl(5)).toBeCloseTo(10 * groundSpeedFactor(5), 3);
+      expect(forwardSpeedAtAgl(1)).toBeLessThan(1);
+      expect(forwardSpeedAtAgl(100)).toBeGreaterThan(8);
+    });
+
+    it('measures altitude above the terrain, not above zero', () => {
+      const { controller, input } = makeController({ cameraY: 1005, terrainHeight: 1000 });
+      input.state.keys.add('w');
+      controller.update(DT);
+      expect(controller.getCurrentSpeed()).toBeCloseTo(10 * groundSpeedFactor(5), 3);
+    });
+
+    it('keeps the last factor while the terrain under the camera is unknown', () => {
+      const terrain = makeChunkManagerStub(0);
+      const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 100000);
+      camera.position.set(0, 2, 0);
+      const input = makeInputStub();
+      const controller = new FlightController(camera, input, BASE_CONFIG, terrain.stub);
+      input.state.keys.add('w');
+      controller.update(DT);
+      terrain.getHeightAt.mockReturnValue(null as unknown as number);
+      controller.update(DT);
+      expect(controller.getCurrentSpeed()).toBeCloseTo(10 * groundSpeedFactor(2), 2);
+    });
+
+    it('does not scale vertical speed', () => {
       const { controller, input } = makeController({ cameraY: 1, terrainHeight: 0 });
       input.state.keys.add('e');
       controller.update(DT);

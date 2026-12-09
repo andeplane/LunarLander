@@ -136,6 +136,8 @@ final class GameSettingsTests: XCTestCase {
 
 final class FreeFlightTests: XCTestCase {
     private let flat: (Double, Double) -> Double = { _, _ in 0 }
+    /// High enough that the ground does not slow horizontal flight.
+    private let high = 10_000.0
 
     private func fly(_ f: FreeFlight, seconds: Double, move: SIMD3<Double>, boost: Bool = false,
                      ground: (Double, Double) -> Double) {
@@ -143,7 +145,7 @@ final class FreeFlightTests: XCTestCase {
     }
 
     func testEasesToTheBaseSpeedAndBoosts() {
-        let f = FreeFlight(position: [0, 100, 0], baseSpeed: 20)
+        let f = FreeFlight(position: [0, high, 0], baseSpeed: 20)
         f.step(dt: 1.0 / 60, move: f.forward, ground: flat)
         XCTAssertLessThan(f.speed, 5)
         fly(f, seconds: 3, move: f.forward, ground: flat)
@@ -157,10 +159,10 @@ final class FreeFlightTests: XCTestCase {
     }
 
     func testAnalogInputIsClampedToFullSpeed() {
-        let f = FreeFlight(position: [0, 100, 0], baseSpeed: 10)
+        let f = FreeFlight(position: [0, high, 0], baseSpeed: 10)
         fly(f, seconds: 3, move: [0, 0, -5], ground: flat)
         XCTAssertEqual(f.speed, 10, accuracy: 0.05)
-        let half = FreeFlight(position: [0, 100, 0], baseSpeed: 10)
+        let half = FreeFlight(position: [0, high, 0], baseSpeed: 10)
         fly(half, seconds: 3, move: [0.5, 0, 0], ground: flat)
         XCTAssertEqual(half.speed, 5, accuracy: 0.05)
     }
@@ -180,6 +182,31 @@ final class FreeFlightTests: XCTestCase {
         let up = FreeFlight(position: [0, 0.6, 0], baseSpeed: 10)
         fly(up, seconds: 3, move: [0, 1, 0], ground: flat)
         XCTAssertEqual(up.velocity.y, 10, accuracy: 0.05)
+    }
+
+    func testHorizontalSpeedShrinksNearTheGround() {
+        // Same curve as groundSpeedFactor in src/camera/FlightController.ts
+        XCTAssertEqual(FreeFlight.groundSpeedFactor(altitude: 0.5), 1 - exp(-3.5 / 60), accuracy: 1e-12)
+        XCTAssertEqual(FreeFlight.groundSpeedFactor(altitude: 57), 1 - exp(-1), accuracy: 1e-12)
+        XCTAssertEqual(FreeFlight.groundSpeedFactor(altitude: -5), FreeFlight.groundSpeedFactor(altitude: 0))
+        XCTAssertGreaterThan(FreeFlight.groundSpeedFactor(altitude: 1000), 0.9999)
+        var previous = 0.0
+        for h in [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500] {
+            let k = FreeFlight.groundSpeedFactor(altitude: h)
+            XCTAssertGreaterThan(k, previous)
+            previous = k
+        }
+        // 50 m/s base: about 4 m/s skimming at 2 m, 41 m/s at 100 m; climbing is not slowed
+        let low = FreeFlight(position: [0, 2, 0], baseSpeed: 50)
+        fly(low, seconds: 3, move: low.forward, ground: flat)
+        XCTAssertEqual(low.speed, 50 * FreeFlight.groundSpeedFactor(altitude: 2), accuracy: 0.05)
+        XCTAssertLessThan(low.speed, 4.5)
+        let mid = FreeFlight(position: [0, 100, 0], baseSpeed: 50)
+        fly(mid, seconds: 3, move: mid.forward, ground: flat)
+        XCTAssertEqual(mid.speed, 41, accuracy: 0.5)
+        let climb = FreeFlight(position: [0, 2, 0], baseSpeed: 50)
+        fly(climb, seconds: 0.5, move: [0, 1, 0], ground: flat)
+        XCTAssertGreaterThan(climb.velocity.y, 40)
     }
 
     func testPlacementHeadingAndSpeedScaling() {

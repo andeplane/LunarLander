@@ -3,8 +3,8 @@
 // it, so a keyboard, a game controller or a headset can drive it.
 //
 // The velocity eases toward the wished velocity (rate 5), the boost triples
-// the speed, descent slows near the ground and the flyer never goes below
-// 0.5 m above it.
+// the speed, horizontal speed shrinks near the ground (groundSpeedFactor),
+// descent slows near the ground and the flyer never goes below 0.5 m above it.
 
 import Foundation
 import simd
@@ -50,6 +50,14 @@ public final class FreeFlight {
         baseSpeed = min(max(baseSpeed * factor, Self.speedRange.lowerBound), Self.speedRange.upperBound)
     }
 
+    /// Fraction of the commanded horizontal speed allowed at `altitude` metres above the ground,
+    /// 1 - exp(-(h + 3) / 60), as groundSpeedFactor in src/camera/FlightController.ts: with a
+    /// 50 m/s base about 3 m/s at the 0.5 m floor, 10 m/s at 10 m, 30 m/s at 50 m, 41 m/s at
+    /// 100 m and full speed from a few hundred metres up.
+    public static func groundSpeedFactor(altitude agl: Double) -> Double {
+        1 - exp(-(max(agl, 0) + 3) / 60)
+    }
+
     /// Fraction of the commanded descent speed allowed at `altitude` metres above the ground:
     /// 100% from 50 m, 50% at 5 m, 25% at 1 m, nothing at the 0.5 m floor.
     public static func descentFactor(altitude agl: Double) -> Double {
@@ -70,7 +78,8 @@ public final class FreeFlight {
         let speed = baseSpeed * (boost ? Self.boostFactor : 1)
         let here = ground(position.x, position.z)
         let ySpeed = wish.y < 0 ? Self.descentFactor(altitude: position.y - here) : 1
-        let target = SIMD3(wish.x * speed, wish.y * speed * ySpeed, wish.z * speed)
+        let surfaceSpeed = speed * Self.groundSpeedFactor(altitude: position.y - here)
+        let target = SIMD3(wish.x * surfaceSpeed, wish.y * speed * ySpeed, wish.z * surfaceSpeed)
         velocity += (target - velocity) * (1 - exp(-Self.response * dt))
         position.y = max(position.y, here + Self.groundClearance)
         var next = position + velocity * dt

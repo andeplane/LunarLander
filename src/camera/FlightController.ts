@@ -4,11 +4,30 @@ import type { InputManager } from '../core/InputManager';
 import type { ChunkManager } from '../terrain/ChunkManager';
 import { movementAmount } from '../utils/input';
 
+/** Height (m) over which the ground-speed factor rises toward full speed. */
+export const GROUND_SPEED_SCALE_HEIGHT = 60;
+/** Offset (m) added to the altitude so the factor never reaches zero at the ground. */
+export const GROUND_SPEED_HEIGHT_OFFSET = 3;
+
+/**
+ * Fraction of the commanded horizontal speed allowed at `altitudeAGL` metres
+ * above the ground: 1 - exp(-(h + 3) / 60). Flying low feels as fast as it
+ * looks: with the 50 m/s base about 3 m/s at the 0.5 m floor, 6.5 m/s at 5 m,
+ * 10 m/s at 10 m, 30 m/s at 50 m, 41 m/s at 100 m and full speed from a few
+ * hundred metres up. Smooth and monotonic, so crossing a crater rim eases the
+ * speed instead of stepping it.
+ */
+export function groundSpeedFactor(altitudeAGL: number): number {
+  const h = Math.max(altitudeAGL, 0);
+  return 1 - Math.exp(-(h + GROUND_SPEED_HEIGHT_OFFSET) / GROUND_SPEED_SCALE_HEIGHT);
+}
+
 /**
  * Flight controller responsible for:
  * - Free-flight 5DOF camera controls (no roll)
  * - Smooth acceleration/deceleration
  * - Speed adjustment via scroll wheel
+ * - Horizontal speed that slows near the ground (groundSpeedFactor)
  * - Camera movement based on input
  * - Terrain collision prevention
  */
@@ -26,6 +45,10 @@ export class FlightController {
   
   // Shift key speed boost multiplier
   private readonly shiftSpeedMultiplier: number = 3.0;
+
+  // Horizontal speed factor from the last altitude we could measure (kept
+  // while the terrain under the camera is still loading)
+  private horizontalSpeedFactor: number = 1.0;
   
   // Euler angles for rotation (pitch, yaw only - no roll)
   private pitch: number = 0; // Up/down rotation
@@ -207,14 +230,16 @@ export class FlightController {
     const shiftBoost = this.inputManager.isKeyPressed('shift') ? this.shiftSpeedMultiplier : 1.0;
     const baseTargetSpeed = this.config.baseSpeed * this.speedMultiplier * shiftBoost;
 
-    // Apply speed scaling based on Altitude Above Ground Level (AGL)
-    // ONLY applied to the vertical (Y) component of movement AND only when moving DOWN
+    // Speed scaling based on Altitude Above Ground Level (AGL):
+    // - horizontal speed (relative to the surface) shrinks near the ground
+    // - descending slows further approaching the minimum altitude
     let ySpeedFactor = 1.0;
-    if (this.chunkManager && this.moveDirection.y < 0) {
-      const terrainHeight = this.chunkManager.getHeightAt(this.camera.position.x, this.camera.position.z);
-      if (terrainHeight !== null) {
-        const altitudeAGL = this.camera.position.y - terrainHeight;
-        
+    const terrainHeight = this.chunkManager?.getHeightAt(this.camera.position.x, this.camera.position.z) ?? null;
+    if (terrainHeight !== null) {
+      const altitudeAGL = this.camera.position.y - terrainHeight;
+      this.horizontalSpeedFactor = groundSpeedFactor(altitudeAGL);
+
+      if (this.moveDirection.y < 0) {
         // Custom smooth slowdown curve (breakpoints intentionally hardcoded;
         // the floor is the configured minimum altitude, minAltitudeAGL):
         // 50m -> 5m: 100% -> 50%
@@ -238,13 +263,14 @@ export class FlightController {
         }
       }
     }
+    const horizontalSpeed = baseTargetSpeed * this.horizontalSpeedFactor;
 
     // Split movement into horizontal and vertical components to apply scaling separately
     // (reusable vector, avoids per-frame allocation)
     this.targetVelocity.set(
-      this.moveDirection.x * baseTargetSpeed, // Horizontal X - remains at base speed
+      this.moveDirection.x * horizontalSpeed, // Horizontal X - scaled by altitude
       this.moveDirection.y * baseTargetSpeed * ySpeedFactor, // Vertical Y - scaled by ySpeedFactor
-      this.moveDirection.z * baseTargetSpeed // Horizontal Z - remains at base speed
+      this.moveDirection.z * horizontalSpeed // Horizontal Z - scaled by altitude
     );
 
     // Smooth acceleration/deceleration using exponential decay

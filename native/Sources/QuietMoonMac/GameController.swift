@@ -703,8 +703,9 @@ final class GameController: NSObject, MTKViewDelegate {
 
     /// Free-flight camera, a port of src/camera/FlightController.ts: click captures the mouse for
     /// FPS look (0.002 rad/px), W/S fly along the heading, A/D strafe, E/Q up/down, Shift ×3,
-    /// scroll scales the 50 m/s base speed (1-1000 m/s), velocity eases in (rate 5), descent
-    /// slows near the ground and stops 0.5 m above it. The arrow keys turn the head.
+    /// scroll scales the 50 m/s base speed (1-1000 m/s), horizontal speed shrinks near the ground
+    /// (FreeFlight.groundSpeedFactor), velocity eases in (rate 5), descent slows near the ground
+    /// and stops 0.5 m above it. The arrow keys turn the head.
     private func exploreCamera(dt: Double) -> Camera {
         if !explorePlaced {
             // Start just behind and above wherever the lander is
@@ -754,7 +755,9 @@ final class GameController: NSObject, MTKViewDelegate {
             else if agl <= 5 { ySpeed = 0.25 + 0.25 * (agl - 1) / 4 }
             else if agl <= 50 { ySpeed = 0.5 + 0.5 * (agl - 5) / 45 }
         }
-        let target = SIMD3(move.x * speed, move.y * speed * ySpeed, move.z * speed)
+        // Speed over the surface shrinks near the ground (3 m/s at the floor, full from ~300 m)
+        let surfaceSpeed = speed * FreeFlight.groundSpeedFactor(altitude: explorePosition.y - ground)
+        let target = SIMD3(move.x * surfaceSpeed, move.y * speed * ySpeed, move.z * surfaceSpeed)
         exploreVelocity += (target - exploreVelocity) * (1 - exp(-5 * dt))
         explorePosition.y = max(explorePosition.y, ground + 0.5)
         var next = explorePosition + exploreVelocity * dt
