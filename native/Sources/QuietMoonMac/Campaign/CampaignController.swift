@@ -33,7 +33,7 @@ protocol CampaignPhaseHost: AnyObject {
 enum CampaignPhases {
     static func make(_ id: CampaignPhaseID) -> CampaignPhaseHost? {
         switch id {
-        case .descent: return nil
+        case .descent: return DescentPhase()
         case .trail, .well, .home: return nil
         }
     }

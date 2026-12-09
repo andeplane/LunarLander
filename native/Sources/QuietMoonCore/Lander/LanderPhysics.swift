@@ -89,12 +89,15 @@ public final class LanderPhysics {
                 sin(a) * LanderConfig.legRadialOffset]
     }
 
-    public func spawn(position: SIMD3<Double>, yawHeading: Double, velocity: SIMD3<Double>, fuelCapacityKg: Double) {
+    /// `fuelKg`: propellant aboard when less than a full tank (campaign flights).
+    public func spawn(position: SIMD3<Double>, yawHeading: Double, velocity: SIMD3<Double>, fuelCapacityKg: Double,
+                      fuelKg: Double? = nil) {
+        let aboard = min(max(fuelKg ?? fuelCapacityKg, 0), fuelCapacityKg)
         let legMass = 50.0
         colliders = [
             Collider(shape: .box(LanderConfig.bodyHalfExtents), offset: .zero, mass: LanderConfig.dryMass - 4 * legMass,
                      friction: (0.8 + 0.5) / 2, restitution: 0, isLeg: false),
-            Collider(shape: .box([0.8, 0.6, 0.8]), offset: [0, -0.3, 0], mass: fuelCapacityKg,
+            Collider(shape: .box([0.8, 0.6, 0.8]), offset: [0, -0.3, 0], mass: max(aboard, 0.001),
                      friction: 0.5, restitution: 0, isLeg: false),
         ]
         tankIndex = 1
@@ -110,7 +113,7 @@ public final class LanderPhysics {
         previousPosition = position
         previousOrientation = orientation
         attitude.reset(yawHeading: yawHeading)
-        engine = EngineModel(fuelCapacityKg: fuelCapacityKg)
+        engine = EngineModel(fuelCapacityKg: fuelCapacityKg, fuelKg: aboard)
         frozen = true
         lastEffectiveThrottle = 0
         pendingLaunchVelocity = velocity

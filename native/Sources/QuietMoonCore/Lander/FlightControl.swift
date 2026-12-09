@@ -111,9 +111,9 @@ public struct EngineModel: Sendable {
     public private(set) var hoverHold = false
     public private(set) var hoverHoldUsed = false
 
-    public init(fuelCapacityKg: Double) {
+    public init(fuelCapacityKg: Double, fuelKg: Double? = nil) {
         capacityKg = fuelCapacityKg
-        fuelKg = fuelCapacityKg
+        self.fuelKg = min(max(fuelKg ?? fuelCapacityKg, 0), fuelCapacityKg)
     }
 
     public var fuelFraction: Double { capacityKg > 0 ? fuelKg / capacityKg : 0 }
