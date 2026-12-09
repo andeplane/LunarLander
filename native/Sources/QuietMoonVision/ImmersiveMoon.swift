@@ -137,6 +137,8 @@ final class VisionMoonEngine {
         // Autoplay runs leave the player's best scores alone
         if !session.autoplay { game.highScores = HighScoreStore() }
         mode = session.currentMode
+        // The session outlives the space: a flag left on by an earlier space would swallow the pause pinch
+        session.setHandGestures(active: false)
         let ar = arSession, tracking = worldTracking
         Task { try? await ar.run([tracking]) }
     }
@@ -151,6 +153,7 @@ final class VisionMoonEngine {
             case .invalidated:
                 arSession.stop()
                 hands.stop()
+                session.setHandGestures(active: false)
                 session.send(.ended)
                 return
             default:

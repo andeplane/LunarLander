@@ -19,12 +19,23 @@ public enum MoonHands {
     /// `-fake-hands`: scripted hands instead of tracked ones.
     public static let scripted = ProcessInfo.processInfo.arguments.contains("-fake-hands")
     public static var isSupported: Bool { scripted || HandTrackingProvider.isSupported }
+
+    /// Whether the hands can play: supported, and the player has not refused hand tracking.
+    /// Not asked yet counts as yes, since the app asks the first time the Moon opens.
+    public static func available() async -> Bool {
+        if scripted { return true }
+        guard HandTrackingProvider.isSupported else { return false }
+        let status = await ARKitSession().queryAuthorization(for: [.handTracking])
+        return status[.handTracking] != .denied
+    }
 }
 
 final class VisionHandInput {
     private let session = ARKitSession()
     private let provider = HandTrackingProvider()
     private var script = ScriptedHands()
+    /// Last measured thumb-to-index distance per hand (left, right), for frames where a fingertip hides the other.
+    private var lastPinch = (left: ScriptedHands.openPinch, right: ScriptedHands.openPinch)
 
     init() {
         guard !MoonHands.scripted, HandTrackingProvider.isSupported else { return }
@@ -55,7 +66,11 @@ final class VisionHandInput {
         if MoonHands.scripted { return script.frame(mode: mode, dt: dt, head: head, flying: flying) }
         guard provider.state == .running else { return HandsFrame() }
         let anchors = provider.latestAnchors
-        return HandsFrame(left: Self.sample(anchors.leftHand), right: Self.sample(anchors.rightHand))
+        let left = Self.sample(anchors.leftHand, lastPinch: lastPinch.left)
+        let right = Self.sample(anchors.rightHand, lastPinch: lastPinch.right)
+        if let left { lastPinch.left = left.pinchDistance }
+        if let right { lastPinch.right = right.pinchDistance }
+        return HandsFrame(left: left, right: right)
     }
 
     /// Starts the scripted hands over (a new mode).
@@ -63,10 +78,13 @@ final class VisionHandInput {
         script = ScriptedHands()
     }
 
-    private static func sample(_ anchor: HandAnchor?) -> HandSample? {
+    /// The hand as a HandSample. While thumb and index touch, one often hides the other and ARKit
+    /// marks it untracked: the hand still counts, with its estimated joints and the last measured
+    /// pinch distance, so a held grab does not drop.
+    private static func sample(_ anchor: HandAnchor?, lastPinch: Double) -> HandSample? {
         guard let anchor, anchor.isTracked, let skeleton = anchor.handSkeleton else { return nil }
         let thumb = skeleton.joint(.thumbTip), index = skeleton.joint(.indexFingerTip)
-        guard thumb.isTracked, index.isTracked else { return nil }
+        let tipsSeen = thumb.isTracked && index.isTracked
         let origin = anchor.originFromAnchorTransform
         let thumbTip = (origin * thumb.anchorFromJointTransform).columns.3
         let indexTip = (origin * index.anchorFromJointTransform).columns.3
@@ -78,7 +96,7 @@ final class VisionHandInput {
             simd_normalize(SIMD3(origin.columns.1.x, origin.columns.1.y, origin.columns.1.z)),
             simd_normalize(SIMD3(origin.columns.2.x, origin.columns.2.y, origin.columns.2.z))))
         return HandSample(position: (a + b) / 2, orientation: simd_quatd(vector: SIMD4<Double>(turn.vector)),
-                          pinchDistance: simd_distance(a, b))
+                          pinchDistance: tipsSeen ? simd_distance(a, b) : lastPinch)
     }
 }
 

@@ -149,13 +149,13 @@ struct PinchTracker {
     /// Feeds one frame. Returns true when a tap finished this frame.
     mutating func update(_ sample: HandSample?, dt: Double, config: HandControlConfig) -> Bool {
         guard let sample else {
-            if grab != nil {
-                lostFor += dt
-                grab?.duration += dt
-                if lostFor > config.trackingGrace {
-                    grab = nil
-                    armed = false
-                }
+            // A hand that was out of view may come back already pinched: it must be seen open again
+            // before it grabs. A grab rides out a short dropout.
+            lostFor += dt
+            if grab != nil { grab?.duration += dt }
+            if lostFor > config.trackingGrace {
+                grab = nil
+                armed = false
             }
             return false
         }
@@ -226,6 +226,8 @@ public final class HandControls {
     // Lander throttle lever
     private var leverAtGrab: Double?
     private var leverMoved = false
+    /// The hand moved while its pinch could still have been a tap: that drift is not applied.
+    private var leverHeldBack = false
     /// The lever value the last lander command stood at (for the guide).
     private var leverNow = 0.0
     /// Whether the last lander frame was in flight: pinches do not carry over a touchdown.
@@ -234,7 +236,7 @@ public final class HandControls {
     // Rover
     private enum Drive {
         case none
-        case wheel(centre: SIMD3<Double>)
+        case wheel(centre: SIMD3<Double>, angle: Double)
         case stick(Side, origin: SIMD3<Double>)
     }
     private var drive = Drive.none
@@ -256,6 +258,7 @@ public final class HandControls {
         pendingTap = nil
         leverAtGrab = nil
         leverMoved = false
+        leverHeldBack = false
         wasFlying = false
         drive = .none
     }
@@ -319,8 +322,16 @@ public final class HandControls {
         command.pause = taps.twice
         guard flying else {
             command.confirm = taps.main || taps.off
+            if command.confirm {
+                // One confirm per pinch: a tap of the other hand still waiting to count must not
+                // also skip the next briefing, and the hands open before the next one
+                leftTracker.reset()
+                rightTracker.reset()
+                pendingTap = nil
+            }
             leverAtGrab = nil
             leverMoved = false
+            leverHeldBack = false
             return command
         }
         command.hoverToggle = taps.off
@@ -343,9 +354,15 @@ public final class HandControls {
             // While the pinch could still end as a tap (hover hold) the lever stays put, so a tap's wobble
             // cannot nudge the throttle and switch the hover hold off just before the tap switches it
             let tapping = (swapHands ? rightTracker : leftTracker).mayBecomeTap(config: config)
-            if abs(rise) > config.throttleDeadTravel && !tapping { leverMoved = true }
-            let live = abs(rise) > config.throttleDeadTravel
-                ? (rise - (rise < 0 ? -1 : 1) * config.throttleDeadTravel) / config.throttleTravel : 0
+            let past = abs(rise) > config.throttleDeadTravel
+            let live = past ? (rise - (rise < 0 ? -1 : 1) * config.throttleDeadTravel) / config.throttleTravel : 0
+            if past && tapping { leverHeldBack = true }
+            if past && !tapping && !leverMoved {
+                leverMoved = true
+                // The lever is taken from where it stands: what the hand drifted while the pinch could
+                // still have been a tap does not land on the throttle in one frame
+                if leverHeldBack { base -= live }
+            }
             var lever = base + live
             // Past either end the lever slides along with the hand, so coming back responds at once
             if lever > 1 { base -= lever - 1; lever = 1 }
@@ -356,6 +373,7 @@ public final class HandControls {
         } else {
             leverAtGrab = nil
             leverMoved = false
+            leverHeldBack = false
         }
         return command
     }
@@ -393,11 +411,12 @@ public final class HandControls {
             // Both hands on the wheel: its turn steers, pushing it away drives
             let across = right.current.position - left.current.position
             let middle = (left.current.position + right.current.position) / 2
-            var centre = middle
-            if case .wheel(let held) = drive { centre = held }
-            drive = .wheel(centre: centre)
-            let turned = atan2(across.y, (across.x * across.x + across.z * across.z).squareRoot())
-            command.steer = Self.axis(turned, dead: config.wheelDeadAngle, full: config.wheelFullAngle)
+            let angle = atan2(across.y, (across.x * across.x + across.z * across.z).squareRoot())
+            // Steering and driving are measured from how the wheel was taken, so uneven hands do not steer
+            var centre = middle, start = angle
+            if case .wheel(let heldCentre, let heldAngle) = drive { centre = heldCentre; start = heldAngle }
+            drive = .wheel(centre: centre, angle: start)
+            command.steer = Self.axis(angle - start, dead: config.wheelDeadAngle, full: config.wheelFullAngle)
             command.throttle = Self.axis(centre.z - middle.z, dead: config.driveDeadTravel, full: config.driveFullTravel)
         case let (left?, nil):
             command = stick(.left, left, command)
@@ -430,7 +449,7 @@ public final class HandControls {
         if let base = leverAtGrab { state.lever = (base, leverNow) }
         switch drive {
         case .none: break
-        case .wheel(let centre): state.wheelCentre = centre
+        case .wheel(let centre, _): state.wheelCentre = centre
         case .stick(_, let origin): state.stickOrigin = origin
         }
         return state

@@ -86,9 +86,11 @@ struct SettingsForm: View {
             } header: {
                 Text("Hands")
             } footer: {
-                Text(MoonHands.isSupported
+                Text(!MoonHands.isSupported
+                     ? "Hand tracking is not available on this device."
+                     : model.handsAvailable
                      ? "Quiet Moon asks to follow your hands the first time you play. With hand controls on, pinch twice quickly to pause."
-                     : "Hand tracking is not available on this device.")
+                     : "Hand tracking is turned off for Quiet Moon. Allow it in the Settings app under Privacy & Security › Hand Tracking.")
             }
 
             Section {

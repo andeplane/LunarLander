@@ -102,6 +102,7 @@ The gesture logic is platform-free (`QuietMoonCore/Hands`) and covered by
 ARKit. The simulator has no hand tracking, so `-fake-hands` runs scripted
 hands through the same code, for example
 `-mode lander -no-tips -fake-hands`.
+
 ## Orbital descent
 
 The port of the web game's `orbit.html`: start in an 18 km parking orbit,

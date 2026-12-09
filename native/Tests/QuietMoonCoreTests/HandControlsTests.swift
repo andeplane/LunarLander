@@ -106,7 +106,12 @@ final class HandGestureTests: XCTestCase {
         commands += fly(hands, left: openHand(leftRest), right: pinched(rightRest), seconds: 0.1, flying: false)
         commands += fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 1, flying: false)
         XCTAssertEqual(commands.filter(\.pause).count, 0)
-        XCTAssertEqual(commands.filter(\.confirm).count, 2)
+        // One confirm: the second hand's tap must not also skip the next mission's briefing
+        XCTAssertEqual(commands.filter(\.confirm).count, 1)
+        // The hands are open again, so the next pinch confirms
+        commands = fly(hands, left: openHand(leftRest), right: pinched(rightRest), seconds: 0.1, flying: false)
+        commands += fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 1, flying: false)
+        XCTAssertEqual(commands.filter(\.confirm).count, 1)
     }
 
     func testAHoldOrADragIsNotATap() {
@@ -147,6 +152,20 @@ final class HandGestureTests: XCTestCase {
         // Coming back still pinched does not grab again until the hand opens
         fly(hands, left: nil, right: pinched(rightRest), seconds: 0.2)
         XCTAssertNil(hands.mainGrab)
+    }
+
+    func testAHandThatComesBackPinchedDoesNotGrab() {
+        let hands = HandControls()
+        fly(hands, left: nil, right: openHand(rightRest), seconds: 0.1)
+        // Out of view for a while with nothing held, back in view already pinched
+        fly(hands, left: nil, right: nil, seconds: 0.5)
+        fly(hands, left: nil, right: pinched(rightRest), seconds: 0.2)
+        XCTAssertNil(hands.mainGrab)
+        // A blink shorter than the grace period does not disarm
+        fly(hands, left: nil, right: openHand(rightRest), seconds: 0.1)
+        fly(hands, left: nil, right: nil, seconds: 0.1)
+        fly(hands, left: nil, right: pinched(rightRest), seconds: 0.1)
+        XCTAssertNotNil(hands.mainGrab)
     }
 
     func testResetDropsEverything() {
@@ -274,7 +293,12 @@ final class LanderHandTests: XCTestCase {
         fly(hands, left: pinched(leftRest), right: openHand(rightRest), seconds: 0.05, throttle: 0.4)
         let held = fly(hands, left: pinched(leftRest + SIMD3(0, 0.02, 0)), right: openHand(rightRest), seconds: 1, throttle: 0.4)
         XCTAssertNil(held[5].throttle)
-        XCTAssertEqual(held.last?.throttle ?? -1, 0.4 + 0.01 / 0.25, accuracy: 1e-3)
+        // Taken from where it stood: the drift during the tap window does not jump the throttle
+        XCTAssertEqual(held.last?.throttle ?? -1, 0.4, accuracy: 1e-3)
+        XCTAssertTrue(held.allSatisfy { $0.throttle == nil || abs($0.throttle! - 0.4) < 1e-3 })
+        // Moving on from there works as usual
+        let raised = fly(hands, left: pinched(leftRest + SIMD3(0, 0.07, 0)), right: openHand(rightRest), seconds: 1, throttle: 0.4)
+        XCTAssertEqual(raised.last?.throttle ?? -1, 0.4 + 0.05 / 0.25, accuracy: 1e-3)
     }
 
     func testASlowPinchStillBeginsTheDescentButIsNoTapInFlight() {
@@ -425,6 +449,19 @@ final class ExploreAndRoverHandTests: XCTestCase {
         XCTAssertEqual(command.steer, 0)
         XCTAssertEqual(command.throttle, 0)
         XCTAssertTrue(hands.roverGuides(command).isEmpty)
+    }
+
+    func testTakingTheWheelWithUnevenHandsDoesNotSteer() {
+        let hands = HandControls()
+        _ = rover(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 0.05)
+        // Right hand 4 cm higher when the wheel is taken
+        var (left, right) = wheel(angle: atan2(0.04, 0.36), push: 0)
+        var command = rover(hands, left: left, right: right, seconds: 0.5)
+        XCTAssertEqual(command.steer, 0)
+        // Turning it from there steers by the turn
+        (left, right) = wheel(angle: atan2(0.04, 0.36) + 19 * deg, push: 0)
+        command = rover(hands, left: left, right: right, seconds: 1)
+        XCTAssertEqual(command.steer, (19.0 - 3) / (35 - 3), accuracy: 1e-3)
     }
 
     func testOneHandTakesOverCentredAndWorksAsAJoystick() {

@@ -36,7 +36,7 @@ struct ControlsView: View {
     /// Without a controller, on a device that tracks hands, the hand gestures come first
     /// (also on a `-fake-hands` run: the simulator can report the Mac's controller as connected).
     private var handsFirst: Bool {
-        (model.controllerName == nil || MoonHands.scripted) && model.settings.handControls && MoonHands.isSupported
+        (model.controllerName == nil || MoonHands.scripted) && model.settings.handControls && model.handsAvailable
     }
 
     @ViewBuilder private var controllerSection: some View {
@@ -86,7 +86,7 @@ struct ControlsView: View {
             } header: {
                 Text("Hands")
             } footer: {
-                Text(MoonHands.isSupported
+                Text(model.handsAvailable
                      ? "Let go to release a control. Hand controls wait a moment after you touch a controller."
                      : "Hand tracking is not available on this device.")
             }
