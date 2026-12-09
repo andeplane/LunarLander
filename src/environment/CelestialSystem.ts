@@ -1,6 +1,11 @@
 import * as THREE from 'three';
-import { EarthMaterial } from '../shaders/EarthMaterial';
-import { SunMaterial } from '../shaders/SunMaterial';
+import {
+  EARTH_ATMOSPHERE_SCALE,
+  EarthAtmosphereMaterial,
+  EarthMaterial,
+} from '../shaders/EarthMaterial';
+import { SunGlareMaterial, SunMaterial } from '../shaders/SunMaterial';
+import { createStarField, type StarFieldMaterial } from './StarField';
 import { DEFAULT_PLANET_RADIUS } from '../core/EngineSettings';
 import { applyCurvatureStep, directionFromObserver } from './celestialMath';
 
@@ -72,7 +77,7 @@ export interface CelestialConfig {
 
 const DEFAULT_CONFIG: CelestialConfig = {
   sunDistance: 50000,    // Far enough to look like skybox object
-  sunSize: 500,          // Visual size
+  sunSize: 235,          // True size: 0.27 degree radius at 50 km (0.53 degree disc)
   sunIntensity: 3.4,
   earthDistance: 40000,
   earthSize: 1500,       // Earth appears ~4x larger than sun from Moon
@@ -104,10 +109,14 @@ export class CelestialSystem {
   // Celestial objects
   private sunMesh!: THREE.Mesh;
   private sunMaterial!: SunMaterial;
+  private sunGlare!: THREE.Mesh<THREE.PlaneGeometry, SunGlareMaterial>;
   private earthMesh!: THREE.Mesh;
   private earthMaterial!: EarthMaterial;
+  private earthAtmosphere!: THREE.Mesh;
+  private earthAtmosphereMaterial!: EarthAtmosphereMaterial;
   private skyboxMesh!: THREE.Mesh;
   private skyboxTexture: THREE.Texture | null = null;
+  private starField: THREE.Points<THREE.BufferGeometry, StarFieldMaterial> | null = null;
   
   // Lighting - four sources
   private sunLight!: THREE.DirectionalLight;      // Main directional light from sun
@@ -154,6 +163,9 @@ export class CelestialSystem {
   // Earth spin accumulated since the last requested render; used to request
   // renders often enough that the rotation never visibly snaps after idling
   private pendingEarthRotation = 0;
+  private disposed = false;
+  private starFieldRequested = false;
+  private skyboxRequest = '';
 
   // Current sun horizon fade (0 = below horizon, 1 = above horizon)
   private currentSunHorizonFade: number = 1.0;
@@ -196,10 +208,7 @@ export class CelestialSystem {
    */
   private initializeSun(): void {
     const geometry = new THREE.SphereGeometry(this.config.sunSize, 32, 32);
-    this.sunMaterial = new SunMaterial({
-      color: 0xffffee,
-      intensity: 3.0,
-    });
+    this.sunMaterial = new SunMaterial();
     
     this.sunMesh = new THREE.Mesh(geometry, this.sunMaterial);
     this.sunMesh.name = 'Sun';
@@ -215,7 +224,16 @@ export class CelestialSystem {
     
     // Put sun on bloom layer
     this.sunMesh.layers.enable(1);
-    
+
+    // Short glare around the disc (camera-facing quad, a child of the sun)
+    this.sunGlare = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new SunGlareMaterial(this.config.sunSize)
+    );
+    this.sunGlare.name = 'SunGlare';
+    this.sunGlare.frustumCulled = false;
+    this.sunMesh.add(this.sunGlare);
+
     this.celestialContainer.add(this.sunMesh);
   }
   
@@ -223,7 +241,7 @@ export class CelestialSystem {
    * Create the Earth mesh with realistic shader
    */
   private initializeEarth(): void {
-    const geometry = new THREE.SphereGeometry(this.config.earthSize, 64, 64);
+    const geometry = new THREE.SphereGeometry(this.config.earthSize, 128, 96);
     this.earthMaterial = new EarthMaterial({
       dayMapPath: `${import.meta.env.BASE_URL}textures/2k_earth_daymap.jpg`,
       nightMapPath: `${import.meta.env.BASE_URL}textures/2k_earth_nightmap.jpg`,
@@ -248,6 +266,17 @@ export class CelestialSystem {
     // Tilt Earth's axis (23.5 degrees)
     this.earthMesh.rotation.z = THREE.MathUtils.degToRad(23.5);
     
+    // Thin halo of air outside the disc (a child, so it follows the Earth)
+    this.earthAtmosphereMaterial = new EarthAtmosphereMaterial(this.config.earthSize);
+    this.earthAtmosphere = new THREE.Mesh(
+      new THREE.SphereGeometry(this.config.earthSize * EARTH_ATMOSPHERE_SCALE, 128, 64),
+      this.earthAtmosphereMaterial
+    );
+    this.earthAtmosphere.name = 'EarthAtmosphere';
+    this.earthAtmosphere.frustumCulled = false;
+    this.earthAtmosphere.renderOrder = 1; // after the Earth disc
+    this.earthMesh.add(this.earthAtmosphere);
+
     this.celestialContainer.add(this.earthMesh);
   }
   
@@ -283,6 +312,46 @@ export class CelestialSystem {
   }
   
   /**
+   * Load the point stars (star-points.bin from scripts/bake_star_sky.py).
+   * They are a child of the sky sphere, so they turn with it. Without them
+   * the sky just shows the Milky Way glow.
+   */
+  loadStarField(url: string, fallbackSkyUrl?: string): void {
+    if (this.starFieldRequested) return;
+    this.starFieldRequested = true;
+    fetch(url)
+      .then(response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.arrayBuffer();
+      })
+      .then(data => {
+        if (this.disposed) return;
+        // Inside the sky sphere (radius 90 km) and within the camera's far plane
+        const stars = createStarField(data, 85000);
+        stars.material.uniforms.visibility.value = this.starVisibility;
+        // Additive: draw first among the transparent objects, so markers blend over the stars
+        stars.renderOrder = -1e6;
+        const size = new THREE.Vector2();
+        stars.onBeforeRender = renderer => {
+          // Device pixels per CSS pixel of the target being drawn (the
+          // composer target follows the render scale)
+          const target = renderer.getRenderTarget();
+          const height = target ? target.height : renderer.getDrawingBufferSize(size).y;
+          const css = renderer.domElement.clientHeight || height;
+          stars.material.uniforms.pixelRatio.value = height / css;
+        };
+        this.starField = stars;
+        this.skyboxMesh.add(stars);
+        this.requestRender();
+      })
+      .catch(error => {
+        console.error('Failed to load star field:', error);
+        // The glow texture has no stars of its own: fall back to the photo
+        if (fallbackSkyUrl && !this.disposed) this.loadSkyboxTexture(fallbackSkyUrl);
+      });
+  }
+
+  /**
    * Load the skybox texture
    * @param texturePath Path to the equirectangular starfield image
    * @param onLoad Optional callback when texture loads successfully
@@ -290,16 +359,24 @@ export class CelestialSystem {
    */
   loadSkyboxTexture(texturePath: string, onLoad?: () => void, onError?: () => void): void {
     const loader = new THREE.TextureLoader();
-    
+    // The latest request wins (a fallback may be asked for while the first still loads)
+    this.skyboxRequest = texturePath;
+
     loader.load(
       texturePath,
       (texture) => {
+        if (this.disposed || texturePath !== this.skyboxRequest) {
+          texture.dispose();
+          onLoad?.();
+          return;
+        }
+        this.skyboxTexture?.dispose();
         // Configure for correct display on sphere interior
         texture.colorSpace = THREE.SRGBColorSpace;
         
         // Apply to skybox material
-        // The star map is exposed for the Milky Way; push it past 1.0 so stars
-        // survive the daylight exposure and the brightest ones pick up bloom
+        // The Milky Way glow (stars are drawn as points by StarField); the
+        // photo it came from is dim, so lift it past 1.0
         const material = this.skyboxMesh.material as THREE.MeshBasicMaterial;
         material.map = texture;
         material.color.setScalar(SKYBOX_BRIGHTNESS * this.starVisibility);
@@ -464,6 +541,7 @@ export class CelestialSystem {
 
     // Update Earth material with world-space sun direction
     this.earthMaterial.setSunDirection(this.sunDirection);
+    this.earthAtmosphereMaterial.update(this.sunDirection, this.earthWorldPos);
 
     // Update sun directional light position
     // DirectionalLight direction is position -> target (at the origin), so use
@@ -514,6 +592,8 @@ export class CelestialSystem {
       
       // Store for external access
       this.currentSunHorizonFade = horizonFade;
+      // The glare goes with the sun (the disc itself sinks behind the terrain)
+      this.sunGlare.material.uniforms.intensity.value = horizonFade;
       
       // Apply fade to sun light intensity only
       this.sunLight.intensity = this.config.sunIntensity * horizonFade;
@@ -524,6 +604,7 @@ export class CelestialSystem {
     } else {
       // Sun is at origin or invalid - treat as below horizon
       this.currentSunHorizonFade = 0.0;
+      this.sunGlare.material.uniforms.intensity.value = 0;
       this.sunLight.intensity = 0.0;
     }
     
@@ -764,6 +845,10 @@ export class CelestialSystem {
     // Sub-visible steps of an easing that has nearly settled don't need a frame
     if (Math.abs(value - this.starVisibility) < 1e-4) return;
     this.starVisibility = value;
+    if (this.starField) {
+      this.starField.material.uniforms.visibility.value = value;
+      this.requestRender();
+    }
     // The material stays black until the star map has loaded
     if (this.skyboxTexture) {
       (this.skyboxMesh.material as THREE.MeshBasicMaterial).color.setScalar(SKYBOX_BRIGHTNESS * value);
@@ -806,6 +891,7 @@ export class CelestialSystem {
       elevation,
       this.config.earthDistance
     );
+    this.updateSunDirection();
   }
   
   /**
@@ -816,6 +902,15 @@ export class CelestialSystem {
     this.sunMaterial.dispose();
     this.earthMesh.geometry.dispose();
     this.earthMaterial.dispose();
+    this.sunGlare.geometry.dispose();
+    this.sunGlare.material.dispose();
+    this.earthAtmosphere.geometry.dispose();
+    this.earthAtmosphereMaterial.dispose();
+    this.disposed = true;
+    if (this.starField) {
+      this.starField.geometry.dispose();
+      this.starField.material.dispose();
+    }
     this.skyboxMesh.geometry.dispose();
     (this.skyboxMesh.material as THREE.MeshBasicMaterial).dispose();
     if (this.skyboxTexture) {
