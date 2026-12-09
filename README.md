@@ -99,3 +99,62 @@ Extra poses (young rayed craters), 62 s wall:
 | extra-01-rayed-crater-r110-h600.jpg | 211,628,600,30,-45 | 110 m radius crater at (-89, 108), youth 1.0, 16 rays, sun behind the camera |
 | extra-02-rayed-crater-r40-h450-sidelit.jpg | 1410,785,450,120,-40 | 40 m radius crater at (946, 1053), youth 1.0, 26 rays, side lit |
 | extra-03-wide-h3000-big-young-crater.jpg | 667,-212,3000,30,-40 | wide view toward the 796 m radius crater at (-1120, -3308), youth 0.92, 8 rays |
+
+## after-v2/
+
+Tuned set, feature branch `claude/project-thread-to3nr5` at `ab60f44`, default settings.
+Same Run A, Run B and extra poses as above, plus a check run. Every run adds `--settle`
+(new in this commit), which holds a snapshot until terrain streaming and the surface map
+are both up to date, so the Mac's load cannot leave a shot half built. The four runs
+took 5 min 50 s of wall time together, with the Mac under heavy load from other work.
+
+What changed since after-v1: about 3.5% of craters keep bright ejecta (was about 16%),
+ejecta is drawn only where the level also resolves the crater, the collar is striated
+and brightest at the rim, young crater floors are darker than their walls, and rays are
+thin, uneven, 10 to 20 per crater plus feathers, breaking into streaks past the collar.
+
+Check run:
+
+```
+.build/release/QuietMoonMac --offscreen 1920x1200 --settle \
+  --poses "0,0,2500,30,-75;0,0,300,120,-6;0,0,300,120,-6;0,0,200,30,-20;300,0,200,30,-20;600,0,200,30,-20;900,0,200,30,-20;1200,0,200,30,-20;1500,0,200,30,-20" \
+  --snapshot 10,20,21,30,40,50,60,70,80 --snapshot-dir <dir>/C --quit-after 82
+```
+
+| File | Pose | What it checks |
+| --- | --- | --- |
+| check-01-topdown-h2500.jpg | 0,0,2500,30,-75 | squares or rings at clipmap level borders (none seen) |
+| check-02-flicker-a.jpg, check-03-flicker-b.jpg | 0,0,300,120,-6 | same pose 1 s apart; the PNGs are bit-identical |
+| check-04-fly-x0000.jpg to check-09-fly-x1500.jpg | x = 0 to 1500 in 300 m steps, 200 m up, yaw 30, pitch -20 | popping or shifting ejecta and normals while flying |
+
+The extras now show: `extra-01` the 110 m crater at (-89, 108) with 37 rays, `extra-02`
+the 40 m crater at (946, 1053) side lit, `extra-03` the 796 m crater at (-1120, -3308),
+which is now young (youth 0.99, 34 rays) and reads as the landmark of the area.
+
+### Benchmark and memory at ab60f44
+
+`--offscreen 2880x1800 --benchmark S`, with and without `--no-surface-map`, runs
+interleaved. One to three other headless Quiet Moon renders from other work were on the
+same GPU the whole time (load average 220 to 270), so main's 115 fps could not be
+reproduced and only the with/without comparison means anything.
+
+| Run | With map | Without map |
+| --- | --- | --- |
+| 15 s, pair 1 | 29.5 fps | 28.8 fps |
+| 15 s, pair 2 | 26.6 fps | 25.8 fps |
+| 15 s, pair 3 | 27.1 fps | 23.1 fps |
+| 15 s, pair 4 | 33.4 fps | 31.3 fps |
+| 15 s, pair 5 | 21.1 fps | 25.3 fps |
+| 60 s (all 5 levels loaded from 32 s on) | 26.3 fps | 25.6 fps |
+
+The map's frame cost is below the run-to-run noise (about 20%). In the 15 s runs the map
+was still generating (0 or 1 of 5 levels loaded), because the load starves its
+utility-priority queue; only the 60 s run measures the loaded map.
+
+Peak memory in the 60 s runs (`/usr/bin/time -l`): 1667 MB footprint and 788 MB resident
+with the map, 1460 MB and 526 MB without. That is about +210 MB footprint, in line with
+five 2048x2048 RGBA16 textures with mips (224 MB).
+
+Generation time per level (release, 2048x2048, measured alone in a test while the load
+average was near 500): 1.5 to 2.7 s wall and 3 to 16 core-seconds, most for the coarse
+levels. Inside the app, on the utility queue under the same load, a level took 5 to 50 s.
