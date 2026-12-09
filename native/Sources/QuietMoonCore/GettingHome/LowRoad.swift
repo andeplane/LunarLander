@@ -51,7 +51,7 @@ public struct LowRoadConfig: Equatable {
     /// Latching before the climb-out burn, seconds.
     public var latchTime = 20.0
     /// Climb-out ends once the stack's periapsis is this high above the mean radius.
-    public var safePeriapsis = 12_000.0
+    public var safeClearance = 500.0
 
     public init(ploverDryMass: Double, ploverPropellant: Double) {
         self.ploverDryMass = ploverDryMass
@@ -151,6 +151,7 @@ public final class LowRoad {
     private var reachedSpeed = 0
     private var stack: TwoBody.State?
     private var lastClosing = Int.max
+    private var nextSafeCheck = 0.0
     private var sightAnnounced = false
     private var arrivalOffset = SIMD3<Double>(repeating: 0)
 
@@ -446,13 +447,19 @@ public final class LowRoad {
         }
     }
 
-    /// Height of the Plover's docking port above its feet, metres (the top of the cabin).
-    public static let ploverPortHeight = 5.0
+    /// Height of the Plover's docking port (the top of the cabin) above the body centre, metres.
+    /// The orbit renderer draws the body centre `LanderConfig.gearHeight` above the state's
+    /// position along the local vertical (OrbitRenderer.bodyCentre), whatever the attitude.
+    public static let ploverPortHeight = 4.2
+
+    /// The Plover's own up axis (the cabin roof points this way).
+    public var ploverUp: SIMD3<Double> { V3.rotate(SIMD3(0, 1, 0), by: plover.orientation) }
 
     /// Where Heron's docking collar (`heron.position`) sits relative to the Plover's
-    /// feet when docked: nose to nose on top of the cabin.
+    /// state position when docked: nose to nose on top of the cabin.
     public var dockOffset: SIMD3<Double> {
-        V3.rotate(SIMD3(0, 1, 0), by: plover.orientation) * Self.ploverPortHeight
+        let radial = simd_normalize(plover.position)
+        return radial * LanderConfig.gearHeight + ploverUp * Self.ploverPortHeight
     }
 
     /// Heron aims its transfer at this point beside the Plover: behind and a little above.
@@ -477,7 +484,9 @@ public final class LowRoad {
         let remaining = pow(1 - u, 3)
         let offset = dockOffset + (arrivalOffset - dockOffset) * remaining
         heron = TwoBody.State(position: plover.position + offset, velocity: plover.velocity)
-        heronFacing = simd_normalize(-offset)
+        // Turn to face down onto the cabin roof as it closes
+        let w = min(1, u * 2)
+        heronFacing = simd_normalize((1 - w) * simd_normalize(-offset) - w * ploverUp)
         heronBurning = u < 0.04
         let metres = Int(simd_length(offset - dockOffset).rounded())
         if metres < lastClosing && [6, 3, 2].contains(metres) {
@@ -505,8 +514,8 @@ public final class LowRoad {
             let up = s.position / r
             let horizontal = simd_normalize(s.velocity - simd_dot(s.velocity, up) * up)
             let sink = simd_dot(s.velocity, up)
-            // Kill the sink first, then mostly prograde.
-            let pitchUp = sink < 0 ? min(0.9, max(0.25, -sink / 25)) : 0.2
+            // Kill the sink first, then prograde with the nose a little up
+            let pitchUp = sink < 0 ? min(0.9, max(0.25, -sink / 25)) : 0.1
             let thrustDir = simd_normalize(cos(pitchUp) * horizontal + sin(pitchUp) * up)
             let gravity = -TwoBody.mu / (r * r * r) * s.position
             let a = gravity + (burning ? accel * thrustDir : .zero)
@@ -526,7 +535,14 @@ public final class LowRoad {
                 heronBurning = true
                 events.append(.climbOut)
             }
-            if phase == .climbing && TwoBody.apsides(s).periapsis - OrbitConstants.moonRadius >= config.safePeriapsis {
+            // Safe once a whole revolution clears every mountain by the margin (checked every 4 s)
+            var safe = false
+            if phase == .climbing && sink >= 0 && time >= nextSafeCheck {
+                nextSafeCheck = time + 4
+                let horizon = TwoBody.period(s) ?? 3 * 3600
+                safe = TwoBody.impactTime(s, geology: geology, horizon: horizon, step: 8, margin: config.safeClearance) == nil
+            }
+            if safe {
                 phase = .home
                 heronBurning = false
                 events.append(.lowestPass(metres: lowestClearance))
@@ -540,6 +556,6 @@ public final class LowRoad {
         // The roll stops with the latches: Heron holds the stack.
         plover.angularVelocity = .zero
         heron = TwoBody.State(position: s.position + dockOffset, velocity: s.velocity)
-        heronFacing = simd_normalize(-dockOffset)
+        heronFacing = -ploverUp
     }
 }

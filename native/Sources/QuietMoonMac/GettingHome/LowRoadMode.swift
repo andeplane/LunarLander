@@ -98,8 +98,8 @@ final class LowRoadMode {
     /// Where the Sun is: just set in the west at the Porch.
     var sunDirection: SIMD3<Double> { road.site.sunDirection(elevation: HomeClock.porchSun(hours: storyHours)) }
 
-    /// Earth: a thread low in the west, two of its own widths up.
-    var earthDirection: SIMD3<Double> { road.site.sunDirection(elevation: 3.6, azimuth: 4) }
+    /// Earth: low in the west, a thin crescent about 26° round from the Sun (as at the Porch).
+    var earthDirection: SIMD3<Double> { road.site.sunDirection(elevation: 6, azimuth: 34) }
 
     var finished: Bool { [.home, .impacted, .crashed, .goneRound].contains(road.phase) }
 

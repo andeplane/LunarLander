@@ -144,11 +144,13 @@ public enum TwoBody {
 
     /// First time within `horizon` seconds at which the coast meets the terrain,
     /// or nil. Samples every `step` seconds below the highest relief, then bisects.
-    public static func impactTime(_ s: State, geology: OrbitGeology, horizon: Double, step: Double = 4) -> Double? {
+    /// `margin`: count passing closer than this to the ground as an impact.
+    public static func impactTime(_ s: State, geology: OrbitGeology, horizon: Double, step: Double = 4,
+                                  margin: Double = 0) -> Double? {
         let moonRadius = OrbitConstants.moonRadius
         func clearance(_ p: SIMD3<Double>) -> Double {
             let r = simd_length(p)
-            return r - moonRadius - geology.height(p / r)
+            return r - moonRadius - geology.height(p / r) - margin
         }
         if clearance(s.position) <= 0 { return 0 }
         var t = 0.0
@@ -157,7 +159,7 @@ public enum TwoBody {
             let next = min(horizon, t + step)
             let state = propagate(s, by: next)
             let r = simd_length(state.position)
-            if r - moonRadius <= OrbitGeology.maxHeight + 50, clearance(state.position) <= 0 {
+            if r - moonRadius <= OrbitGeology.maxHeight + margin + 50, clearance(state.position) <= 0 {
                 var lo = t, hi = next
                 var loState = last
                 for _ in 0..<30 {

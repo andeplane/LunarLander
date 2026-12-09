@@ -259,9 +259,10 @@ final class HomePhase: CampaignPhaseHost {
 
     private func setSky(game: GameController, sun: Double) {
         // West is −x: the Sun sets ahead of the buggy and over the Porch's lip. Earth sits low in
-        // the west too, two of its own widths up: the mirror was aimed at it.
+        // the west too (the mirror was aimed at it), far enough round from the Sun to show a crescent
+        // rather than a dark new-Earth disc beside it.
         game.campaign.setSky(game: game, sunElevationDeg: sun, sunAzimuth: -.pi / 2,
-                             earthAzimuth: -.pi / 2 + 0.07, earthElevationDeg: 3.6)
+                             earthAzimuth: -.pi / 2 + 0.45, earthElevationDeg: 6)
         director?.update { $0.sunElevationDeg = sun }
     }
 
