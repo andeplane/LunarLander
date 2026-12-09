@@ -78,7 +78,8 @@ public final class TerrainStreamer {
     public var farConfig = FarTerrainConfig.default
     public private(set) var far: FarTerrainMesh?
     private var farTarget: (x: Double, z: Double)?
-    private var farPending = false
+    /// The far mesh is being built or rebuilt (not part of pendingCount).
+    public private(set) var farPending = false
     private var finishedFar: FarTerrainGrid?
     private var farCoverage: ChunkCoverage?
 

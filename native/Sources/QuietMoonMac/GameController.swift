@@ -208,6 +208,7 @@ final class GameController: NSObject, MTKViewDelegate {
         setUpLanderScreens()
         renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
+        applySurfaceOptions()
         hud.data.autoplay = options.autoplay
     }
 
@@ -528,6 +529,34 @@ final class GameController: NSObject, MTKViewDelegate {
         }
     }
 
+    /// --no-surface-map and --surface-tune.
+    private func applySurfaceOptions() {
+        let surface = renderer.surface
+        surface.enabled = !options.noSurfaceMap
+        var variety = surface.variety
+        for (key, value) in options.surfaceTune {
+            switch key {
+            case "tone": surface.toneStrength = Float(value)
+            case "ejecta": surface.ejectaBrightness = Float(value)
+            case "slope": surface.slopeDarkening = Float(value)
+            case "cut": surface.craterletCut = Float(value)
+            case "young": variety.youngStart = value
+            case "full": variety.youngFull = value
+            case "large": variety.largeBonus = value
+            case "bowl": variety.floorShare = value
+            case "halo": variety.haloExtent = value
+            case "rayYouth": variety.rayYouth = value
+            case "rayShare": variety.rayShare = value
+            case "rayLength": variety.rayLength = value
+            case "dark": variety.darkPatch = value
+            case "highland": variety.highland = value
+            case "floor": variety.oldFloor = value
+            default: print("surface-tune: unknown key \(key)")
+            }
+        }
+        surface.variety = variety
+    }
+
     /// Applies saved settings to the renderer (cheap, every frame).
     private func applySettings() {
         let s = front.settings
@@ -824,6 +853,9 @@ final class GameController: NSObject, MTKViewDelegate {
     private var headlessTimer: Timer?
     private var pendingSnapshots: [Double] = []
     private var headlessActivity: NSObjectProtocol?
+    /// --settle: when the terrain and surface map last had work pending, and the last snapshot.
+    private var lastUnsettled = 0.0
+    private var lastSnapshotAt = -Double.infinity
     /// --fixed-step: the run's own clock, advanced a fixed amount per frame (nil = real time).
     private var steppedClock: Double?
     private func clockNow() -> Double { steppedClock ?? CACurrentMediaTime() }
@@ -890,13 +922,29 @@ final class GameController: NSObject, MTKViewDelegate {
             gpuTimeSum = 0
             gpuFrames = 0
         }
-        if let next = pendingSnapshots.first, time >= next {
+        let terrain = renderer.terrain
+        if terrain.pendingCount > 0 || terrain.farPending || renderer.surface.pendingLevels > 0 {
+            lastUnsettled = time
+        }
+        // --settle: a snapshot also waits until a second has passed since the previous one and nothing
+        // has been loading for half a second (a busy machine streams far slower than the timeline
+        // assumes). The game keeps running meanwhile, so the SNAPSHOT line gives the actual capture
+        // time; a moving camera can keep streaming forever, so the wait is capped.
+        let settleCap = 20.0
+        var settled = !options.settle || (time - lastSnapshotAt >= 1 && time - lastUnsettled >= 0.5)
+        if !settled, let next = pendingSnapshots.first, time >= next + settleCap {
+            print(String(format: "SETTLE gave up after %.0f s for snapshot %.1f (terrain=%d map=%d pending)",
+                         settleCap, next, renderer.terrain.pendingCount, renderer.surface.pendingLevels))
+            settled = true
+        }
+        if let next = pendingSnapshots.first, time >= next, settled {
             pendingSnapshots.removeFirst()
+            lastSnapshotAt = time
             let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(String(format: "qm_%03.0f.png", next))
             // The Metal target holds only the 3D view: lay the orbit instruments over it
             writeFrame(target, to: url, overlay: orbitHUDImage(width: target.width, height: target.height))
             finishSnapshot(url)
-            print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
+            print("SNAPSHOT \(url.path) t=\(String(format: "%.1f", time)) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
             fflush(stdout)
         }
         for url in dueLanderSnapshots() {
@@ -906,7 +954,7 @@ final class GameController: NSObject, MTKViewDelegate {
             fflush(stdout)
         }
         logOutputIfChanged()
-        if options.quitAfter > 0 && time > options.quitAfter {
+        if options.quitAfter > 0 && time > options.quitAfter && !(options.settle && !pendingSnapshots.isEmpty) {
             headlessTimer?.invalidate()
             NSApp.terminate(nil)
         }
@@ -1155,9 +1203,10 @@ final class GameController: NSObject, MTKViewDelegate {
             gpuLogSeconds = 0
             // GPU time is only measured in headless runs (they wait for each frame)
             let gpuText = options.offscreen ? String(format: " gpu_ms=%.2f", gpuMs) : ""
-            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d phase=%@ agl=%.1f vs=%.2f wall_ms=%.2f",
+            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d map=%d+%d phase=%@ agl=%.1f vs=%.2f wall_ms=%.2f",
                          hud.data.fps, hud.data.frameMs, renderer.lastTriangles, renderer.lastDrawCalls,
-                         renderer.terrain.chunks.count, renderer.terrain.pendingCount, game.phase.rawValue,
+                         renderer.terrain.chunks.count, renderer.terrain.pendingCount,
+                         renderer.surface.loadedLevels, renderer.surface.pendingLevels, game.phase.rawValue,
                          game.body.altitudeAGL, game.body.velocity.y, wallMs) + gpuText)
             if options.benchEffects, !benchEffects.isEmpty, !benchPlain.isEmpty {
                 // Each frame with the effects is compared with the plain frame just before it, and

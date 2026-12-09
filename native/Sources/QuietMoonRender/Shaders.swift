@@ -361,7 +361,9 @@ static float3 moonCraterLayer(float2 p, float cell, float seed) {
     return float3(gradient, bright);
 }
 
-static float3 moonCraterField(float2 p, float footprint) {
+/// `cut`: x = cell size (m) above which layers fade out, y = how far they fade (0 = keep all).
+/// The surface map supplies the real craters at those sizes.
+static float3 moonCraterField(float2 p, float footprint, float2 cut) {
     float level = log2(max(footprint, 1e-3) * 6.0);
     float base = floor(level);
     float blend = level - base;
@@ -372,6 +374,8 @@ static float3 moonCraterField(float2 p, float footprint) {
         if (n < 1.0 || n > 9.0) continue;
         float weight = i == 0 ? 1.0 - blend : (i == 3 ? blend : 1.0);
         float cell = exp2(n);
+        weight *= 1.0 - cut.y * smoothstep(0.5 * cut.x, cut.x, cell);
+        if (weight <= 0.0) continue;
         float3 a = moonCraterLayer(p, cell, n * 13.1);
         float3 b = moonCraterLayer(turned + cell * 0.37, cell * 1.31, n * 7.7 + 3.3);
         b.xy = float2(0.6 * b.x - 0.8 * b.y, 0.8 * b.x + 0.6 * b.y);
@@ -384,9 +388,13 @@ static float3 moonCraterField(float2 p, float footprint) {
 #define SUN_VISIBILITY(p, n) sunVisibility(sf, sm0, sm1, sm2, smm, smc, cmp, p, n, f.sunDir.xyz)
 #define CONTACT_ARGS constant ContactUniforms& cu [[buffer(6)]]
 
+\#(surfaceMapShaderSource)
 /// Terrain: fine regolith detail and broader relief, all anchored in world metres (TERRAIN_SURFACE).
-fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS,
-                                 texture2d<float> detailMap [[texture(6)]], sampler detailSampler [[sampler(2)]]) {
+/// d.flags.z = vertex spacing of the mesh being drawn (m).
+fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]],
+                                 constant DrawUniforms& d [[buffer(3)]], SHADOW_ARGS,
+                                 texture2d<float> detailMap [[texture(6)]], sampler detailSampler [[sampler(2)]],
+                                 SURFACE_MAP_ARGS) {
     float3 meshNormal = normalize(in.normal);
     // World xz in metres (float keeps sub-millimetre precision within ~10 km of the origin)
     float2 groundPos = in.rel.xz + f.cameraPos.xz;
@@ -411,11 +419,32 @@ fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& 
     materialSlope += soil.xy;
     tone += soil.z;
 
+    // Surface map: where the mesh is coarser than the map, the map's slope is the surface the
+    // light sees (crater rims the triangles cannot hold); its albedo applies everywhere.
+    SurfaceSample surface = surfaceMapSample(SURFACE_MAP_PASS, surfaceMapSampler, in.rel.xz, groundDx, groundDy);
+    float3 macroNormal = meshNormal;
+    float mapNormal = 0.0;
+    float2 craterletCut = float2(1.0, 0.0);
+    if (surface.weight > 0.0) {
+        mapNormal = surface.weight * smoothstep(0.6, 1.2, d.flags.z / surface.texel);
+        float2 meshSlope = -meshNormal.xz / max(meshNormal.y, 0.05);
+        float2 macroSlope = mix(meshSlope, surface.slope, mapNormal);
+        macroNormal = normalize(float3(-macroSlope.x, 1.0, -macroSlope.y));
+        craterletCut = float2(su.params2.x * max(surface.texel, widestPixel), mapNormal);
+    }
+
+    // Up close a map texel spans many pixels: break the soft edges of ejecta with fine
+    // (footprint-filtered) mottle so collars and rays stay grainy under the camera
+    if (surface.ejecta > 0.004) {
+        float grain = moonMottle(groundPos * 3.0 + 17.3, footprint * 3.0) * 5.0;
+        surface.ejecta = clamp(surface.ejecta * (1.0 + grain), 0.0, 1.0);
+    }
+
     float3 sunDir = f.sunDir.xyz;
-    float meshNdotL = max(dot(meshNormal, sunDir), 0.0);
+    float meshNdotL = max(dot(macroNormal, sunDir), 0.0);
     float sunGroundLength = max(length(sunDir.xz), 1e-4);
     float2 sunAlong = sunDir.xz / sunGroundLength;
-    float3 craterlets = moonCraterField(groundPos, widestPixel);
+    float3 craterlets = moonCraterField(groundPos, widestPixel, craterletCut);
     float2 broadSlope = materialSlope + craterlets.xy;
     float terminatorSlope = meshNdotL / sunGroundLength;
     broadSlope = moonLimitSlope(broadSlope, sunAlong, 0.5 * terminatorSlope + 0.02);
@@ -423,10 +452,17 @@ fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& 
     float grazing = mix(0.7, 1.0, smoothstep(0.03, 0.4, meshNdotL));
     float2 grainSlope = fine.xy * (0.8 * MOON_SLOPE_RANGE * grazing);
     float2 slope = broadSlope + moonLimitSlope(grainSlope, sunAlong, 0.4 * terminatorSlope + 0.03);
-    float3 n = normalize(meshNormal - float3(slope.x, 0.0, slope.y) * max(meshNormal.y, 0.3));
+    float3 n = normalize(macroNormal - float3(slope.x, 0.0, slope.y) * max(macroNormal.y, 0.3));
 
     tone += moonMottle(groundPos, footprint);
+    // Broad patches from the map; steep ground sheds its fine bright dust, except where
+    // a young crater has just exposed fresh material
+    tone += surface.tone * su.params.y;
+    float steepness = length(macroNormal.xz) / max(macroNormal.y, 0.2);
+    tone -= su.params.w * smoothstep(0.12, 0.6, steepness) * (1.0 - surface.ejecta);
     float3 albedo = MOON_SOIL_COLOR * max(1.0 + tone + craterlets.z, 0.15);
+    // Young ejecta: immature soil, brighter and a touch less red
+    albedo *= mix(float3(1.0), (1.0 + su.params.z) * float3(0.97, 1.0, 1.04), surface.ejecta);
 
     float3 v = normalize(-in.viewRel);
     float sunVis = dot(meshNormal, sunDir) > -0.02 ? SUN_VISIBILITY(in.rel, meshNormal) : 1.0;

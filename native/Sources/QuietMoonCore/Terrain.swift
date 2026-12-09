@@ -73,6 +73,29 @@ public final class FbmNoise {
         }
         return value + offset
     }
+
+    /// Wavelength in metres of octave `index`.
+    public func wavelength(octave index: Int) -> Double {
+        1 / (frequency * Foundation.pow(lacunarity, Double(index)))
+    }
+
+    public var octaveCount: Int { noises.count }
+
+    /// The same sum with each octave scaled by `weights` (band-limited sampling for coarse grids).
+    @inline(__always)
+    public func callAsFunction(_ x: Double, _ y: Double, octaveWeights weights: [Double]) -> Double {
+        var value = 0.0
+        var amp = amplitude
+        var xc = x, yc = y
+        for (i, noise) in noises.enumerated() {
+            let w = weights[i]
+            if w > 0 { value += w * amp * noise.noise(frequency * xc, frequency * yc) }
+            xc *= lacunarity
+            yc *= lacunarity
+            amp *= gain
+        }
+        return value + offset
+    }
 }
 
 private let rollingWavelength1 = 400.0
@@ -125,6 +148,17 @@ public final class ReliefSource {
             }
         }
         return relief
+    }
+
+    /// How much of the full massif height stands at a point, 0...1 (highland mask for surface tone).
+    public func massifAmount(_ worldX: Double, _ worldZ: Double) -> Double {
+        if massifHeight == 0 { return 0 }
+        let distance = (worldX * worldX + worldZ * worldZ).squareRoot()
+        let mask = smoothstep01((distance - spawnFlatRadius) / massifFadeSpan)
+        if mask <= 0 { return 0 }
+        let m = massifWeight1 * massif1.noise(worldX / massifWavelength1, worldZ / massifWavelength1)
+            + massifWeight2 * massif2.noise(worldX / massifWavelength2, worldZ / massifWavelength2)
+        return mask * smoothstep01((m - massifThreshold) / (massifFull - massifThreshold))
     }
 }
 

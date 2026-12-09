@@ -11,6 +11,8 @@
 //   --snapshot-dir DIR  where snapshots go (default /tmp)
 //   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
 //   --quit-after S      with --offscreen: quit after S seconds
+//   --settle            with --snapshot: each snapshot also waits until the terrain and surface map
+//                       have finished loading for its view (later snapshots and the quit wait with it)
 //   --hud-snapshot      with --offscreen: draw the SwiftUI HUD, lander screens and menus into the
 //                       snapshot PNGs (rendered in memory with ImageRenderer; still no window)
 //   --snapshot-agl A,B  with --offscreen: also write qm_agl_AAA.png the first time the flying lander
@@ -29,6 +31,10 @@
 //                       rover, none) from run time T, to check the menu backdrop
 //   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
 //                       and --camera cab[@T] switches to the driver's seat
+//   --no-surface-map    turn the surface map off (terrain as it was without it: mesh normals, even grey)
+//   --surface-tune K=V,...  override surface map settings for a run: tone, ejecta, slope, cut (shader
+//                       strengths) and young, full, large, bowl, halo, rayYouth, rayShare, rayLength,
+//                       dark, highland, floor (SurfaceVariety)
 //   --drive-at-rock [MIN-MAX][@OFFSET][,tall[=H]]
 //                       drive the rover (implies --drive): once the ground has loaded, park it 9 m short of
 //                       the nearest drawn boulder MIN to MAX metres across and drive straight at it, passing
@@ -96,10 +102,13 @@ struct LaunchOptions {
     var snapshotTimes: [Double] = []
     var snapshotDir = "/tmp"
     var quitAfter = 0.0
+    var settle = false
     var sunElevationDeg: Double?
     var noRocks = false
     var noAudio = false
     var noPebbles = false
+    var noSurfaceMap = false
+    var surfaceTune: [String: Double] = [:]
     /// Lander staging and HUD snapshots for headless checks (see the header and LanderHost.swift).
     var hudSnapshot = false
     var snapshotAGL: [Double] = []
@@ -198,9 +207,17 @@ struct LaunchOptions {
             case "--snapshot": i += 1; o.snapshotTimes = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
             case "--snapshot-dir": i += 1; o.snapshotDir = args[safe: i] ?? "/tmp"
             case "--sun-elevation": i += 1; o.sunElevationDeg = Double(args[safe: i] ?? "")
+            case "--settle": o.settle = true
             case "--no-rocks": o.noRocks = true
             case "--no-audio": o.noAudio = true
             case "--no-pebbles": o.noPebbles = true
+            case "--no-surface-map": o.noSurfaceMap = true
+            case "--surface-tune":
+                i += 1
+                for item in (args[safe: i] ?? "").split(separator: ",") {
+                    let parts = item.split(separator: "=")
+                    if parts.count == 2, let value = Double(parts[1]) { o.surfaceTune[String(parts[0])] = value }
+                }
             case "--hud-snapshot": o.hudSnapshot = true
             case "--snapshot-agl": i += 1; o.snapshotAGL = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
             case "--missions": o.missions = true

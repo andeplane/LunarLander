@@ -101,6 +101,8 @@ public final class Renderer {
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
     public let terrain: TerrainStreamer
+    /// Per-pixel terrain slope and albedo around the camera (crater rims, ejecta, rays, patches).
+    public let surface: SurfaceClipmap
     public var lighting = Lighting()
     public let sampleCount = 4
     public let hdrFormat: MTLPixelFormat = .rgba16Float
@@ -205,6 +207,11 @@ public final class Renderer {
         self.device = device
         commandQueue = device.makeCommandQueue()!
         terrain = TerrainStreamer(device: device, config: terrainConfig)
+        #if os(visionOS)
+        surface = SurfaceClipmap(device: device, terrain: terrainConfig, config: SurfaceMapConfig(resolution: 1024))
+        #else
+        surface = SurfaceClipmap(device: device, terrain: terrainConfig)
+        #endif
         let lib = try device.makeLibrary(source: shaderSource + surfaceEffectsShaderSource, options: nil)
         library = lib
         effects = try SurfaceEffects(device: device, library: lib, colorFormat: hdrFormat, depthFormat: depthFormat,
@@ -455,7 +462,10 @@ public final class Renderer {
         let cp = scene.camera.position
         if surface, let last = lastSkyObserver { lighting.applyCurvatureStep(dx: cp.x - last.x, dz: cp.z - last.z) }
         if surface { lastSkyObserver = cp }
-        if surface { terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: lodHeight) }
+        if surface {
+            terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: lodHeight)
+            self.surface.update(camera: scene.camera.position, groundHeight: groundHeight)
+        }
         if surface, let rocks = rockLibrary, drawRocks {
             heroRocks.update(camera: scene.camera, viewportHeight: lodHeight, terrain: terrain, library: rocks)
         }
@@ -701,15 +711,19 @@ public final class Renderer {
         let cam = scene.camera
         let viewProj = frame.viewProj
         let cw = terrain.config.chunkWidth
+        surface.bind(enc, camera: cam.position)
         for chunk in terrain.chunks.values {
             let center = SIMD3<Double>(Double(chunk.key.x) * cw, 0, Double(chunk.key.z) * terrain.config.chunkDepth)
             let rel = (center - cam.position).float3
             if !chunkVisible(rel: rel, halfSize: Float(cw / 2), minY: chunk.minHeight, maxY: chunk.maxHeight,
                              viewProj: viewProj, planetRadius: Float(lighting.planetRadius)) { continue }
-            var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero, flags: [1, 0, 0, 0])
+            // flags.z: vertex spacing, so the shader knows where the surface map out-resolves the mesh
+            let spacing = Float(cw / Double(terrain.lodLevels[chunk.lod]))
+            var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero, flags: [1, 0, spacing, 0])
             enc.setVertexBuffer(chunk.positions, offset: 0, index: 0)
             enc.setVertexBuffer(chunk.normals, offset: 0, index: 1)
             enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+            enc.setFragmentBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: chunk.indexCount, indexType: .uint32,
                                       indexBuffer: chunk.indexBuffer, indexBufferOffset: 0)
             drawCalls += 1
@@ -718,10 +732,12 @@ public final class Renderer {
         // Far terrain out to the horizon (its own skirt walls hide the seam to the chunks)
         if let far = terrain.far, let farIndices = far.indexBuffer, far.indexCount > 0 {
             let rel = (SIMD3<Double>(far.centerX, 0, far.centerZ) - cam.position).float3
-            var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero, flags: [1, 0, 0, 0])
+            var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero,
+                                    flags: [1, 0, Float(terrain.farConfig.spacing), 0])
             enc.setVertexBuffer(far.positions, offset: 0, index: 0)
             enc.setVertexBuffer(far.normals, offset: 0, index: 1)
             enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+            enc.setFragmentBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: far.indexCount, indexType: .uint32,
                                       indexBuffer: farIndices, indexBufferOffset: 0)
             drawCalls += 1

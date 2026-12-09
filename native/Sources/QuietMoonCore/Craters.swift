@@ -171,8 +171,10 @@ func maxInfluenceFactor(_ p: CraterParams) -> Double {
     (1 + max(p.rimWidth, minEjectaExtent)) * (1 + maxHarmonicSum)
 }
 
+/// `minRadius` drops smaller craters without changing the ones that are kept (the random
+/// sequence is consumed all the same), for callers that only need the large end of a band.
 func generateBand(gridX: Int, gridZ: Int, chunkWidth: Double, chunkDepth: Double, params: CraterParams,
-                  bandName: String, bandMin: Double, bandMax: Double) -> [Crater] {
+                  bandName: String, bandMin: Double, bandMax: Double, minRadius: Double = 0) -> [Crater] {
     var craters: [Crater] = []
     if !(bandMax > bandMin) || !(params.density > 0) { return craters }
     var rng = Alea(Int(hashString("crater:\(params.seed):\(bandName):\(gridX),\(gridZ)")))
@@ -184,11 +186,15 @@ func generateBand(gridX: Int, gridZ: Int, chunkWidth: Double, chunkDepth: Double
     let ageExponent = 3 / params.freshnessExponent
     let degradedRatio = params.degradedDepthRatio
     let breakRadius = params.breakRadius
-    craters.reserveCapacity(count)
+    if minRadius <= 0 { craters.reserveCapacity(count) }
     for _ in 0..<count {
         let centerX = (Double(gridX) + random() - 0.5) * chunkWidth
         let centerZ = (Double(gridZ) + random() - 0.5) * chunkDepth
         let radius = radiusForCumulativeDensity(densityAtMin + random() * (densityAtMax - densityAtMin), params)
+        if radius < minRadius {
+            for _ in 0..<10 { _ = random() }
+            continue
+        }
         let oldest = radius > breakRadius ? jsPow(breakRadius / radius, 1.2) : 1
         let freshRatio = freshDepthRatio(radius, params)
         let freshness = freshnessForAge(oldest * jsPow(random(), ageExponent), freshRatio, degradedRatio)
