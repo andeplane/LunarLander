@@ -82,7 +82,8 @@ struct PhotoOverlay: View {
                    value: model.fovDeg, range: PhotoConfig.fovRange) {
                 model.fovDeg = $0.rounded()
             }
-            slider("Roll", String(format: "%.0f°", model.rollDeg), value: model.rollDeg, range: PhotoConfig.rollRange) {
+            // (+ 0 turns a rounded -0 into 0)
+            slider("Roll", String(format: "%.0f°", model.rollDeg.rounded() + 0), value: model.rollDeg, range: PhotoConfig.rollRange) {
                 model.rollDeg = PhotoConfig.snappedRoll($0.rounded())
             }
             HStack(spacing: 8) {

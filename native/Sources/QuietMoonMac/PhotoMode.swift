@@ -224,6 +224,9 @@ extension GameController {
             }
         }
 
+        // The pad ring and its pulsing beacon are game guidance, like the HUD: not in photos
+        scene.padCenter = nil
+
         if model.toast != nil, CACurrentMediaTime() > photo.toastDeadline { model.toast = nil }
         if photo.saveRequested {
             photo.saveRequested = false
