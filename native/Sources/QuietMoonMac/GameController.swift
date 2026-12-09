@@ -615,6 +615,8 @@ final class GameController: NSObject, MTKViewDelegate {
         renderer.renderScale = Float(options.renderScale ?? (options.offscreen ? 1 : s.renderScale))
         renderer.upscaler = options.upscaler ?? (s.metalFXOn ? .metalFX : .bilinear)
         renderer.contactShading = !options.noContact
+        // Headless runs ignore the saved setting (on unless --no-adaptation), so stills are repeatable
+        renderer.viewAdaptation.enabled = !options.noAdaptation && (options.offscreen || s.eyeAdaptationOn)
         if front.screen != .menu && !campaign.ownsLighting {
             renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
         }
@@ -1109,6 +1111,9 @@ final class GameController: NSObject, MTKViewDelegate {
         return sign * (1 + mantissa / 1024) * Float(sign: .plus, exponent: exponent - 15, significand: 1)
     }
 
+    /// The --poses entry last drawn (a change resets the eye adaptation).
+    private var lastPoseIndex = -1
+
     /// The --poses entry for this run time: pose i covers the time up to snapshot i.
     private func currentPose(time: Double) -> CameraPose? {
         guard !options.poses.isEmpty else { return nil }
@@ -1207,6 +1212,9 @@ final class GameController: NSObject, MTKViewDelegate {
         let showOrbitHUD = orbiting && front.screen != .menu && !front.intro && !front.storyCard
         if orbitHUD.data.visible != showOrbitHUD { orbitHUD.data.visible = showOrbitHUD }
         if let pose = currentPose(time: time) {
+            // Each pose is a camera cut: stills show the view's own exposure, not one easing from the last pose
+            let poseIndex = options.snapshotTimes.count - pendingSnapshots.count
+            if poseIndex != lastPoseIndex { renderer.viewAdaptation.reset(); lastPoseIndex = poseIndex }
             var cam = Camera()
             cam.position = SIMD3(pose.x, sampler.height(pose.x, pose.z) + pose.height, pose.z)
             // three.js Euler order YXZ: yaw about +Y, then pitch about the camera's X

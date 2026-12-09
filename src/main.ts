@@ -169,6 +169,8 @@ const debugEnabled =
 let drivingColliders: TerrainColliderManager | undefined;
 const modeManager = new ModeManager(inputManager, (mode) => {
   const isExplore = mode === exploreMode;
+  // A new mode is a camera cut: no easing from the previous view's exposure
+  engine.resetViewAdaptation();
   if (drivingColliders) drivingColliders.surfaceDriving = mode instanceof RoverMode;
   // Debug UI and the O/I/C debug keys all require ?debug=true
   engine.setStatsVisible(debugEnabled && isExplore);
@@ -187,6 +189,7 @@ function applyVideoSettings(): void {
   rockManager.getMaterial().setParam('rockBump', settings.rockBump);
   engine.getSunShadows().setRoverShadowQuality(settings.shadowQuality);
   engine.setRenderScale(settings.renderScale);
+  engine.setViewAdaptationEnabled(settings.eyeAdaptation);
   engine.requestRender();
 }
 applyVideoSettings();

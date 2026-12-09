@@ -206,6 +206,12 @@ public final class Renderer {
     /// Tone mapping exposure while SceneState.orbit is set.
     public var orbitExposure: Float = 1.0
 
+    /// Eye adaptation to the view (QuietMoonCore/ViewAdaptation): darker towards the Sun and
+    /// Earth, stars washed out while the eye is light adapted. Set `viewAdaptation.enabled`
+    /// to turn it off. Eased on SceneState.time once per frame, from the head camera.
+    public var viewAdaptation = ViewAdaptation()
+    private var lastAdaptationTime: Double?
+
     public init(device: MTLDevice, terrainConfig: TerrainConfig = .default) throws {
         self.device = device
         commandQueue = device.makeCommandQueue()!
@@ -396,13 +402,31 @@ public final class Renderer {
         return try device.makeRenderPipelineState(descriptor: d)
     }
 
+    /// Eases the eye adaptation towards what the head camera sees (src/rendering/viewAdaptation.ts).
+    private func updateViewAdaptation(scene: SceneState, aspect: Double) {
+        let sun = lighting.sunDirection
+        // A clock that jumps back (a restarted run, the next Vision preview) or far ahead (a stall),
+        // or the first surface frame after orbit, is a cut: adapt to this view at once
+        var dt = 0.0
+        if let last = lastAdaptationTime, scene.time >= last, scene.time - last < 1 {
+            dt = scene.time - last
+        } else {
+            viewAdaptation.reset()
+        }
+        lastAdaptationTime = scene.time
+        viewAdaptation.update(ViewAdaptation.View(forward: scene.camera.forward, fovY: scene.camera.fovYRadians, aspect: aspect,
+                                                  sunDirection: sun, sunHorizonFade: smoothstepD(-0.1, 0.1, sun.y),
+                                                  earthDirection: lighting.earthDirection), dt: dt)
+    }
+
     private func frameUniforms(scene: SceneState, aspect: Float) -> FrameUniforms {
         let cam = scene.camera
         let viewProj = cam.projection(aspect: aspect) * cam.viewRotation
         let sun = lighting.sunDirection
         // Sun elevation relative to the local horizon (curvature tilts the sky as you travel)
         let fade = smoothstepD(-0.1, 0.1, sun.y)
-        let exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade)
+        let adapted = viewAdaptation.output
+        let exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade) * adapted.exposureScale
         return FrameUniforms(
             viewProj: viewProj,
             invViewProj: viewProj.inverse,
@@ -410,7 +434,7 @@ public final class Renderer {
             sunDir: SIMD4<Float>(sun.float3, Float(lighting.sunIntensity * fade)),
             earthDir: SIMD4<Float>(lighting.earthDirection.float3, Float(lighting.sunIntensity * lighting.earthshineMultiplier)),
             params0: [Float(lighting.planetRadius), Float(lighting.ambientFill), Float(lighting.backscatter), Float(lighting.oppositionSurge)],
-            params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness)],
+            params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness * adapted.starVisibility)],
             skyRotation: [Float(lighting.skyRotation.imag.x), Float(lighting.skyRotation.imag.y),
                           Float(lighting.skyRotation.imag.z), Float(lighting.skyRotation.real)])
     }
@@ -475,6 +499,11 @@ public final class Renderer {
         }
         if surface, let rocks = rockLibrary, drawRocks {
             heroRocks.update(camera: scene.camera, viewportHeight: lodHeight, terrain: terrain, library: rocks)
+        }
+        if surface {
+            updateViewAdaptation(scene: scene, aspect: Double(first.color.width) / Double(max(first.color.height, 1)))
+        } else {
+            lastAdaptationTime = nil
         }
         ensureTargets(width: width, height: height)
         if tonemapPipeline == nil || tonemapFormat != first.color.pixelFormat {

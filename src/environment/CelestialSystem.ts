@@ -145,6 +145,10 @@ export class CelestialSystem {
 
   // Reusable output vector for getSunDirectionForTerrain (called every frame)
   private readonly sunDirectionForTerrain = new THREE.Vector3();
+  private readonly earthDirectionForObserver = new THREE.Vector3();
+
+  // Star map brightness from eye adaptation (1 = full dark-adapted star field)
+  private starVisibility = 1;
   private hasPrevCameraPosition = false;
 
   // Earth spin accumulated since the last requested render; used to request
@@ -298,7 +302,7 @@ export class CelestialSystem {
         // survive the daylight exposure and the brightest ones pick up bloom
         const material = this.skyboxMesh.material as THREE.MeshBasicMaterial;
         material.map = texture;
-        material.color.setScalar(SKYBOX_BRIGHTNESS);
+        material.color.setScalar(SKYBOX_BRIGHTNESS * this.starVisibility);
         material.needsUpdate = true;
         
         this.skyboxTexture = texture;
@@ -737,6 +741,34 @@ export class CelestialSystem {
       this.celestialContainer.position,
       this.sunDirectionForTerrain
     );
+  }
+
+  /**
+   * Direction TO the Earth from the observer (see getSunDirectionForTerrain).
+   * Returns a scratch vector: copy it if you keep it.
+   */
+  getEarthDirectionForObserver(): THREE.Vector3 {
+    return directionFromObserver(
+      this.earthWorldPos,
+      this.celestialContainer.position,
+      this.earthDirectionForObserver
+    );
+  }
+
+  /**
+   * Scale the star map brightness (eye adaptation, see viewAdaptation.ts):
+   * 1 is the full star field a dark-adapted eye sees, lower washes it out.
+   */
+  setStarVisibility(visibility: number): void {
+    const value = Math.min(Math.max(visibility, 0), 1);
+    // Sub-visible steps of an easing that has nearly settled don't need a frame
+    if (Math.abs(value - this.starVisibility) < 1e-4) return;
+    this.starVisibility = value;
+    // The material stays black until the star map has loaded
+    if (this.skyboxTexture) {
+      (this.skyboxMesh.material as THREE.MeshBasicMaterial).color.setScalar(SKYBOX_BRIGHTNESS * value);
+      this.requestRender();
+    }
   }
 
   /**

@@ -107,9 +107,11 @@ struct PlayerSettings: Codable, Equatable {
     var hdr: Bool?
     var hdrBrightness: Double?
     var metalFX: Bool?
+    var eyeAdaptation: Bool?
     var hdrOn: Bool { hdr ?? true }
     var hdrBrightnessValue: Double { hdrBrightness ?? 1.4 }
     var metalFXOn: Bool { metalFX ?? true }
+    var eyeAdaptationOn: Bool { eyeAdaptation ?? true }
 
     private static let key = "quietmoon.settings"
     static func load() -> PlayerSettings {
@@ -526,6 +528,9 @@ struct SettingsView: View {
                 Slider(value: Binding(get: { model.settings.hdrBrightnessValue }, set: { model.settings.hdrBrightness = $0 }),
                        in: 1...2.5).frame(width: 140)
             }
+        }
+        row("Eye adaptation", "The view darkens towards the Sun and Earth, and stars fade in daylight.") {
+            Toggle("", isOn: Binding(get: { model.settings.eyeAdaptationOn }, set: { model.settings.eyeAdaptation = $0 })).labelsHidden()
         }
         row("Sun height", String(format: "%.0f° above the horizon. Low sun gives long Apollo-style shadows.", model.settings.sunElevationDeg)) {
             Slider(value: $model.settings.sunElevationDeg, in: 5...75).frame(width: 140)
