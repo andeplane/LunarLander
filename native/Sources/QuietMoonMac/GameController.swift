@@ -462,9 +462,9 @@ final class GameController: NSObject, MTKViewDelegate {
         let s = front.settings
         renderer.drawRocks = !options.noRocks && s.drawRocks
         renderer.drawPebbles = !options.noPebbles && s.drawPebbles
-        renderer.renderScale = Float(options.renderScale ?? s.renderScale)
+        // Headless runs take the render scale from the command line only, so stills are repeatable
+        renderer.renderScale = Float(options.renderScale ?? (options.offscreen ? 1 : s.renderScale))
         renderer.upscaler = options.upscaler ?? (s.metalFXOn ? .metalFX : .bilinear)
-        renderer.hdrBrightness = Float(options.hdrBrightness ?? s.hdrBrightnessValue)
         if front.screen != .menu {
             renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
         }
@@ -701,6 +701,13 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private var hdrOutput: Bool?
     private var loggedOutput = ""
+    /// Headroom the HDR exposure boost follows: eased, so the picture never pumps when the
+    /// system changes the headroom (HDR switching on, brightness keys, battery).
+    private var exposureHeadroom = 1.0
+    private var lastOutputTime = CACurrentMediaTime()
+    private var hdrBrightnessSetting: Double {
+        options.hdrBrightness ?? (options.offscreen ? PlayerSettings().hdrBrightnessValue : front.settings.hdrBrightnessValue)
+    }
 
     /// Switches the view between SDR and EDR output and tracks the display's current headroom.
     /// On an XDR display the layer takes linear float pixels where 1 is SDR white and values
@@ -720,8 +727,14 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         // The system raises the headroom over a second or so once EDR content is on screen,
         // and changes it with the brightness setting; follow it every frame
-        let headroom = Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1)
-        renderer.hdrHeadroom = wantHDR ? Float(max(headroom, 1)) : 1
+        let headroom = wantHDR ? max(Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1), 1) : 1
+        renderer.hdrHeadroom = Float(headroom)
+        // Highlights follow the headroom at once; the overall exposure eases after it
+        let now = CACurrentMediaTime()
+        let dt = min(now - lastOutputTime, 0.1)
+        lastOutputTime = now
+        exposureHeadroom = wantHDR ? exposureHeadroom + (headroom - exposureHeadroom) * (1 - exp(-dt / 0.8)) : 1
+        renderer.hdrExposure = Float(ToneCurve.hdrExposureBoost(brightness: hdrBrightnessSetting, peak: exposureHeadroom))
     }
 
     /// One log line whenever the output path changes (HDR on or off, render size, upscaler).
@@ -752,7 +765,10 @@ final class GameController: NSObject, MTKViewDelegate {
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
         offscreenTarget = renderer.device.makeTexture(descriptor: d)
-        if let peak = options.hdrPeak { renderer.hdrHeadroom = Float(peak) }
+        if let peak = options.hdrPeak {
+            renderer.hdrHeadroom = Float(peak)
+            renderer.hdrExposure = Float(ToneCurve.hdrExposureBoost(brightness: hdrBrightnessSetting, peak: peak))
+        }
         viewAspect = Double(options.offscreenWidth) / Double(max(options.offscreenHeight, 1))
         pendingSnapshots = options.snapshotTimes.sorted()
         // Without a visible window macOS App Naps the process and throttles the timer to a few Hz.

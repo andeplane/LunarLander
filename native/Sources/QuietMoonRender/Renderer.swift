@@ -160,8 +160,9 @@ public final class Renderer {
     /// Brightest level the target can show, in multiples of SDR white. Above 1 (an EDR
     /// rgba16Float target) highlights keep their range up to this peak instead of rolling off to white.
     public var hdrHeadroom: Float = 1
-    /// Extra exposure for HDR output, fading in with the headroom (ToneCurve.hdrExposureBoost).
-    public var hdrBrightness: Float = 1.4
+    /// Extra exposure applied to HDR output (the host derives it from the HDR brightness
+    /// setting with ToneCurve.hdrExposureBoost). Ignored on SDR targets.
+    public var hdrExposure: Float = 1
     /// Fraction of the target resolution the 3D scene renders at (0.25...1); the finished
     /// image is upscaled to the target.
     public var renderScale: Float = 1
@@ -413,13 +414,16 @@ public final class Renderer {
         let scaled = width != first.color.width || height != first.color.height
         lastRenderSize = (width, height)
         if !scaled { lastUpscaler = "none" }
+        // Level of detail follows the output size, so a scaled-down render keeps the full
+        // geometry (rock and pebble shapes) for the upscaler to work with
+        let lodHeight = Double(first.color.height)
         // The sky turns as the observer travels over the curved Moon
         let cp = scene.camera.position
         if let last = lastSkyObserver { lighting.applyCurvatureStep(dx: cp.x - last.x, dz: cp.z - last.z) }
         lastSkyObserver = cp
-        terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: Double(height))
+        terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: lodHeight)
         if let rocks = rockLibrary, drawRocks {
-            heroRocks.update(camera: scene.camera, viewportHeight: Double(height), terrain: terrain, library: rocks)
+            heroRocks.update(camera: scene.camera, viewportHeight: lodHeight, terrain: terrain, library: rocks)
         }
         ensureTargets(width: width, height: height)
         if tonemapPipeline == nil || tonemapFormat != first.color.pixelFormat {
@@ -429,7 +433,7 @@ public final class Renderer {
         guard let tonemapPipeline else { return }
 
         if let pebbles, drawPebbles {
-            pebbles.update(camera: scene.camera, aspect: Double(width) / Double(max(height, 1)), viewportHeight: Double(height),
+            pebbles.update(camera: scene.camera, aspect: Double(width) / Double(max(height, 1)), viewportHeight: lodHeight,
                            time: scene.time, terrain: terrain)
         }
         var landerShadow: (SIMD3<Double>, [(SimpleMesh, simd_float4x4)])?
@@ -459,7 +463,7 @@ public final class Renderer {
 
             // Only a float target can show levels above SDR white
             let peak = view.color.pixelFormat == .rgba16Float ? max(hdrHeadroom, 1) : 1
-            var post = SIMD4<Float>(peak, Float(ToneCurve.hdrExposureBoost(brightness: Double(hdrBrightness), peak: Double(peak))), 0, 0)
+            var post = SIMD4<Float>(peak, peak > 1 ? hdrExposure : 1, 0, 0)
             let toneTarget = scaled ? ensurePostTarget(width: width, height: height, format: view.color.pixelFormat) : view.color
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = toneTarget
