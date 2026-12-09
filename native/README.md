@@ -57,7 +57,7 @@ crinkled-foil finish that pick up the sunlit ground, a bright core in the
 descent plume, sun glare with a corona and short streaks, a Milky Way that
 stays visible beside the sunlit Moon, baked regolith relief under the module
 below a few hundred metres, and near touchdown a warm engine glow and dust
-streaks on the ground. Screenshots are in `orbit-screenshots/`.
+streaks on the ground.
 
 Unattended checks (no window, no sound): add `--offscreen WxH --snapshot T1,T2
 --quit-after S --no-audio`. Snapshots in this mode include the instruments (or
