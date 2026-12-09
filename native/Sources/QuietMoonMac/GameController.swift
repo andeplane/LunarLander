@@ -68,18 +68,22 @@ final class HUDModel: ObservableObject {
 final class KeyState {
     private(set) var down: Set<UInt16> = []
     private var pressedThisFrame: Set<UInt16> = []
+    private var blocked: Set<UInt16> = []
     func keyDown(_ code: UInt16, isRepeat: Bool) {
+        if blocked.contains(code) { return }
         if !isRepeat { pressedThisFrame.insert(code) }
         down.insert(code)
     }
-    func keyUp(_ code: UInt16) { down.remove(code) }
+    func keyUp(_ code: UInt16) { down.remove(code); blocked.remove(code) }
     func isDown(_ code: UInt16) -> Bool { down.contains(code) }
     func consumePressed() -> Set<UInt16> {
         let p = pressedThisFrame
         pressedThisFrame.removeAll()
         return p
     }
-    func releaseAll() { down.removeAll() }
+    func releaseAll() { down.removeAll(); blocked.removeAll() }
+    /// Keys held right now count as up until they are released and pressed again (photo mode).
+    func blockHeld() { blocked.formUnion(down); down.removeAll(); pressedThisFrame.removeAll() }
 }
 
 enum Key {
@@ -98,6 +102,7 @@ final class GameController: NSObject, MTKViewDelegate {
     let keys = KeyState()
     let hud = HUDModel()
     let front = FrontEndModel()
+    let photo = PhotoMode()
     /// Gives keyboard focus back to the Metal view after a menu click.
     var focusGame: () -> Void = {}
     let options: LaunchOptions
@@ -191,6 +196,10 @@ final class GameController: NSObject, MTKViewDelegate {
             }
             return LanderInput()
         case .paused, .settings:
+            if front.screen == .paused, pressed.contains(Key.p) { enterPhotoMode() }
+            return LanderInput()
+        case .photo:
+            photoKeys(pressed)
             return LanderInput()
         case .playing:
             if front.intro {
@@ -199,6 +208,7 @@ final class GameController: NSObject, MTKViewDelegate {
             }
         }
         if pressed.contains(Key.slash) { front.showControls.toggle() }
+        if pressed.contains(Key.p) { enterPhotoMode(); return LanderInput() }
 
         if driving && !exploring {
             if pressed.contains(Key.c) { toggleRoverCab() }
@@ -278,6 +288,7 @@ final class GameController: NSObject, MTKViewDelegate {
             audio.synth?.silence()
             focusGame()
         }
+        front.enterPhoto = { [weak self] in self?.enterPhotoMode() }
         front.toggleMute = { [weak self] in
             guard let self else { return }
             audio.toggleMuted()
@@ -324,6 +335,7 @@ final class GameController: NSObject, MTKViewDelegate {
             if front.menuPage == .modes { front.hoverMode = nil; front.menuPage = .main }
         case .settings: front.screen = front.settingsReturn
         case .paused: front.resume()
+        case .photo: exitPhotoMode()
         case .playing:
             if front.intro { front.mainMenu() }
             else if front.showControls { front.showControls = false }
@@ -735,7 +747,7 @@ final class GameController: NSObject, MTKViewDelegate {
         }
     }
 
-    private func writePNG(_ texture: MTLTexture, to url: URL) {
+    func writePNG(_ texture: MTLTexture, to url: URL) {
         let w = texture.width, h = texture.height, rowBytes = w * 4
         var bytes = [UInt8](repeating: 0, count: rowBytes * h)
         texture.getBytes(&bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
@@ -845,6 +857,7 @@ final class GameController: NSObject, MTKViewDelegate {
             scene.padCenter = nil
         }
 
+        photoFrame(&scene, dt: dt, time: time)
         render(scene, sampler.height(scene.camera.position.x, scene.camera.position.z))
 
         // Stats
@@ -1002,7 +1015,7 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         d.roverCab = roverCab
         d.hideGameHUD = front.screen != .playing
-        d.showFPS = front.settings.showFPS
+        d.showFPS = front.settings.showFPS && front.screen != .photo
         hud.data = d
     }
 }

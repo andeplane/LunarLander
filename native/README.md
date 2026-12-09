@@ -30,6 +30,53 @@ Controls: W/S/A/D tilt (release to auto-level), Q/E or ←/→ yaw, ↑/↓ thro
 (cockpit, belly, chase; drag and scroll in chase), R restart, Return to launch
 or continue.
 
+## Photo mode
+
+Press **P** while playing (lander, Explore or rover), or choose **Photo mode** on the
+pause screen. The game freezes (physics, mission clock, scoring, tips and sound), the
+HUD disappears and a free camera starts from the view you had. **Esc** or **P** leaves
+it and puts the sun, the camera and the game back exactly as they were; entered from
+the pause screen, it returns to the pause screen.
+
+| Key | Action |
+| --- | --- |
+| W / S | Move along the lens (forward / back, pitch included) |
+| A / D | Move left / right, level |
+| Q / E | Straight down / up |
+| Shift, Option | Fast (6×), slow (0.15×) |
+| Drag | Look around (the pointer stays free for the panel) |
+| Scroll | Move speed, 0.25 to 400 m/s (starts at 4 m/s) |
+| H | Hide or show the panel, for a completely clean view |
+| Return | Save photo |
+| Esc / P | Leave photo mode |
+
+The panel has sliders for the sun's height (10° below the horizon to overhead) and
+direction, the field of view (10° to 120°, with the matching full-frame focal length)
+and camera roll (snaps to level), plus **Save photo**, **Hide panel** and **Done**. Sun
+changes last only while photo mode is up. The camera stays at least 0.2 m above the
+ground and the terrain keeps streaming around it. Leaving the lander cockpit shows the
+ship from outside, and leaving the rover's driver's seat puts the crew back on the
+rover, so you can photograph your own vehicle. The landing-pad ring and beacon are
+hidden in photo mode.
+
+**Save photo** renders the view without any UI at the window's full drawable resolution
+and writes `~/Pictures/Quiet Moon/Quiet Moon YYYY-MM-DD at HH.MM.SS.png`.
+
+Headless check (no window, nothing written to `~/Pictures`):
+
+```bash
+swift run -c release QuietMoonMac --offscreen 1920x1200 --no-audio --autoplay \
+  --snapshot 8,11,14 --snapshot-dir .build/shots --quit-after 15 \
+  --photo "9,5,-1,-15,0,0,7,aim=1,az=200,fov=45,save=10,exit=12" --photo-dir .build/shots
+```
+
+`--photo` is `T,dx,dy,dz,yawDeg,pitchDeg,sunDeg[,key=value...]`: enter at run time T, move
+the camera from the starting view (x right, y up, z back), turn it and set the sun. Keys:
+`fov`, `roll`, `az`, `aim=1` (look at the starting place), `save=T`, `ui=T` (writes
+`photo-ui.png`, the panel drawn over the view), `exit=T`. The run prints `PHOTO enter` and
+`PHOTO exit` lines with the lander and rover state, and `PHOTO start` and `PHOTO restored`
+lines with the camera and sun before and after.
+
 ## Keeping the two engines in step
 
 The TypeScript in `src/` stays the reference. After changing terrain, crater,

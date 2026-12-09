@@ -90,7 +90,7 @@ struct PlayerSettings: Codable, Equatable {
 }
 
 final class FrontEndModel: ObservableObject {
-    enum Screen { case menu, playing, paused, settings }
+    enum Screen { case menu, playing, paused, settings, photo }
     @Published var screen: Screen = .menu
     enum MenuPage { case main, modes }
     @Published var menuPage: MenuPage = .main
@@ -115,6 +115,7 @@ final class FrontEndModel: ObservableObject {
     var beginMode: () -> Void = {}
     var resume: () -> Void = {}
     var mainMenu: () -> Void = {}
+    var enterPhoto: () -> Void = {}
     var toggleMute: () -> Void = {}
     var quit: () -> Void = { NSApp.terminate(nil) }
 
@@ -148,6 +149,11 @@ final class FrontEndModel: ObservableObject {
         }
     }
 
+    /// Keeps the current tip up for this much longer (time spent in photo mode does not count).
+    func delayTips(by seconds: Double) {
+        if tip != nil { tipUntil += max(seconds, 0) }
+    }
+
     func clearTips() {
         tipQueue.removeAll()
         tip = nil
@@ -168,6 +174,7 @@ struct FrontEndView: View {
             case .menu: mainMenu
             case .paused: pauseMenu
             case .settings: SettingsView(model: model)
+            case .photo: EmptyView()   // PhotoOverlay (PhotoPanel.swift) draws the photo panel
             case .playing:
                 if model.intro { intro(model.mode) }
             }
@@ -215,10 +222,11 @@ struct FrontEndView: View {
             VStack(spacing: 10) {
                 wideButton("Continue", primary: true) { model.resume() }
                 wideButton("Controls") { model.showControls = true; model.resume() }
+                wideButton("Photo mode") { model.enterPhoto() }
                 wideButton("Settings") { model.settingsReturn = .paused; model.screen = .settings }
                 wideButton("Main menu") { model.mainMenu() }
             }
-            Text("Esc to continue").font(.system(size: 12)).opacity(0.5)
+            Text("Esc to continue  ·  P photo mode").font(.system(size: 12)).opacity(0.5)
         }
     }
 
@@ -458,7 +466,9 @@ struct HelpOverlay: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("\(model.mode.title.uppercased()) · CONTROLS").font(.system(size: 12, weight: .semibold)).tracking(2)
                             .foregroundColor(accent)
-                        ControlsGrid(rows: model.mode.controls)
+                        ControlsGrid(rows: model.mode.controls + PhotoKeys.helpRows)
+                        Text(PhotoKeys.summary).font(.system(size: 11)).opacity(0.6).frame(maxWidth: 330, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text("? hides this").font(.system(size: 11)).opacity(0.5)
                     }
                     .foregroundColor(.white)
@@ -480,7 +490,7 @@ struct HelpOverlay: View {
                             .transition(.opacity)
                     }
                     if !model.showControls {
-                        Text("?  controls    Esc  menu").font(.system(size: 11)).foregroundColor(.white.opacity(0.45))
+                        Text("?  controls    P  photo    Esc  menu").font(.system(size: 11)).foregroundColor(.white.opacity(0.45))
                     }
                 }
                 .padding(.bottom, 44)
