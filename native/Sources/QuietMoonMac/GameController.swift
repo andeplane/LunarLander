@@ -507,6 +507,7 @@ final class GameController: NSObject, MTKViewDelegate {
         // Headless runs take the render scale from the command line only, so stills are repeatable
         renderer.renderScale = Float(options.renderScale ?? (options.offscreen ? 1 : s.renderScale))
         renderer.upscaler = options.upscaler ?? (s.metalFXOn ? .metalFX : .bilinear)
+        renderer.contactShading = !options.noContact
         if front.screen != .menu {
             renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
         }

@@ -38,6 +38,8 @@
 //                       to render, so snapshot times mean the same on a busy machine
 //   --fast-until T      with --fixed-step: frames before run time T advance 0.1 s each (skips ahead
 //                       to the part worth looking at; the physics step does not change)
+//   --no-contact        leave out contact shading (fine near shadow map and dust at the foot
+//                       of stones), for before/after shots
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -71,6 +73,8 @@ struct LaunchOptions {
     var fixedStepHz = 0.0
     /// --fast-until T: with --fixed-step, frames before run time T advance 0.1 s each.
     var fastUntil = 0.0
+    /// --no-contact: the frame without contact shading (before/after comparisons).
+    var noContact = false
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
     var camera: String?
     var cameraAt = 0.0
@@ -143,6 +147,7 @@ struct LaunchOptions {
             case "--bench-effects": o.benchEffects = true
             case "--fixed-step": i += 1; o.fixedStepHz = Double(args[safe: i] ?? "") ?? 0
             case "--fast-until": i += 1; o.fastUntil = Double(args[safe: i] ?? "") ?? 0
+            case "--no-contact": o.noContact = true
             case "--camera":
                 i += 1
                 let parts = (args[safe: i] ?? "").split(separator: "@")

@@ -116,6 +116,9 @@ public final class Renderer {
     private let pebblePipeline: MTLRenderPipelineState
     /// Raised regolith pebbles near the camera.
     public var drawPebbles = true
+    /// Contact shading (ContactShading.swift): a millimetre-sharp shadow map near the camera
+    /// and dust banked against the feet of stones.
+    public var contactShading = true
     private let modelPipeline: MTLRenderPipelineState
     private var regolithDetail: MTLTexture?
     private var stoneDetail: MTLTexture?
@@ -326,6 +329,7 @@ public final class Renderer {
         }
         rockLibrary = library
         shadows.rockLibrary = library
+        shadows.heroRocks = heroRocks
         terrain.rockPlacer = RockPlacer(terrainSeed: terrain.config.seed, librarySize: library.librarySize)
     }
 
@@ -476,7 +480,9 @@ public final class Renderer {
             landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
         }
         if surface { effects.update(scene: scene, terrain: terrain, sampler: terrainSampler) }
-        let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position, groundHeight: groundHeight,
+        shadows.contactEnabled = contactShading
+        let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position,
+                                         cameraForward: scene.camera.orientation.act(SIMD3<Double>(0, 0, -1)), groundHeight: groundHeight,
                                          sun: lighting.sunDirection, planetRadius: lighting.planetRadius,
                                          terrain: terrain, lander: landerShadow)
 
@@ -674,7 +680,10 @@ public final class Renderer {
         enc.setFragmentBytes(&shadow, length: MemoryLayout<ShadowFrame>.stride, index: 4)
         for (i, map) in shadows.maps.enumerated() { enc.setFragmentTexture(map, index: 2 + i) }
         enc.setFragmentTexture(shadows.movingMap, index: 5)
+        enc.setFragmentTexture(shadows.contactMap, index: 10)
         enc.setFragmentSamplerState(shadows.compareSampler, index: 1)
+        let contact = contactUniforms(footing: contactShading ? 1 : 0)
+        enc.setFragmentBytes(contact, length: contact.count * MemoryLayout<SIMD4<Float>>.stride, index: 6)
         enc.setFragmentTexture(regolithDetail ?? flatDetail, index: 6)
         enc.setFragmentTexture(stoneDetail ?? flatDetail, index: 7)
         enc.setFragmentSamplerState(detailSampler, index: 2)

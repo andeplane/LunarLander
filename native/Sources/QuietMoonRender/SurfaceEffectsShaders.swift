@@ -144,9 +144,9 @@ fragment float4 track_fragment(TrackVSOut in [[stage_in]], constant FrameUniform
     // The ribbon multiplies the terrain already drawn under it by pressed / untouched lighting,
     // so the grooves catch the sun and the ground's own detail and shadows stay.
     float3 v = normalize(-in.viewRel);
-    float sunVis = dot(n, f.sunDir.xyz) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
-    float base = dot(shadeRegolith(f, float3(1.0), n, v, sunVis, float3(0.0)), float3(1.0 / 3.0));
-    float lit = dot(shadeRegolith(f, float3(1.0), pressed, v, sunVis, float3(0.0)), float3(1.0 / 3.0));
+    float sunVis = dot(n, f.sunDir.xyz) > -0.02 ? SUN_VISIBILITY(in.rel, n) : 1.0;
+    float base = dot(shadeRegolith(f, float3(1.0), n, v, sunVis, float3(0.0), float2(1.0)), float3(1.0 / 3.0));
+    float lit = dot(shadeRegolith(f, float3(1.0), pressed, v, sunVis, float3(0.0), float2(1.0)), float3(1.0 / 3.0));
     float ratio = clamp((1.0 - here.y) * lit / max(base, 1e-5), 0.2, 2.2);
     float mask = in.alpha * (1.0 - smoothstep(0.93, 1.0, abs(in.side)));
     return float4(float3(mix(1.0, ratio, mask)), 1.0);
@@ -281,7 +281,7 @@ fragment float4 blast_fragment(VSOut in [[stage_in]], constant FrameUniforms& f 
         float turn = atan2(ds.y, ds.x) / (2.0 * PI_F) + 0.5;
         float rays = 0.25 + 2.6 * ringNoise(turn, rs * 0.07, 71.0) * ringNoise(turn, rs * 0.045 + 9.0, 19.0);
         float fall = 1.0 - smoothstep(2.0, SCOUR_REACH, rs);
-        added += shadeRegolith(f, MOON_SOIL_COLOR, n, v, sunVis, float3(0.0)) * (0.34 * b.scour.w * fall * rays);
+        added += shadeRegolith(f, MOON_SOIL_COLOR, n, v, sunVis, float3(0.0), float2(1.0)) * (0.34 * b.scour.w * fall * rays);
     }
 
     // Light from the exhaust on the ground under the engine
@@ -457,7 +457,7 @@ fragment float4 dust_grain_fragment(GrainVSOut in [[stage_in]], constant FrameUn
     float a = in.alpha * exp(-3.2 * d2) * (1.0 - smoothstep(0.64, 1.0, d2));
     if (a < 0.003) discard_fragment();
     float3 toEye = normalize(-in.rel);
-    float sunVis = sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, float3(0.0, 1.0, 0.0));
+    float sunVis = SUN_VISIBILITY(in.rel, float3(0.0, 1.0, 0.0));
     // Thin dust in shadow hides almost nothing of the lit ground beyond it
     a *= mix(0.3, 1.0, sunVis);
     // Each grain is lit square on, so under a low sun it would outshine the ground it flies over many
