@@ -2,22 +2,27 @@ import XCTest
 @testable import QuietMoonCore
 
 final class ContactTests: XCTestCase {
-    /// The occlusion sphere passes through the footprint circle and tops out at the rock's height.
-    func testContactCapMatchesFootprintAndHeight() {
-        for (a, h) in [(0.5, 0.5), (0.5, 0.2), (2.0, 1.1), (0.17, 0.09)] {
-            let cap = rockContactCap(footprintRadius: a, exposedHeight: h)
-            XCTAssertEqual(cap.radius - cap.depth, h, accuracy: 1e-12, "top of the cap")
-            XCTAssertEqual((a * a + cap.depth * cap.depth).squareRoot(), cap.radius, accuracy: 1e-12, "footprint circle")
-        }
+    /// The contact map's level follows the eye's height in octaves and stops at 4 m.
+    func testContactMapLevelFollowsAltitude() {
+        XCTAssertEqual(contactMapLevel(altitude: 0.05, current: nil), 0)
+        XCTAssertEqual(contactMapLevel(altitude: 0.5, current: nil), 0)
+        XCTAssertEqual(contactMapLevel(altitude: 0.9, current: nil), 1)
+        XCTAssertEqual(contactMapLevel(altitude: 1.7, current: nil), 2)
+        XCTAssertEqual(contactMapLevel(altitude: 3.9, current: nil), 3)
+        XCTAssertNil(contactMapLevel(altitude: 4.1, current: nil))
+        XCTAssertNil(contactMapLevel(altitude: 300, current: 3))
+        XCTAssertEqual(contactMapLevel(altitude: -0.2, current: nil), 0, "an eye below the sampled ground")
     }
 
-    /// Tall rocks stay a hemisphere (no bulge past the footprint); slabs keep a minimum relief.
-    func testContactCapClampsHeight() {
-        let tall = rockContactCap(footprintRadius: 1, exposedHeight: 3)
-        XCTAssertEqual(tall.radius, 1, accuracy: 1e-12)
-        XCTAssertEqual(tall.depth, 0, accuracy: 1e-12)
-        let flat = rockContactCap(footprintRadius: 1, exposedHeight: 0)
-        XCTAssertEqual(flat.radius - flat.depth, 0.3, accuracy: 1e-12)
-        XCTAssert(flat.radius.isFinite && flat.radius > 1)
+    /// A level is kept until the eye is 15 % outside its band.
+    func testContactMapLevelHasHysteresis() {
+        XCTAssertEqual(contactMapLevel(altitude: 2.1, current: 2), 2)
+        XCTAssertEqual(contactMapLevel(altitude: 2.4, current: 2), 3)
+        XCTAssertEqual(contactMapLevel(altitude: 1.9, current: 3), 3)
+        XCTAssertEqual(contactMapLevel(altitude: 1.6, current: 3), 2)
+        XCTAssertEqual(contactMapLevel(altitude: 4.5, current: 3), 3)
+        XCTAssertNil(contactMapLevel(altitude: 4.7, current: 3))
+        XCTAssertEqual(contactMapLevel(altitude: 0.56, current: 0), 0)
+        XCTAssertEqual(contactMapLevel(altitude: 0.44, current: 1), 1)
     }
 }

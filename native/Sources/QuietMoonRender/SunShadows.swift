@@ -57,12 +57,21 @@ final class SunShadows {
 
     // Contact map
     let contactMapSize = 4096
-    /// Ground half extent with the eye within `contactBaseAltitude` of the ground (2.9 mm texels);
-    /// doubles with every doubling of the altitude after that.
-    let contactBaseHalfExtent = 6.0
-    let contactBaseAltitude = 5.0
-    /// Above this the near cascade is as sharp as the pebbles are on screen.
-    let contactMaxAltitude = 20.0
+    /// Ground half extent across the sun's bearing at the finest level (1 mm texels); it doubles
+    /// with every level (contactMapLevel in QuietMoonCore picks the level from the eye's height).
+    let contactBaseHalfExtent = 2.0
+    /// The map is centred this many half extents ahead of the eye, where the camera looks.
+    let contactLead = 0.6
+    /// Height of the map's footprint along the sun's bearing, as a share of its width: flat ground
+    /// needs sin(elevation), and this much of cos(elevation) is kept for slopes and standing stones.
+    let contactSlopeAllowance = 0.25
+    /// Depth bias of the contact pass. Steeper and tighter than the cascades': the texels are
+    /// millimetres, and a wide clamp lifts the shadow off the foot of a stone.
+    let contactSlopeBias: Float = 3.0, contactBiasClamp: Float = 0.0005
+    /// Filter tap spread in texels, and the normal offset as a share of the cascades'. Both small,
+    /// so that the edge stays hard and the lit soil against a stone does not sample under it.
+    let contactFilterSpread: Float = 0.35, contactNormalOffset: Float = 0.3
+    private var contactLevel: Int?
     /// Terrain further towards the sun than this is left to the cascades.
     let contactCasterReach = 320.0
     /// Draw the contact map (Renderer.contactShading).
@@ -76,6 +85,7 @@ final class SunShadows {
         var framesSince = 0
         var sun = SIMD3<Double>(repeating: 0)
         var depthRange = 0.0
+        var halfExtentV = 0.0
     }
 
     private var cascades = [Cascade](repeating: Cascade(), count: 3)
@@ -136,17 +146,12 @@ final class SunShadows {
         return [min(near, maxHalfExtent), min(near * cascadeRatio, maxHalfExtent), min(near * cascadeRatio * cascadeRatio, maxHalfExtent)]
     }
 
-    /// Ground half extent of the contact map for an eye this high above the ground, or nil
-    /// when the eye is too high for it to matter.
-    func contactHalfExtent(altitude: Double) -> Double? {
-        guard altitude < contactMaxAltitude else { return nil }
-        let steps = max(0, Int(ceil(log2(max(altitude, 0.1) / contactBaseAltitude))))
-        return contactBaseHalfExtent * pow(2, Double(steps))
-    }
+    /// Ground half extent of the contact map at a level.
+    func contactHalfExtent(level: Int) -> Double { contactBaseHalfExtent * pow(2, Double(level)) }
 
     /// Light view-projection in camera-relative space plus the texture-space matrix.
-    private func matrices(centerRel: SIMD3<Double>, sun: SIMD3<Double>, halfExtent h: Double, depthRange: Double)
-        -> (clip: simd_float4x4, texture: simd_float4x4) {
+    private func matrices(centerRel: SIMD3<Double>, sun: SIMD3<Double>, halfExtent h: Double, halfExtentV: Double? = nil,
+                          depthRange: Double) -> (clip: simd_float4x4, texture: simd_float4x4) {
         let eye = centerRel + sun * lightDistance
         let f = -sun
         let upHint: SIMD3<Double> = abs(f.y) > 0.99 ? [1, 0, 0] : [0, 1, 0]
@@ -162,7 +167,7 @@ final class SunShadows {
         let near = lightDistance - depthRange, far = lightDistance + depthRange
         let proj = simd_double4x4(rows: [
             SIMD4(1 / h, 0, 0, 0),
-            SIMD4(0, 1 / h, 0, 0),
+            SIMD4(0, 1 / (halfExtentV ?? h), 0, 0),
             SIMD4(0, 0, 1 / (far - near), -near / (far - near)),
             SIMD4(0, 0, 0, 1),
         ])
@@ -181,7 +186,8 @@ final class SunShadows {
     }
 
     /// Renders whatever cascades need it and returns the uniforms for this frame.
-    func update(cmd: MTLCommandBuffer, cameraPosition cam: SIMD3<Double>, groundHeight: Double, sun: SIMD3<Double>,
+    func update(cmd: MTLCommandBuffer, cameraPosition cam: SIMD3<Double>, cameraForward: SIMD3<Double>, groundHeight: Double,
+                sun: SIMD3<Double>,
                 planetRadius: Double, terrain: TerrainStreamer,
                 lander: (SIMD3<Double>, [(SimpleMesh, simd_float4x4)])?) -> ShadowFrame {
         let extents = halfExtents(altitude: cam.y - groundHeight)
@@ -201,12 +207,19 @@ final class SunShadows {
         }
         // The contact map follows the camera closely, but never ahead of a cascade that is stale
         contact.framesSince += 1
-        let contactExtent = contactEnabled && sun.y > 0.01 ? contactHalfExtent(altitude: cam.y - groundHeight) : nil
+        contactLevel = contactEnabled && sun.y > 0.01 ? contactMapLevel(altitude: cam.y - groundHeight, current: contactLevel) : nil
+        let contactExtent = contactLevel.map(contactHalfExtent(level:))
         if contactExtent == nil { contact.rendered = false }
         var renderContact = false
+        // Centred ahead of the eye: the ground behind the camera needs no fine shadows
+        var contactFocus = focus
+        if let h = contactExtent {
+            contactFocus.x += cameraForward.x * contactLead * h
+            contactFocus.z += cameraForward.z * contactLead * h
+        }
         if chosen == nil, let h = contactExtent {
             let c = contact
-            let moved = simd_length(SIMD2(focus.x - c.center.x, focus.z - c.center.z))
+            let moved = simd_length(SIMD2(contactFocus.x - c.center.x, contactFocus.z - c.center.z))
             renderContact = !c.rendered || abs(c.halfExtent - h) > 1e-6 || moved > 0.25 * c.halfExtent
                 || simd_length(c.sun - sun) > 0.003
                 || (c.revision != terrain.revision && c.framesSince >= refreshFrames[0])
@@ -305,29 +318,39 @@ final class SunShadows {
             let sinEl = max(sun.y, 0.05)
             let cosEl = (1 - sinEl * sinEl).squareRoot()
             let depthRange = 8 + h + h * min(cosEl / sinEl, 6)
-            contact.center = focus
+            // Seen from the sun the ground is foreshortened by sin(elevation): the map only needs
+            // that much height (plus room for ground that slopes towards the sun), which makes its
+            // texels that much finer along the sun's bearing.
+            let hv = h * min(1, sinEl + contactSlopeAllowance * cosEl)
+            // Recentre in whole texels, so shadow edges do not crawl when the map moves
+            let texel = 2 * h / Double(contactMapSize), texelV = 2 * hv / Double(contactMapSize)
+            let upHint: SIMD3<Double> = sun.y > 0.99 ? [1, 0, 0] : [0, 1, 0]
+            let r = simd_normalize(simd_cross(-sun, upHint)), u = simd_cross(r, -sun)
+            let dr = simd_dot(r, contactFocus), du = simd_dot(u, contactFocus)
+            contact.center = contactFocus - r * (dr - (dr / texel).rounded() * texel) - u * (du - (du / texelV).rounded() * texelV)
             contact.halfExtent = h
+            contact.halfExtentV = hv
             contact.revision = terrain.revision
             contact.framesSince = 0
             contact.sun = sun
             contact.depthRange = depthRange
             contactPebbleRevision = pebbles?.shadowRevision ?? -1
             contactRockRevision = heroRocks?.revision ?? -1
-            let centerRel = focus - cam
-            let m = matrices(centerRel: centerRel, sun: sun, halfExtent: h, depthRange: depthRange)
+            let centerRel = contact.center - cam
+            let m = matrices(centerRel: centerRel, sun: sun, halfExtent: h, halfExtentV: hv, depthRange: depthRange)
             var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0])
             // Only chunks in the strip of ground between the map and the sun can cast into it
             let flat = SIMD2(sun.x, sun.z)
             let along = simd_length(flat) > 1e-6 ? simd_normalize(flat) : SIMD2<Double>(1, 0)
             let across = SIMD2(-along.y, along.x)
             let half = 0.71 * max(cw, cd)
-            encodePass(cmd: cmd, target: contactMap) { enc in
+            encodePass(cmd: cmd, target: contactMap, slopeScale: contactSlopeBias, clamp: contactBiasClamp) { enc in
                 enc.setDepthClipMode(.clamp)
                 enc.setVertexBytes(&pass, length: MemoryLayout<ShadowPassUniforms>.stride, index: 2)
                 drawPebbles(enc)
                 let hero = rockLibrary != nil ? heroRocks : nil
                 drawChunks(enc, rocks: true, skipRocks: hero?.chunks ?? []) { center in
-                    let d = SIMD2(center.x - focus.x, center.z - focus.z)
+                    let d = SIMD2(center.x - contactFocus.x, center.z - contactFocus.z)
                     let s = simd_dot(d, along)
                     return abs(simd_dot(d, across)) <= h + half && s >= -(h / sinEl + half) && s <= contactCasterReach + half
                 }
@@ -382,16 +405,17 @@ final class SunShadows {
         if contact.rendered, sun.y > 0.01 {
             let centerRel = contact.center - cam
             contactTexture = matrices(centerRel: centerRel, sun: contact.sun, halfExtent: contact.halfExtent,
-                                      depthRange: contact.depthRange).texture
+                                      halfExtentV: contact.halfExtentV, depthRange: contact.depthRange).texture
             contactWarp = [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 1]
             contactTexel = Float(2 * contact.halfExtent / Double(contactMapSize))
         }
         return ShadowFrame(m0: mats[0], m1: mats[1], m2: mats[2], m3: movingTexture, m4: contactTexture,
                            w0: warps[0], w1: warps[1], w2: warps[2], w3: [0, 0, 0, movingActive ? 1 : 0], w4: contactWarp,
-                           texel: texels, contact: [contactTexel, 0, 0, 0])
+                           texel: texels, contact: [contactTexel, contactFilterSpread, contactNormalOffset, 0])
     }
 
-    private func encodePass(cmd: MTLCommandBuffer, target: MTLTexture, _ body: (MTLRenderCommandEncoder) -> Void) {
+    private func encodePass(cmd: MTLCommandBuffer, target: MTLTexture, slopeScale: Float = 1.5, clamp: Float = 0.002,
+                            _ body: (MTLRenderCommandEncoder) -> Void) {
         let pass = MTLRenderPassDescriptor()
         pass.depthAttachment.texture = target
         pass.depthAttachment.loadAction = .clear
@@ -401,7 +425,7 @@ final class SunShadows {
         enc.setRenderPipelineState(pipeline)
         enc.setDepthStencilState(depthState)
         enc.setCullMode(.none)
-        enc.setDepthBias(0, slopeScale: 1.5, clamp: 0.002)
+        enc.setDepthBias(0, slopeScale: slopeScale, clamp: clamp)
         body(enc)
         enc.endEncoding()
     }

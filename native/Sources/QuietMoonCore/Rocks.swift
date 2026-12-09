@@ -292,14 +292,22 @@ public final class RockPlacer: @unchecked Sendable {
     }
 }
 
-// MARK: Contact occlusion
+// MARK: Contact shading
 
-/// The sphere whose cap above the soil has a boulder's footprint radius and exposed height,
-/// as (sphere radius, depth of its centre below the soil). The renderer darkens the ground
-/// around boulders with the occlusion of that sphere; a flat slab gets a shallow cap.
-/// The height is kept between 0.3 and 1 footprint radii (a hemisphere at most).
-public func rockContactCap(footprintRadius a: Double, exposedHeight: Double) -> (radius: Double, depth: Double) {
-    let h = min(max(exposedHeight, 0.3 * a), a)
-    let radius = (a * a + h * h) / (2 * h)
-    return (radius, radius - h)
+/// Which level of the contact shadow map suits an eye this high above the ground: level 0 up
+/// to half a metre, one more for every doubling after that, nil above 4 m (from there the near
+/// sun cascade is as sharp as the stones are on screen). The map's reach doubles with the level,
+/// so its texels stay about a pixel wide on the nearest ground in view. The level in use is
+/// kept until the eye is 15 % outside its band, so a camera bobbing at a boundary does not
+/// flip between two maps.
+public func contactMapLevel(altitude: Double, current: Int?) -> Int? {
+    let base = 0.5, top = 3
+    let a = max(altitude, 0)
+    if let level = current, level >= 0, level <= top {
+        let upper = base * pow(2, Double(level))
+        let lower = level == 0 ? 0 : upper / 2
+        if a >= lower * 0.85 && a <= upper * 1.15 { return level }
+    }
+    let level = a <= base ? 0 : Int(ceil(log2(a / base)))
+    return level <= top ? level : nil
 }
