@@ -106,10 +106,10 @@ struct MirrorRig {
                     let along = simd_normalize(tangent)
                     let across = simd_cross(front, along)
                     let q = simd_quatd(simd_double3x3(columns: (along, across, front)))
-                    let width = 0.07 + rng.next() * 0.03
-                    pieces.append(PropInstance(.box, at: centre + right * u + up * v + front * 0.022, orientation: q,
-                                               scale: [segment * 1.15, width, 0.003],
-                                               color: Self.foil * Float(1.22 + rng.next() * 0.1)))
+                    let width = 0.035 + rng.next() * 0.02
+                    pieces.append(PropInstance(.box, at: centre + right * u + up * v + front * 0.012, orientation: q,
+                                               scale: [segment * 1.15, width, 0.001],
+                                               color: Self.foil * Float(1.06 + rng.next() * 0.06), castsShadow: false))
                 }
             }
         }
@@ -143,17 +143,17 @@ struct MirrorRig {
         let cairn = site.cairn
         var height = 0.0
         for layer in 0..<7 {
-            let width = 0.75 - Double(layer) * 0.08
-            let count = max(1, 4 - layer / 2)
+            let width = 0.7 - Double(layer) * 0.07
+            let count = max(1, 3 - layer / 3)
             for k in 0..<count {
                 let angle = Double(k) / Double(count) * 2 * .pi + Double(layer) * 0.7
-                let r = count == 1 ? 0 : width * 0.3
+                let r = count == 1 ? 0 : width * 0.22
                 let p = SIMD3(cairn.x + cos(angle) * r, cairn.y + height, cairn.z + sin(angle) * r)
                 cairnPieces.append(PropInstance(.rock(layer * 4 + k), at: p,
                                                 orientation: simd_quatd(angle: rng.next() * 6, axis: [0, 1, 0]),
-                                                scale: [width * 0.55, 0.15, width * 0.45], onSoil: layer == 0))
+                                                scale: [width * 0.42, 0.2, width * 0.38], onSoil: layer == 0))
             }
-            height += 0.12
+            height += 0.15
         }
         // Bootprints: one line west, none coming back, and trodden ground in front of the mirror
         for printStep in site.bootprints(count: 110, sampler: sampler) {
