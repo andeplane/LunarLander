@@ -28,3 +28,14 @@ targets:
         INFOPLIST_KEY_GCSupportsControllerUserInteraction: YES
         CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "5.0"
+schemes:
+  # The SwiftPM library product is also called QuietMoonVision, so a scheme of
+  # that name is ambiguous; build the app with -scheme QuietMoonVisionApp.
+  QuietMoonVisionApp:
+    build:
+      targets:
+        QuietMoonVision: all
+    run:
+      config: Debug
+    archive:
+      config: Release

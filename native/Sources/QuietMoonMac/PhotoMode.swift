@@ -89,6 +89,8 @@ extension GameController {
     /// P while playing, or the pause screen's button. The simulation stops because
     /// `front.blocksGame` is true on every screen but `.playing`.
     func enterPhotoMode() {
+        // The orbital descent draws its own scene in orbit coordinates: no free surface camera there
+        guard !orbiting else { return }
         let origin: PhotoSession<PhotoMode.Saved>.Origin
         switch front.screen {
         case .playing where !front.intro: origin = .playing
@@ -303,6 +305,10 @@ extension GameController {
         d.storageMode = .shared
         guard let target = renderer.device.makeTexture(descriptor: d) else { return nil }
         let ground = sampler.height(scene.camera.position.x, scene.camera.position.z)
+        // Photos render every pixel themselves, whatever the window's render scale
+        let scale = renderer.renderScale
+        renderer.renderScale = 1
+        defer { renderer.renderScale = scale }
         guard let cmd = renderer.render(scene: scene, target: target, groundHeight: ground) else { return nil }
         cmd.waitUntilCompleted()
         return target

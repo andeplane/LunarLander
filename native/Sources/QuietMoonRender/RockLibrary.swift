@@ -92,6 +92,7 @@ final class RockLibrary {
 /// GPU layout of one rock instance (matches RockInstance in the shaders).
 struct RockInstanceGPU {
     var model: simd_float4x4
+    /// rgb tint; w = how deep the rock sits in the soil, in prototype y units.
     var color: SIMD4<Float>
 }
 
