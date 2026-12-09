@@ -120,6 +120,8 @@ final class TrailTests: XCTestCase {
         let phase = TrailPhase(route: Self.route) { Self.sampler.height($0, $1) }
         XCTAssertTrue(phase.isActive("strip"))
         XCTAssertEqual(phase.progress.tanks, 78)
+        XCTAssertEqual(phase.openClue?.id, "intro")
+        phase.dismissClue()
         let start = phase.route.points[0]
         let rover = TrailRover(position: SIMD3(start.x, 0, start.y))
         let events = phase.step(dt: 1.0 / 60, rover: rover, input: TrailInput(interact: true))

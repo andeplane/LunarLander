@@ -120,6 +120,7 @@ public final class TrailPhase {
         if self.progress.objectives.isEmpty {
             self.progress.objectives = Self.initialObjectives
             captions = TrailStory.opening
+            openClue = TrailStory.intro
         }
     }
 
@@ -135,6 +136,71 @@ public final class TrailPhase {
         .init(id: "cable", title: "Follow the straight line in the dust", state: .pending),
         .init(id: "well", title: "Follow the cable to where it goes", state: .pending),
     ]
+
+    // MARK: Checkpoints
+
+    /// Places the phase can be restarted from (and headless runs can jump to).
+    public enum Checkpoint: String, CaseIterable, Sendable {
+        case start, stripped, depotTwo, depotOne, base, shelter
+    }
+
+    /// Progress as it stands on reaching `checkpoint` by the book, and where the buggy waits.
+    public static func progress(at checkpoint: Checkpoint, route: TrailRoute) -> (progress: TrailProgress, spawn: SIMD2<Double>, bearing: Double) {
+        var p = TrailProgress()
+        p.objectives = initialObjectives
+        func done(_ ids: [String]) { for id in ids { if let i = p.objectives.firstIndex(where: { $0.id == id }) { p.objectives[i].state = .done } } }
+        func active(_ ids: [String]) { for id in ids { if let i = p.objectives.firstIndex(where: { $0.id == id }) { p.objectives[i].state = .active } } }
+        let base = TrailBase(gnomon: route.site(.gnomon).position)
+        var spawn = route.points[0]
+        var bearing = 90.0
+        let order = Checkpoint.allCases
+        let reached = order.firstIndex(of: checkpoint)!
+        func passed(_ c: Checkpoint) -> Bool { reached >= order.firstIndex(of: c)! }
+        if passed(.stripped) {
+            p.tanks = 84
+            p.flags.formUnion(["stripped", "earthSet"])
+            p.hours = 20.75
+            done(["strip"])
+            active(["depotTwo"])
+            p.passesHeard = [22]
+            spawn = route.point(at: 120)
+        }
+        if passed(.depotTwo) {
+            p.flags.formUnion(["depotTwo", "heard.depotTwo", "bivvy"])
+            done(["depotTwo"])
+            active(["rest", "depotOne"])
+            p.hours = 23.2
+            p.passesHeard.formUnion([23, 24])
+            p.supplies = TrailSupplies(spareBottles: 9, bottleHoursLeft: 4.8, battery: 72)
+            spawn = route.site(.depotTwo).position + SIMD2(0, 6)
+        }
+        if passed(.depotOne) {
+            p.flags.formUnion(["depotOne", "heard.depotOne", "silence"])
+            done(["rest", "depotOne"])
+            active(["stakes", "petrel"])
+            p.hours = 37.2
+            p.passesHeard.formUnion(Set(22...29))
+            p.notes = [TrailStory.depotOne.note!]
+            p.supplies = TrailSupplies(spareBottles: 8, bottleHoursLeft: 4.2, battery: 68)
+            spawn = route.site(.depotOne).position + SIMD2(0, -8)
+        }
+        if passed(.base) {
+            p.flags.formUnion(["spires", "arrived"])
+            p.hours = 39.8
+            p.supplies = TrailSupplies(spareBottles: 8, bottleHoursLeft: 1.6, battery: 41)
+            spawn = route.points.last ?? spawn
+        }
+        if passed(.shelter) {
+            done(["stakes", "petrel"])
+            active(["shelter"])
+            p.hours = 50
+            p.notes += [TrailStory.stakes.note!, TrailStory.petrel.note!]
+            p.supplies = TrailSupplies(spareBottles: 7, bottleHoursLeft: 5, battery: 47)
+            spawn = base.shelter + SIMD2(-30, 25)
+            bearing = 45
+        }
+        return (p, spawn, bearing)
+    }
 
     // MARK: Reading the state
 
@@ -193,7 +259,7 @@ public final class TrailPhase {
         let p = rover.ground
 
         // Captions run in real time
-        if !captions.isEmpty {
+        if !captions.isEmpty && openClue == nil {
             captionTime += dt
             if captionTime >= captions[0].readingSeconds {
                 captions.removeFirst()

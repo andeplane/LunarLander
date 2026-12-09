@@ -11,6 +11,10 @@
 //   --snapshot-dir DIR  where snapshots go (default /tmp)
 //   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
 //   --quit-after S      with --offscreen: quit after S seconds
+//   --trail [CHECKPOINT] The Long Quiet phase 2, the trail by buggy (start, stripped, depotTwo,
+//                       depotOne, base, shelter); with --autoplay the trail autopilot plays it
+//   --trail-shots       with --offscreen and --trail: snapshots as each clue card opens and closes
+//   --prop-demo         story props beside the pad, from a fixed camera (renderer check)
 //   --settle            with --snapshot: each snapshot also waits until the terrain and surface map
 //                       have finished loading for its view (later snapshots and the quit wait with it)
 //   --hud-snapshot      with --offscreen: draw the SwiftUI HUD, lander screens and menus into the
@@ -133,6 +137,11 @@ struct LaunchOptions {
     var poses: [CameraPose] = []
     /// --prop-demo: story props beside the pad, seen from a fixed camera (PropDemo.swift).
     var propDemo = false
+    /// --trail [CHECKPOINT]: The Long Quiet phase 2, the trail by buggy, from start, stripped, depotTwo,
+    /// depotOne, base or shelter (TrailPhase.Checkpoint). With --autoplay the autopilot plays it.
+    var trail: TrailPhase.Checkpoint?
+    /// --trail-shots: headless snapshots when each clue card opens and after it closes.
+    var trailShots = false
     var explore = false
     var drive = false
     var driveAtRock: RockAim?
@@ -166,6 +175,15 @@ struct LaunchOptions {
             case "--explore": o.explore = true
             case "--drive": o.drive = true
             case "--prop-demo": o.propDemo = true
+            case "--trail":
+                o.drive = true
+                if let next = args[safe: i + 1], let checkpoint = TrailPhase.Checkpoint(rawValue: next) {
+                    o.trail = checkpoint
+                    i += 1
+                } else {
+                    o.trail = .start
+                }
+            case "--trail-shots": o.trailShots = true
             case "--drive-at-rock":
                 o.drive = true
                 let next = args[safe: i + 1].flatMap { $0.hasPrefix("--") ? nil : $0 }
@@ -345,6 +363,8 @@ struct QuietMoonApp: App {
                             .allowsHitTesting(false)
                         LanderScreensView(hud: controller.hud, model: controller.landerScreens)
                         HelpOverlay(model: controller.front)
+                            .allowsHitTesting(false)
+                        TrailHUDView(model: controller.trailHUD)
                             .allowsHitTesting(false)
                         OrbitHUDView(model: controller.orbitHUD, front: controller.front)
                         FrontEndView(model: controller.front)

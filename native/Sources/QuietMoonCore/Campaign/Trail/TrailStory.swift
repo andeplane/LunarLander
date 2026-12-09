@@ -40,6 +40,14 @@ public struct TrailClue: Codable, Sendable, Equatable {
 public enum TrailStory {
     // MARK: Stripping the ship (chapter 4)
 
+    /// The title card the phase opens on.
+    public static let intro = TrailClue(
+        id: "intro", title: "The trail", slug: "EXT. EAST FACE OF THE PORCH — THE BUGGY — L+20 H",
+        body: ["Eighty kilometres east, past where Earth or Flight can ever reach me, the crew's lander still stands at their base.",
+               "The Petrel landed with propellant to spare, the same pair my Plover burns, behind the same standard fitting.",
+               "Strip the ship. Follow the ruts. Find the depots by their pingers. Teo can only talk when his orbit passes overhead, and after L+34 not at all."],
+        found: nil, image: "LongQuiet/ch04_a.jpg", note: nil)
+
     public static let opening: [TrailLine] = [
         .init(.kaia, "Seventy-eight. A climb to Heron costs a hundred."),
         .init(.kaia, "The Petrel landed with propellant to spare, eighty kilometres east. The crew's ruts go there."),
@@ -97,7 +105,7 @@ public enum TrailStory {
                "Beside them, a third place: the soil had kept the shape of a bottle, with the marks of gloved fingers where it was lifted out.",
                "A pace away, a second trench: two more bottles with hand-cut washers. One breathed empty, one in the green. I left the good bottle where she had put it."],
         found: "NEW SEALS, SUN 4. CUT FROM GLOVE PALMS. TEST EVERY BOTTLE BEFORE YOU TRUST IT. HELD SO FAR: 6 OF 6. — A.N.",
-        image: "lq-ch04_b.jpg", note: nil)
+        image: "LongQuiet/ch04_b.jpg", note: nil)
 
     public static let restPrompt: [TrailLine] = [
         .init(.kaia, "Seven hours in the suit. The bivvy, then."),
@@ -161,7 +169,7 @@ public enum TrailStory {
                "Two of the three bottles at Depot Two had leaked to nothing. One good bottle, two men, twenty-six kilometres to the next cache.",
                "Sami was the medic. He had the sum finished first. It came out at one. So he told Jonah his own gauge read high."],
         found: "SAMI OKSANEN. SUN 2.\n\nHE SAID HIS GAUGE READ HIGH. IT DIDN'T. HE DID THE SUMS BEFORE I DID. I LET HIM BE QUIET ABOUT IT. I WON'T DO THAT AGAIN.",
-        image: "lq-ch05_a.jpg", note: "Sami. Cairn at Depot One, Sun 2. Gave Jonah the good bottle.")
+        image: "LongQuiet/ch05_a.jpg", note: "Sami. Cairn at Depot One, Sun 2. Gave Jonah the good bottle.")
 
     public static let spires: [TrailLine] = [
         .init(.kaia, "Two sparks on the horizon dead ahead. Sixty metres of rock clears this horizon at seventeen kilometres."),
@@ -197,7 +205,7 @@ public enum TrailStory {
         body: ["The rack of transfer packs on the flank of the descent stage: ten cradles, ten straps hanging open, and no packs.",
                "Every drain valve stood open. On the end of every line a cap, screwed home, and lock wire cut short and folded flat so it would not snag a glove.",
                "I rapped each tank. They hummed against my palm like struck bells. A leaking tank does not open its own valves. Somebody had taken it."],
-        found: nil, image: "lq-ch06_b.jpg", note: "Petrel tanks drained and capped. Rack empty.")
+        found: nil, image: "LongQuiet/ch06_b.jpg", note: "Petrel tanks drained and capped. Rack empty.")
 
     public static let toShelter: [TrailLine] = [
         .init(.kaia, "Sixty hours of air and a choice of where to breathe it. I had left the shelter until last, and I had been calling that priorities."),
@@ -213,14 +221,14 @@ public enum TrailStory {
                "Q9: Heron relayed storm warning 13:31. All to the Well. The rest of the book was blank.",
                "Through the port: the spires dead centre, the kettle framed in the notch, and a line in the dust that was too straight."],
         found: "Q2. … We hold the Quiet.",
-        image: "lq-ch07_a.jpg", note: "Log, Q2: \"We hold the Quiet.\"")
+        image: "LongQuiet/ch07_a.jpg", note: "Log, Q2: \"We hold the Quiet.\"")
 
     public static let kettle = TrailClue(
         id: "kettle", title: "The kettle", slug: "EXT. THE KETTLE — THE ORANGE DIG",
         body: ["A frame my own height, a dish of mirror segments, a pot at its focus. Shovel orange glass in, the Sun cooks it, out comes oxygen.",
                "Beside it a trench thirty metres long, cut with hand shovels. Four hundred days of air, out of the ground, a shovelful at a time.",
                "There were no stacked stones anywhere. She had died here, at her machine. She was not buried here."],
-        found: "A.N. SUN 9.", image: "lq-ch07_b.jpg", note: "Amara. Kettle, Sun 9.")
+        found: "A.N. SUN 9.", image: "LongQuiet/ch07_b.jpg", note: "Amara. Kettle, Sun 9.")
 
     public static let cablePlate = TrailClue(
         id: "cablePlate", title: "The cable", slug: "EXT. THE CABLE LINE — THE JUNCTION PLATE",
