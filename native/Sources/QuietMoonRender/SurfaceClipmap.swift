@@ -115,6 +115,8 @@ public final class SurfaceClipmap {
             let terrain = self.terrain, config = self.config, variety = self.variety, generation = self.generation
             let device = self.device
             queue.async { [weak self] in
+                // A discarded clipmap (a menu preview's renderer) skips the levels still queued
+                if self == nil { return }
                 let map = generateSurfaceMapLevel(terrain: terrain, map: config, variety: variety, level: index,
                                                   minX: origin.x, minZ: origin.z)
                 let texture = SurfaceClipmap.upload(map, device: device)

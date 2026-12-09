@@ -20,6 +20,10 @@ struct SurfaceSample {
 #define SURFACE_MAP_ARGS constant SurfaceMapUniforms& su [[buffer(12)]], texture2d<float> sfm0 [[texture(20)]], texture2d<float> sfm1 [[texture(21)]], texture2d<float> sfm2 [[texture(22)]], texture2d<float> sfm3 [[texture(23)]], texture2d<float> sfm4 [[texture(24)]]
 #define SURFACE_MAP_PASS su, sfm0, sfm1, sfm2, sfm3, sfm4
 
+// Clamped, not repeating: a level covers one window of the ground, and wide mip or anisotropic
+// footprints near its border must not pull in texels from the opposite side, kilometres away
+constexpr sampler surfaceMapSampler(filter::linear, mip_filter::linear, address::clamp_to_edge, max_anisotropy(16));
+
 /// Finest level that covers `rel` (camera-relative ground xz), cross-faded into the next
 /// one near its border. `dx`, `dy` are the screen derivatives of `rel` (mip selection).
 static SurfaceSample surfaceMapSample(constant SurfaceMapUniforms& su, texture2d<float> m0, texture2d<float> m1,

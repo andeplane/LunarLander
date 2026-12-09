@@ -164,12 +164,13 @@ struct EjectaPattern {
 /// 0...1 brightness of a crater's ejecta from its freshness (and size: see `largeBonus`).
 public func ejectaYouth(freshness: Double, radius: Double = 0, variety: SurfaceVariety = .default) -> Double {
     let bonus = radius > 50 ? variety.largeBonus * smoothstep01(log2(radius / 50) / 4) : 0
-    return smoothstep01((freshness - (variety.youngStart - bonus)) / (variety.youngFull - variety.youngStart))
+    return smoothstep01((freshness - (variety.youngStart - bonus)) / max(variety.youngFull - variety.youngStart, 1e-6))
 }
 
 /// Largest EjectaPattern.reach over all craters, in crater radii.
 func maxEjectaReachFactor(_ variety: SurfaceVariety) -> Double {
-    max(variety.rayLength + 1, (1 + maxHarmonicReach) * (1 + 1.2 * haloReachFactor * variety.haloExtent))
+    // Rays run up to max(rayLength, 6) radii: the short ones are 3-6 radii whatever rayLength is
+    max(max(variety.rayLength, 6) + 1, (1 + maxHarmonicReach) * (1 + 1.2 * haloReachFactor * variety.haloExtent))
 }
 
 private let maxHarmonicReach = 0.137
