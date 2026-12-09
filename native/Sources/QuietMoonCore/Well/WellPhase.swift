@@ -95,6 +95,8 @@ public struct WellInput: Sendable, Equatable {
     public var winchSlower = false
     public var lampToggle = false
     public var rest = false
+    /// Change to a fresh bottle (at the buggy).
+    public var changeBottle = false
     public var skipCaption = false
     public init() {}
 }
@@ -336,6 +338,9 @@ public struct WellPhase: Sendable, Equatable {
             rate = walk(dt: dt, input: input, level: level, terrain: terrain)
             if input.interact, let action = availableAction(terrain: terrain) { begin(action, terrain: terrain, events: &events) }
             if input.rest, level == .rim, canRest { mode = .resting(hours: 3, elapsed: 0) }
+            if input.changeBottle, canChangeBottle {
+                begin(WellAction(task: .changeBottle, prompt: "Changing bottles"), terrain: terrain, events: &events)
+            }
         case .rope:
             rate = rope(dt: dt, input: input, terrain: terrain, events: &events)
         case .knot(let step, let up, var busy):
@@ -395,7 +400,9 @@ public struct WellPhase: Sendable, Equatable {
         // against the sky) or from the rim
         let nearHoist = level == .floor ? simd_distance(position, site.hoistFoot) < 9
             : simd_length(SIMD2(position.x, position.z) - SIMD2(site.lipPoint.x, site.lipPoint.z)) < 16
-        let run = input.haul && nearHoist && !onRope
+        var walking = false
+        if case .walk = mode { walking = true }
+        let run = input.haul && nearHoist && walking
         var packStrikes: [(Int, Bool)] = []
         // Locals: the strike callback changes packs while the hoist itself is being stepped
         var stepped = hoist, struck = packs, charge = battery
@@ -422,10 +429,12 @@ public struct WellPhase: Sendable, Equatable {
         teoPasses(events: &events)
         updateObjectives(events: &events)
 
-        if bottle <= 0 {
+        if mode == .finished {
+            // Rolled west: nothing after this frame counts
+        } else if bottle <= 0 {
             mode = .failed("The bottle ran dry.")
             events.append(.failed("The bottle ran dry."))
-        } else if clock >= Self.deadline + 0.5, mode != .finished {
+        } else if clock >= Self.deadline + 0.5 {
             let why = "Too late. Eighty kilometres to the Porch at eleven an hour, and the window will not wait."
             mode = .failed(why)
             events.append(.failed(why))
@@ -558,6 +567,12 @@ public struct WellPhase: Sendable, Equatable {
         return simd_length(SIMD2(position.x, position.z) - buggyPosition) < 6 && !(hoist.speed > 0)
     }
 
+    /// A fresh bottle from the buggy's rack (its own key, so it never hides behind another action).
+    public var canChangeBottle: Bool {
+        guard case .walk(.rim) = mode, carriedPack == nil else { return false }
+        return near(buggyPosition, 4.5) && bottle < Self.bottleHours - 1 && spareBottles > 0
+    }
+
     /// Battery charge per story hour in the low Sun (panels square to it).
     public var chargeRate: Double {
         0.04 * max(sin(sunElevationDeg * .pi / 180), 0) / sin(14 * .pi / 180)
@@ -595,7 +610,7 @@ public struct WellPhase: Sendable, Equatable {
                 return WellAction(task: .clipIn, prompt: "Clip in and go over the edge")
             }
             if let p = carriedPack {
-                if near(trailerCenter, 3.2), trailerPacks < Self.trailerSlots {
+                if near(trailerCenter, 3.2), trailerPacks < Self.trailerSlots, !packs[p].cracked {
                     return WellAction(task: .loadTrailer, prompt: "Load the pack on the trailer", pack: p)
                 }
                 return WellAction(task: .setDown, prompt: "Set the pack down", pack: p)
@@ -606,9 +621,6 @@ public struct WellPhase: Sendable, Equatable {
             if near(buggyPosition, 4.5) {
                 if intactTrailerPacks >= 4, battery >= Self.rollBattery {
                     return WellAction(task: .roll, prompt: "Roll west with \(intactTrailerPacks) packs")
-                }
-                if bottle < Self.bottleHours - 1, spareBottles > 0 {
-                    return WellAction(task: .changeBottle, prompt: "Change bottles (\(spareBottles) spare)")
                 }
             }
             return nil
@@ -716,7 +728,7 @@ public struct WellPhase: Sendable, Equatable {
             }
             if packs[p].cracked { say([WellCaption(.kaia, "This one is venting. It stays on the rim; it's worth nothing now.", 3.5)]) }
         case .loadTrailer:
-            if let p = action.pack, let slot = freeTrailerSlot() { packs[p].place = .trailer(slot) }
+            if let p = action.pack, !packs[p].cracked, let slot = freeTrailerSlot() { packs[p].place = .trailer(slot) }
         case .changeBottle:
             spareBottles -= 1
             bottle = Self.bottleHours
@@ -832,7 +844,13 @@ public struct WellPhase: Sendable, Equatable {
         guard let index = Self.teoPasses.firstIndex(where: { clock >= $0 && clock < $0 + Self.passHours }),
               index != lastPass else { return }
         // Only the buggy's long-range set reaches Heron; underground the pass is missed
-        guard case .walk(.rim) = mode, near(buggyPosition, 30) else { return }
+        // At the buggy's radio: on the rim, or asleep in the bivvy beside it
+        var atRadio = false
+        switch mode {
+        case .walk(.rim), .resting: atRadio = near(buggyPosition, 30)
+        default: break
+        }
+        guard atRadio else { return }
         lastPass = index
         if seen.contains("packs"), !teoHeardFloor {
             teoHeardFloor = true

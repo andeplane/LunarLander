@@ -111,8 +111,10 @@ public struct WellHoist: Sendable, Equatable {
         let lifted = clips.filter(\.lifted).count
         if speed > 0 {
             let used = Self.batteryPerPackMetre * Double(max(lifted, 1)) * speed * dt
+            let had = battery
             battery = max(0, battery - used)
-            if battery == 0 { events.append(.batteryFlat) }
+            // Once, as the last of the charge goes (the wheel still runs down for a moment)
+            if had > 0, battery == 0 { events.append(.batteryFlat) }
         }
         reeled += speed * dt
         let top = lift - 0.8

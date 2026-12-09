@@ -20,14 +20,17 @@ static float wellOutline(float a) {
 }
 
 /// True over the void of the pit's mouth (world x/z).
-static bool wellInHole(constant FrameUniforms& f, float2 xz) {
-    if (f.hole.z <= 0.0) return false;
-    float2 d = xz - f.hole.xy;
+// hole: xy = the mouth's centre (in the same frame as xz), z = radius (0 = no Well)
+static bool wellInHoleAt(float4 hole, float2 xz) {
+    if (hole.z <= 0.0) return false;
+    float2 d = xz - hole.xy;
     float r2 = dot(d, d);
-    float outer = f.hole.z * 1.1;
+    float outer = hole.z * 1.1;
     if (r2 > outer * outer) return false;
-    return sqrt(r2) < f.hole.z * wellOutline(atan2(d.y, d.x));
+    return sqrt(r2) < hole.z * wellOutline(atan2(d.y, d.x));
 }
+
+static bool wellInHole(constant FrameUniforms& f, float2 xz) { return wellInHoleAt(f.hole, xz); }
 """#
 
 /// The outline expression as wellHoleShaderSource must spell it, from WellSite.outlineTerms.

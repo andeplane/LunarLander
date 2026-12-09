@@ -90,7 +90,11 @@ public struct WellAutopilot: Sendable {
             return
         }
         if floorWork(p) {
-            if p.bottle < 6.5, p.spareBottles > 0 { act(.changeBottle, at: besideBuggy(p), "change bottle"); return }
+            if p.bottle < 6.5, p.spareBottles > 0 {
+                intent = "change bottle"
+                if p.canChangeBottle { i.changeBottle = press() } else { let b = besideBuggy(p); go(p, to: SIMD2(b.x, b.z), &i, dt: dt) }
+                return
+            }
             act(.clipIn, at: p.winch + SIMD3(1.6, 0, 0), "go down")
             if action?.task == .clipIn { ropeDown = true }
             return

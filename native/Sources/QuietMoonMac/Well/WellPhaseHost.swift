@@ -4,8 +4,8 @@
 // captions, objectives and gauges into the campaign HUD and builds the scene.
 //
 // Keys: W/A/S/D walk (W/S on the line), Shift runs, mouse or ←/→ looks, E does the thing the
-// prompt names, H runs the hoist's wheel, ↑/↓ change its speed, L the helmet lamp, Z sleeps at
-// the buggy, Tab skips a caption.
+// prompt names, H runs the hoist's wheel, ↑/↓ change its speed, L the helmet lamp, B changes
+// bottles and Z sleeps at the buggy, Tab skips a caption.
 
 import Foundation
 import QuietMoonCore
@@ -16,6 +16,11 @@ final class WellPhaseHost: CampaignPhaseHost {
     let id = CampaignPhaseID.well
 
     private static let lKey: UInt16 = 37
+    private static let bKey: UInt16 = 11
+    private static let startClockKey = "well.startClockMinutes"
+    private static let startSparesKey = "well.startSpares"
+    private static let startBatteryKey = "well.startBatteryPercent"
+
     /// Where the Well is when phase 2 has not left its place (a phase started on its own).
     static let defaultSearchPoint = SIMD2<Double>(3200, -1400)
 
@@ -51,11 +56,26 @@ final class WellPhaseHost: CampaignPhaseHost {
         } else {
             site = WellSite.find(near: Self.defaultSearchPoint, ground: ground)
         }
-        let battery = min(max(state.batteryPercent / 100, 0.05), 1)
-        // The bottles phase 2 left (the one on her back is fresh at the edge)
-        let spares = state.oxygenBottles > 0 ? max(state.oxygenBottles - 1, 0) : 4
-        let clock = max(state.clockHours, 66)
-        var p = WellPhase(site: site, clock: clock, spareBottles: spares, battery: battery, terrain: ground)
+        // What she arrives with. A restart from a checkpoint begins from these again and replays
+        // the phase to the checkpoint's stage (the saved state's clock and bottles are already spent).
+        let start: (clock: Double, spares: Int, battery: Double)
+        if let minutes = state.counts[Self.startClockKey], let spares = state.counts[Self.startSparesKey],
+           let percent = state.counts[Self.startBatteryKey] {
+            start = (Double(minutes) / 60, spares, Double(percent) / 100)
+        } else {
+            // Without phase 2 behind it (a phase started on its own) the book's numbers: the
+            // battery low after 80 km, four spare bottles
+            let trail = state.completed.contains(.trail)
+            start = (max(state.clockHours, 66),
+                     trail ? max(state.oxygenBottles - 1, 0) : 4,
+                     trail ? min(max(state.batteryPercent / 100, 0.05), 1) : 0.35)
+            director.update { s in
+                s.counts[Self.startClockKey] = Int((start.clock * 60).rounded())
+                s.counts[Self.startSparesKey] = start.spares
+                s.counts[Self.startBatteryKey] = Int((start.battery * 100).rounded())
+            }
+        }
+        var p = WellPhase(site: site, clock: start.clock, spareBottles: start.spares, battery: start.battery, terrain: ground)
         if let checkpoint, let stage = WellStage(rawValue: checkpoint), let resumed = stage.fastForward(p, terrain: ground) {
             p = resumed
         }
@@ -79,6 +99,7 @@ final class WellPhaseHost: CampaignPhaseHost {
         if pressed.contains(Key.down) { pending.winchSlower = true }
         if pressed.contains(Self.lKey) { pending.lampToggle = true }
         if pressed.contains(Key.z) { pending.rest = true }
+        if pressed.contains(Self.bKey) { pending.changeBottle = true }
         if pressed.contains(Key.tab) { pending.skipCaption = true }
         // Every other key stays out of the mode underneath (Escape is the front end's)
         return true
@@ -145,8 +166,10 @@ final class WellPhaseHost: CampaignPhaseHost {
         for e in events {
             switch e {
             case .checkpoint:
+                // Before the floor there is nothing to come back to: a restart is the phase's start
+                guard let stage = WellStage.reached(by: p) else { break }
                 save(p, director: director)
-                director.checkpoint(WellStage.reached(by: p)?.rawValue)
+                director.checkpoint(stage.rawValue)
             case .objective(let id):
                 print("WELL objective \(id.rawValue) clock=\(String(format: "%.2f", p.clock))")
                 fflush(stdout)
@@ -290,6 +313,7 @@ final class WellPhaseHost: CampaignPhaseHost {
             var parts: [String] = []
             if let a = p.availableAction(terrain: terrain) { parts.append("E  \(a.prompt)") }
             if p.haulAvailable { parts.append("H  run the wheel") }
+            if p.canChangeBottle { parts.append("B  change bottles (\(p.spareBottles) spare)") }
             if p.canRest, p.battery < 1 { parts.append("Z  sleep in the bivvy (3 h)") }
             return parts.isEmpty ? nil : parts.joined(separator: "    ")
         case .rope:

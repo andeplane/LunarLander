@@ -533,6 +533,7 @@ public final class Renderer {
         if surface { effects.update(scene: scene, terrain: terrain, sampler: terrainSampler, cmd: cmd) }
         propRenderer.update(surface ? scene.props : [])
         shadows.contactEnabled = contactShading
+        shadows.hole = scene.well.map { SIMD3($0.site.center.x, $0.site.center.y, WellSite.mouthRadius) }
         let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position,
                                          cameraForward: scene.camera.orientation.act(SIMD3<Double>(0, 0, -1)), groundHeight: groundHeight,
                                          sun: lighting.sunDirection, planetRadius: lighting.planetRadius,

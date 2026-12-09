@@ -146,12 +146,13 @@ final class WellHoistTests: XCTestCase {
         var hoist = WellHoist(lift: 96)
         hoist.rigged = true
         _ = hoist.clip(pack: 0)
-        var battery = 0.01, flat = false
+        var battery = 0.01, flat = 0
         for _ in 0..<6000 {
             let events = hoist.step(dt: 0.02, run: true, battery: &battery, pulleyAboveRim: 2.3) { _ in false }
-            if events.contains(.batteryFlat) { flat = true }
+            flat += events.filter { $0 == .batteryFlat }.count
         }
-        XCTAssertTrue(flat)
+        // Said once, not every frame while the wheel runs down
+        XCTAssertEqual(flat, 1)
         XCTAssertFalse(hoist.arrived)
         XCTAssertEqual(hoist.speed, 0, accuracy: 1e-9)
     }

@@ -88,6 +88,6 @@ Hands over to phase 4: `counts["fuelPacks"]` (intact 40 kg packs on the trailer)
 they would give.
 
 Keys: W/A/S/D (W/S on the line), Shift runs, mouse or ←/→ looks, E does what the prompt says,
-H runs the wheel, ↑/↓ its speed, L the lamp, Z sleeps at the buggy. Headless, the whole phase
+H runs the wheel, ↑/↓ its speed, L the lamp, B changes bottles and Z sleeps at the buggy. Headless, the whole phase
 plays with `--campaign --campaign-phase 3 --autoplay --warp 20` (the autopilot steps 20 times a
 frame); `--campaign-at floor|hoist|loaded` starts later.
