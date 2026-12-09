@@ -100,7 +100,7 @@ final class HomePhase: CampaignPhaseHost {
             return CampaignCard(style: .title, kicker: id.kicker, title: "GETTING HOME",
                                 slug: HomeClock.statusLine(hours: HomeClock.leaveWell, tanks: tanks),
                                 paragraphs: ["The Sun is a degree off the ground and the dark is coming west faster than a person can walk.",
-                                             "Eighty kilometres to the Porch. Six transfer packs on the trailer, forty kilograms each, four points of CLIMB in every one. Heron's window is at L+108."],
+                                             "Eighty kilometres to the Porch. \(GettingHomeScript.spoken(Self.packsFromTheWell(state)).capitalizedFirst) transfer packs on the trailer, forty kilograms each, four points of CLIMB in every one. Heron's window is at L+108."],
                                 button: "DRIVE")
         }
     }
@@ -124,7 +124,7 @@ final class HomePhase: CampaignPhaseHost {
         packsPumped = director.state.counts["homePacksPumped"] ?? 0
         signalled = director.state.has("homeSignalled")
         walkedWest = director.state.has("homeWalkedWest")
-        if packsKept >= HomeClock.packsLoaded {
+        if ordinaryRoad {
             director.objectives.setTitle(GettingHomeScript.Step.launch.rawValue, "Light on Teo's mark and climb to Heron's orbit")
         }
 
@@ -139,7 +139,12 @@ final class HomePhase: CampaignPhaseHost {
             startOnFoot(game: game)
             enterPorch(director: director, announce: false)
         default:
-            drive = DriveWest(tanksAtPorch: director.state.tanks)
+            drive = DriveWest(tanksAtPorch: director.state.tanks, loaded: Self.packsFromTheWell(director.state))
+            if drive.choiceMade {
+                // Three packs or fewer came out of the Well: nothing to drop at kilometre 30
+                director.objectives.setTitle(GettingHomeScript.Step.choose.rawValue, "Kilometre 30: nothing to drop")
+                director.objectives.complete(GettingHomeScript.Step.choose.rawValue, activateNext: false)
+            }
             director.setClock(hours: HomeClock.leaveWell)
             stage = .drive
             stageTime = 0
@@ -194,6 +199,14 @@ final class HomePhase: CampaignPhaseHost {
     }
 
     // MARK: Setup
+
+    /// Intact packs phase 3 put on the trailer (counts["fuelPacks"]; six in the story).
+    static func packsFromTheWell(_ state: CampaignState) -> Int {
+        max(0, min(HomeClock.packsLoaded, state.counts["fuelPacks"] ?? HomeClock.packsLoaded))
+    }
+
+    /// Kept more than three: a real climb on the pass after the window, and no time for the walk.
+    private var ordinaryRoad: Bool { packsKept > 3 }
 
     /// The tanks the drive starts from: the campaign's, if they make sense for the story here.
     static func startingTanks(_ state: CampaignState) -> Double {
@@ -310,7 +323,7 @@ final class HomePhase: CampaignPhaseHost {
 
     private func handle(_ event: DriveEvent, game: GameController, director: CampaignDirector) {
         let plan = drive.choiceMade ? drive.plan(keeping: drive.packs) : nil
-        for line in GettingHomeScript.drive(event, plan: plan) { director.say(line) }
+        for line in GettingHomeScript.drive(event, plan: plan, loaded: drive.loaded) { director.say(line) }
         switch event {
         case .choice:
             director.objectives.activate(GettingHomeScript.Step.choose.rawValue)
@@ -326,6 +339,7 @@ final class HomePhase: CampaignPhaseHost {
             director.update {
                 $0.counts["homePacks"] = drive.packs
                 $0.counts["homePacksPumped"] = 0
+                $0.counts["fuelPacks"] = drive.packs
             }
             packsKept = drive.packs
             packsPumped = 0
@@ -337,27 +351,28 @@ final class HomePhase: CampaignPhaseHost {
     }
 
     private func showChoice(game: GameController, director: CampaignDirector) {
-        let six = drive.plan(keeping: 6), three = drive.plan(keeping: 3)
+        let all = drive.loaded
+        let six = drive.plan(keeping: all), three = drive.plan(keeping: 3)
         let clock = CampaignState.clockText
         let card = CampaignCard(
-            style: .warning, kicker: "KILOMETRE 30 · " + clock(drive.hours), title: "SIX PACKS OR THREE",
+            style: .warning, kicker: "KILOMETRE 30 · " + clock(drive.hours), title: "\(GettingHomeScript.spoken(all).uppercased()) PACKS OR THREE",
             slug: HomeClock.statusLine(hours: drive.hours, tanks: drive.tanksAtPorch),
             paragraphs: [
-                String(format: "Keep six: eleven kilometres an hour. The Porch at %@, the last pack in at %@. CLIMB %.0f, a real climb, but not on the window. Heron's next pass is at L+110, and no time for anything but the pump.",
-                       clock(six.arrival), clock(six.fuelled), six.tanks),
-                String(format: "Drop three: twelve and a half. The Porch at %@, pumped by %@ for the window pass. CLIMB %.0f, one over Jonah's ninety-five: the low road. And an hour at the Porch.",
+                String(format: "Keep all %d: %.1f km/h. The Porch at %@, the last pack in at %@. CLIMB %.0f, a real climb, but not on the window. Heron's next pass is at L+110, and no time for anything but the pump.",
+                       all, HomeClock.buggySpeed(packs: all), clock(six.arrival), clock(six.fuelled), six.tanks),
+                String(format: "Drop to three: 12.5 km/h. The Porch at %@, pumped by %@ for the window pass. CLIMB %.0f, and Jonah's pencil says ninety-five: the low road. And an hour at the Porch.",
                        clock(three.arrival), clock(three.fuelled), three.tanks),
             ],
             figure: String(format: "%.0f", drive.tanksAtPorch), figureCaption: "CLIMB IN THE PLOVER NOW",
-            button: "DROP THREE", secondaryButton: "KEEP SIX", lockSeconds: 1.2)
+            button: "DROP TO THREE", secondaryButton: "KEEP ALL \(all)", lockSeconds: 1.2)
         game.campaign.showCard(card) { [weak self, weak director] primary in
             guard let self, let director else { return }
-            let keep = primary ? 3 : 6
+            let keep = primary ? 3 : all
             for event in self.drive.choose(keeping: keep) { self.handle(event, game: game, director: director) }
             director.objectives.complete(GettingHomeScript.Step.choose.rawValue, activateNext: false)
             director.objectives.setTitle(GettingHomeScript.Step.choose.rawValue,
-                                         keep == 6 ? "Kilometre 30: kept all six packs" : "Kilometre 30: dropped three packs")
-            if keep >= 6 {
+                                         keep > 3 ? "Kilometre 30: kept all \(keep) packs" : "Kilometre 30: dropped to three packs")
+            if keep > 3 {
                 director.objectives.setTitle(GettingHomeScript.Step.launch.rawValue, "Light on Teo's mark and climb to Heron's orbit")
             }
             director.update { $0.counts["homePacks"] = keep }
@@ -373,10 +388,10 @@ final class HomePhase: CampaignPhaseHost {
         pumping = false
         packProgress = 0
         signalling = false
-        if announce, packsKept >= HomeClock.packsLoaded {
+        if announce, ordinaryRoad {
             director.objectives.setDetail(GettingHomeScript.Step.walk.rawValue, "No time")
         }
-        if packsKept >= HomeClock.packsLoaded { director.objectives.fail(GettingHomeScript.Step.walk.rawValue) }
+        if ordinaryRoad { director.objectives.fail(GettingHomeScript.Step.walk.rawValue) }
     }
 
     private var walker: OnFootWalker? { game?.onFoot }
@@ -432,6 +447,7 @@ final class HomePhase: CampaignPhaseHost {
                     director.update {
                         $0.ploverPropellantKg += PloverSpec.packKg
                         $0.counts["homePacksPumped"] = packsPumped
+                        $0.counts["fuelPacks"] = max(0, packsKept - packsPumped)
                     }
                     director.say(GettingHomeScript.pumped(climb: director.state.tanks))
                     if allPumped {
@@ -469,7 +485,7 @@ final class HomePhase: CampaignPhaseHost {
         scene.props = porchProps(game: game, near: walker?.position ?? porch)
 
         // The walk west
-        if signalled, !walkedWest, packsKept < HomeClock.packsLoaded, let w = walker {
+        if signalled, !walkedWest, !ordinaryRoad, let w = walker {
             let d = simd_length(SIMD2(w.position.x - mother.x, w.position.z - mother.z))
             director.objectives.setProgress(GettingHomeScript.Step.walk.rawValue, "\(Int(d.rounded())) m")
             if d < 4 {
@@ -555,7 +571,7 @@ final class HomePhase: CampaignPhaseHost {
             signalled = true
             game.lowRoadHUD.data.signal = nil
             director.update { $0.set("homeSignalled") }
-            let lines = packsKept >= HomeClock.packsLoaded ? GettingHomeScript.signalledOrdinary : GettingHomeScript.signalled
+            let lines = ordinaryRoad ? GettingHomeScript.signalledOrdinary : GettingHomeScript.signalled
             for line in lines { director.say(line) }
             director.objectives.complete(GettingHomeScript.Step.signal.rawValue, activateNext: false)
             // After the pass the clock picks up a minute a second from where Heron set
@@ -584,11 +600,11 @@ final class HomePhase: CampaignPhaseHost {
     private func afterSignal(director: CampaignDirector) {
         if !allPumped {
             director.objectives.activate(GettingHomeScript.Step.pump.rawValue)
-        } else if packsKept < HomeClock.packsLoaded && !walkedWest {
+        } else if !ordinaryRoad && !walkedWest {
             director.objectives.activate(GettingHomeScript.Step.walk.rawValue)
             director.objectives.setDetail(GettingHomeScript.Step.walk.rawValue, "Optional · be back aboard by L+110")
         } else {
-            if packsKept >= HomeClock.packsLoaded { director.say(GettingHomeScript.noTimeForTheSlope) }
+            if ordinaryRoad { director.say(GettingHomeScript.noTimeForTheSlope) }
             director.objectives.activate(GettingHomeScript.Step.launch.rawValue)
         }
     }
@@ -654,7 +670,7 @@ final class HomePhase: CampaignPhaseHost {
         } else if !allPumped {
             if walk(to: porch + SIMD3(4.5, 0, 2), within: 1.2, lope: false) { pressE() }
             w.pitch = -0.1
-        } else if signalled && packsKept < HomeClock.packsLoaded && !walkedWest && !autoWalkBack {
+        } else if signalled && !ordinaryRoad && !walkedWest && !autoWalkBack {
             _ = walk(to: mother + SIMD3(2.5, 0, 0), within: 1.0, lope: true)
             w.pitch = -0.12
         } else if signalled {

@@ -21,7 +21,7 @@ public enum GettingHomeScript {
     public static func objectives() -> [Objective] {
         [
             Objective(id: Step.drive.rawValue, title: "Drive 80 km west along the lit ridges, ahead of the dark", state: .active),
-            Objective(id: Step.choose.rawValue, title: "Kilometre 30: keep six packs, or drop three"),
+            Objective(id: Step.choose.rawValue, title: "Kilometre 30: keep every pack, or drop to three"),
             Objective(id: Step.porch.rawValue, title: "Reach the Porch before the window"),
             Objective(id: Step.pump.rawValue, title: "Pump the packs into the Plover"),
             Objective(id: Step.signal.rawValue, title: "Your transmitter is gone. Signal Heron with three mirror flashes"),
@@ -33,36 +33,37 @@ public enum GettingHomeScript {
 
     // MARK: The drive west (chapter 13)
 
-    public static func drive(_ event: DriveEvent, plan: HomeClock.DrivePlan?) -> [StoryLine] {
+    /// `loaded`: packs on the trailer when she left the Well (six in the story).
+    public static func drive(_ event: DriveEvent, plan: HomeClock.DrivePlan?, loaded: Int = HomeClock.packsLoaded) -> [StoryLine] {
         switch event {
         case .heronPass(let orbit) where orbit == 64:
             return [StoryLine(.teo, "Sixty-four. Kaia. Where are you?"),
-                    StoryLine(.kaia, "Rolling. Kilometre twenty-one. Six packs."),
+                    StoryLine(.kaia, "Rolling. Kilometre twenty-one. \(spoken(loaded).capitalizedFirst) packs."),
                     StoryLine(.teo, "Kaia, listen. If you're late there's a thing I can do with—", duration: 4)]
         case .heronPass(let orbit) where orbit == 65:
-            if let plan, plan.packs >= 6 {
+            if let plan, plan.packs > 3 {
                 return [StoryLine(.teo, "Sixty-five. Tell me something good."),
-                        StoryLine(.kaia, "Eleven. All six on the trailer."),
+                        StoryLine(.kaia, "\(spokenSpeed(HomeClock.buggySpeed(packs: plan.packs)).capitalizedFirst). All \(spoken(plan.packs)) on the trailer."),
                         StoryLine(.teo, "Then I trim out of my reserve and the window moves one rev. Sixty-eight. L plus one-ten. Be late, Kaia.", duration: 7)]
             }
             return [StoryLine(.teo, "Sixty-five. Tell me something good."),
                     StoryLine(.kaia, "Twelve and a half. Kilometre forty-five. I'll make the window."),
                     StoryLine(.teo, "Good. Good. Sixty-seven, then. I'll have the door open.")]
         case .heronPass(let orbit) where orbit == 66:
-            if let plan, plan.packs >= 6 {
+            if let plan, plan.packs > 3 {
                 return [StoryLine(.teo, "Sixty-six. How's the road?"),
-                        StoryLine(.kaia, "Dark in the valleys. Six packs. A hundred and eight at the Porch."),
+                        StoryLine(.kaia, "Dark in the valleys. \(spoken(plan.packs).capitalizedFirst) packs. \(spoken(Int(plan.tanks.rounded(.down))).capitalizedFirst) at the Porch."),
                         StoryLine(.teo, "The ordinary road, then. Sixty-seven I come over high and we set clocks.", duration: 6)]
             }
             return [StoryLine(.teo, "Sixty-six. How's the road?"),
-                    StoryLine(.kaia, "Teo. I dropped three packs at kilometre thirty. I'll load ninety-six."),
+                    StoryLine(.kaia, "Teo. I dropped \(spoken(max(0, loaded - (plan?.packs ?? 3)))) packs at kilometre thirty. I'll load \(spoken(Int((plan?.tanks ?? 96).rounded(.down))))."),
                     StoryLine(.teo, "Read me Jonah's numbers again."),
                     StoryLine(.kaia, "Ninety-five or better, sixteen kilometres at the top, forty-seven minutes from engine stop to the ground.", duration: 6),
                     StoryLine(.teo, "I ran those. I wanted to catch him out, and I couldn't. Not the window. Sixty-eight. L plus one-ten. You light on my mark, and I come and get you.", duration: 8)]
         case .heronPass:
             return []
         case .choice:
-            return [StoryLine(.narration, "Six packs: a hundred and eight, ready a hundred minutes after the window. Three packs: ready on the minute, with ninety-six.", duration: 8)]
+            return [StoryLine(.narration, "\(spoken(loaded).capitalizedFirst) packs: a real climb, ready after the window. Three packs: ready on the minute, one point over the pencil.", duration: 8)]
         case .dropped(let n):
             return [StoryLine(.narration, "\(n) packs stand on the crest, fittings up. FOR WHOEVER'S SHORT.", duration: 6)]
         case .recording:
@@ -75,6 +76,28 @@ public enum GettingHomeScript {
         case .arrived:
             return [StoryLine(.narration, "The Porch. The Sun is resting on the horizon.", duration: 5)]
         }
+    }
+
+    /// "six", "a hundred and eight": numbers as the book writes speech.
+    public static func spoken(_ n: Int) -> String {
+        let ones = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+                    "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+        let tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+        guard n >= 0 else { return "minus " + spoken(-n) }
+        if n < 20 { return ones[n] }
+        if n < 100 { return tens[n / 10] + (n % 10 == 0 ? "" : "-" + ones[n % 10]) }
+        if n < 1000 {
+            let rest = n % 100
+            let hundreds = n / 100 == 1 ? "a hundred" : ones[n / 100] + " hundred"
+            return rest == 0 ? hundreds : hundreds + " and " + spoken(rest)
+        }
+        return "\(n)"
+    }
+
+    /// "eleven", "eleven and a half": the buggy's speed in km/h.
+    public static func spokenSpeed(_ kmh: Double) -> String {
+        let whole = Int(kmh.rounded(.down))
+        return kmh - Double(whole) >= 0.25 ? spoken(whole) + " and a half" : spoken(whole)
     }
 
     // MARK: The Porch (chapter 14)
@@ -104,7 +127,7 @@ public enum GettingHomeScript {
         StoryLine(.narration, "Ninety-six against the ninety-five it takes. One point would lift two kilograms of cores and some paper. It would not lift her.", duration: 8),
     ]
     public static let noTimeForTheSlope = StoryLine(
-        .narration, "The prints go on west, over the lip. With six packs she is at the pump until twenty minutes before he comes.", duration: 8)
+        .narration, "The prints go on west, over the lip. With every pack kept she is at the pump almost until he comes.", duration: 8)
 
     // MARK: The low road (chapter 15)
 
@@ -200,4 +223,9 @@ public enum GettingHomeScript {
         lines.append(StoryLine(.narration, "Every long quiet ends in a first light.", duration: 8))
         return lines
     }
+}
+
+public extension String {
+    /// "Six packs": the first letter upper-cased.
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

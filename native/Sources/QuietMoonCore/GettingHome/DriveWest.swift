@@ -17,8 +17,10 @@ public enum DriveEvent: Equatable {
 
 public struct DriveWest {
     public private(set) var km = 0.0
-    /// Packs on the trailer; 6 until the choice, then what she keeps.
-    public private(set) var packs = HomeClock.packsLoaded
+    /// Packs on the trailer when she leaves the Well (six in the story; phase 3 may bring four or five).
+    public let loaded: Int
+    /// Packs on the trailer; all of them until the choice, then what she keeps.
+    public private(set) var packs: Int
     public private(set) var choiceMade = false
     public private(set) var transmitterLost = false
     /// Story hours (L+) now.
@@ -37,15 +39,19 @@ public struct DriveWest {
     /// The rest of the recording starts playing here (ten minutes after the pass at kilometre 45).
     public static let recordingKm = 47.0
 
-    public init(tanksAtPorch: Double = 84) {
+    public init(tanksAtPorch: Double = 84, loaded: Int = HomeClock.packsLoaded) {
         self.tanksAtPorch = tanksAtPorch
+        self.loaded = max(0, loaded)
+        packs = self.loaded
+        // With three packs or fewer there is nothing to drop
+        choiceMade = self.loaded <= 3
         // Passes before leaving the Well don't count.
         nextPass = HomeClock.heronPasses.firstIndex { $0 > HomeClock.leaveWell } ?? HomeClock.heronPasses.count
     }
 
     /// Clock at story kilometre `km` given the load before and after the choice.
-    public static func hours(atKm km: Double, packsAfterChoice packs: Int) -> Double {
-        let first = min(km, HomeClock.choiceKm) / HomeClock.buggySpeed(packs: HomeClock.packsLoaded)
+    public static func hours(atKm km: Double, packsAfterChoice packs: Int, loaded: Int = HomeClock.packsLoaded) -> Double {
+        let first = min(km, HomeClock.choiceKm) / HomeClock.buggySpeed(packs: loaded)
         let second = max(0, km - HomeClock.choiceKm) / HomeClock.buggySpeed(packs: packs)
         return HomeClock.leaveWell + first + second
     }
@@ -63,12 +69,12 @@ public struct DriveWest {
 
     public func plan(keeping n: Int) -> HomeClock.DrivePlan {
         HomeClock.plan(keeping: n, tanksNow: tanksAtPorch,
-                       at: Self.hours(atKm: HomeClock.choiceKm, packsAfterChoice: HomeClock.packsLoaded))
+                       at: Self.hours(atKm: HomeClock.choiceKm, packsAfterChoice: loaded, loaded: loaded))
     }
 
     public mutating func choose(keeping n: Int) -> [DriveEvent] {
         guard !choiceMade else { return [] }
-        let keep = max(0, min(HomeClock.packsLoaded, n))
+        let keep = max(0, min(loaded, n))
         choiceMade = true
         let dropped = packs - keep
         packs = keep
@@ -83,7 +89,7 @@ public struct DriveWest {
             target = HomeClock.choiceKm
         }
         km = target
-        hours = Self.hours(atKm: km, packsAfterChoice: packs)
+        hours = Self.hours(atKm: km, packsAfterChoice: packs, loaded: loaded)
         while nextPass < HomeClock.heronPasses.count && hours >= HomeClock.heronPasses[nextPass]
                 && HomeClock.heronPasses[nextPass] < HomeClock.window {
             events.append(.heronPass(orbit: Self.orbit(onPass: nextPass)))
