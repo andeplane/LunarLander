@@ -1,0 +1,80 @@
+# Surface variety: before/after screenshots
+
+Transfer branch for the "surface variety and sharper far terrain" work on the native
+Mac app (`native/`). Images only; nothing here is meant to be merged.
+
+## before/
+
+Baseline of `main` at `6b2bcec81e69b3e9403e673213229e22d31b5efe`, release build, taken headless on the M4 Mac
+(1920x1200, JPEG quality 88 via `sips`). Terrain streaming had settled
+(`pending=0`, 441 chunks) before every snapshot.
+
+Run A, 79 s wall (10 poses from the origin, 7 s apart, first at 14 s):
+
+```
+.build/release/QuietMoonMac --offscreen 1920x1200 \
+  --poses "0,0,300,30,-6;0,0,1500,30,-25;0,0,300,120,-6;0,0,1500,120,-25;0,0,300,210,-6;0,0,1500,210,-25;0,0,300,300,-6;0,0,1500,300,-25;0,0,40,30,-8;0,0,250,30,-15" \
+  --snapshot 14,21,28,35,42,49,56,63,70,77 --snapshot-dir <dir>/A --quit-after 79
+```
+
+Run B, 42 s wall (the two poses that stream new terrain, 20 s each):
+
+```
+.build/release/QuietMoonMac --offscreen 1920x1200 \
+  --poses "0,0,8000,30,-50;2000,1500,600,75,-12" \
+  --snapshot 20,40 --snapshot-dir <dir>/B --quit-after 42
+```
+
+| File | Pose (x,z,height,yaw,pitch) | Run, snapshot time |
+| --- | --- | --- |
+| before-01-h300-yaw030.jpg | 0,0,300,30,-6 | A, 14 s |
+| before-02-h1500-yaw030.jpg | 0,0,1500,30,-25 | A, 21 s |
+| before-03-h300-yaw120.jpg | 0,0,300,120,-6 | A, 28 s |
+| before-04-h1500-yaw120.jpg | 0,0,1500,120,-25 | A, 35 s |
+| before-05-h300-yaw210.jpg | 0,0,300,210,-6 | A, 42 s |
+| before-06-h1500-yaw210.jpg | 0,0,1500,210,-25 | A, 49 s |
+| before-07-h300-yaw300.jpg | 0,0,300,300,-6 | A, 56 s |
+| before-08-h1500-yaw300.jpg | 0,0,1500,300,-25 | A, 63 s |
+| before-09-h40-yaw030.jpg | 0,0,40,30,-8 | A, 70 s |
+| before-10-h250-yaw030.jpg | 0,0,250,30,-15 | A, 77 s |
+| before-11-h8000-yaw030.jpg | 0,0,8000,30,-50 | B, 20 s |
+| before-12-x2000-z1500-h600-yaw075.jpg | 2000,1500,600,75,-12 | B, 40 s |
+
+Benchmark on main, `--offscreen 2880x1800 --benchmark 15` (Mac under heavy load from
+other builds, so treat as noisy): 59.4 and 104.3 fps in two runs (3.50 M triangles);
+with `--poses "0,0,300,30,-6"` 84.1 fps (3.14 M triangles).
+
+## Headless patch used for these runs
+
+On main, `--offscreen` still opens a visible 1440x900 placeholder window when the
+display is awake. The shots were taken with this local, uncommitted change to
+`native/Sources/QuietMoonMac/App.swift`, which does not touch rendering:
+
+```diff
+diff --git a/native/Sources/QuietMoonMac/App.swift b/native/Sources/QuietMoonMac/App.swift
+index d95ecae..2e63681 100644
+--- a/native/Sources/QuietMoonMac/App.swift
++++ b/native/Sources/QuietMoonMac/App.swift
+@@ -146,7 +146,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
+     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+ }
+ 
++/// Entry point. Headless (--offscreen) runs skip SwiftUI altogether, so no window is ever
++/// created: with the scene in place macOS opens the placeholder window whenever the display is awake.
+ @main
++enum Main {
++    private static let headlessDelegate = AppDelegate()
++
++    static func main() {
++        guard CommandLine.arguments.contains("--offscreen") else { QuietMoonApp.main(); return }
++        let app = NSApplication.shared
++        app.setActivationPolicy(.prohibited)
++        app.delegate = headlessDelegate
++        app.run()
++    }
++}
++
+ struct QuietMoonApp: App {
+     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+     @StateObject private var holder = ControllerHolder()
+```
