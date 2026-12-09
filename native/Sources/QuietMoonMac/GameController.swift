@@ -741,6 +741,9 @@ final class GameController: NSObject, MTKViewDelegate {
     private var headlessTimer: Timer?
     private var pendingSnapshots: [Double] = []
     private var headlessActivity: NSObjectProtocol?
+    private var gpuTimeSum = 0.0
+    private var gpuFrames = 0
+    private var lastGPULog = 0.0
 
     func startHeadless() {
         // --hdr: the float format an EDR layer uses, tone mapped for the given display peak
@@ -766,7 +769,18 @@ final class GameController: NSObject, MTKViewDelegate {
         guard let target = offscreenTarget else { return }
         let time = CACurrentMediaTime() - startTime
         tick { scene, ground in
-            renderer.render(scene: scene, target: target, groundHeight: ground)?.waitUntilCompleted()
+            guard let cmd = renderer.render(scene: scene, target: target, groundHeight: ground) else { return }
+            cmd.waitUntilCompleted()
+            gpuTimeSum += cmd.gpuEndTime - cmd.gpuStartTime
+            gpuFrames += 1
+        }
+        // GPU time per frame: unlike fps it does not depend on how busy the CPU is
+        if time - lastGPULog >= 2, gpuFrames > 0 {
+            print(String(format: "GPU gpu_ms=%.2f frames=%d", gpuTimeSum / Double(gpuFrames) * 1000, gpuFrames))
+            fflush(stdout)
+            lastGPULog = time
+            gpuTimeSum = 0
+            gpuFrames = 0
         }
         if let next = pendingSnapshots.first, time >= next {
             pendingSnapshots.removeFirst()
