@@ -7,12 +7,13 @@ import QuietMoonCore
 import SwiftUI
 
 enum PlayMode: String, CaseIterable {
-    case explore, lander, rover
+    case explore, lander, orbit, rover
 
     var title: String {
         switch self {
         case .explore: return "Explore"
         case .lander: return "Fly the Lander"
+        case .orbit: return "Orbital descent"
         case .rover: return "Drive the Rover"
         }
     }
@@ -21,6 +22,7 @@ enum PlayMode: String, CaseIterable {
         switch self {
         case .explore: return "Free flight over the lunar surface"
         case .lander: return "Land on the Moon, from inside the cockpit"
+        case .orbit: return "Deorbit the lunar module and fly it to touchdown"
         case .rover: return "Cross the lunar surface in the Apollo LRV"
         }
     }
@@ -39,11 +41,30 @@ enum PlayMode: String, CaseIterable {
                     ("H", "Hover hold"), ("V (hold)", "Glance down at the instruments"), ("C", "Cockpit, belly or chase camera"),
                     ("Drag / scroll", "Orbit and zoom the chase camera"), ("Return", "Begin descent / next mission"),
                     ("R", "Restart"), ("M", "Mute"), ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
+        case .orbit:
+            return [("W / S", "Pitch"), ("A / D", "Yaw"), ("Q / E", "Roll"),
+                    ("T", "Attitude hold on / off"), ("Z", "Brake spin"), ("↑ / ↓", "Throttle up / down (5%)"),
+                    ("F / X", "Full thrust / cut the engine"), ("1 – 9", "Time warp, 1× to 256×"),
+                    ("M or C", "Flight camera or orbit map"), ("Drag / scroll", "Orbit and zoom the camera"),
+                    ("H", "Hide or show the instruments"), ("R", "Restart from orbit"),
+                    ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
         case .rover:
             return [("W / S", "Drive / reverse"), ("A / D", "Steer"), ("Space", "Brake"),
                     ("C", "Driver's seat or chase camera"), ("Drag", "Orbit the chase camera"),
                     ("Mouse", "Look around from the driver's seat"), ("R", "Recover onto the wheels"),
                     ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
+        }
+    }
+
+    /// The mode's start panel: kicker, title, one line and the button label.
+    var intro: (kicker: String, title: String, line: String, button: String) {
+        switch self {
+        case .explore: return ("FREE FLIGHT", "EXPLORE", "Fly anywhere. The Moon goes on forever.", "START FLYING")
+        case .lander: return ("APOLLO LUNAR MODULE", "FLY THE LANDER", "Land on the Moon, from inside the cockpit.", "BEGIN DESCENT")
+        case .orbit:
+            return ("APOLLO LUNAR MODULE", "ORBITAL DESCENT",
+                    "Leave the 18 km parking orbit, brake, and fly the module down to the surface.", "START DESCENT")
+        case .rover: return ("APOLLO LUNAR ROVING VEHICLE", "DRIVE THE ROVER", "Take the LRV out across the regolith.", "START DRIVING")
         }
     }
 
@@ -58,6 +79,10 @@ enum PlayMode: String, CaseIterable {
             return ["Throttle with ↑ and ↓. The white tick on the throttle bar is the hover setting.",
                     "Touch down below 2 m/s, upright and inside the pad ring for a good score.",
                     "H holds a hover, hold V to glance at the instruments, C changes the camera."]
+        case .orbit:
+            return ["You are in an 18 km parking orbit. Turn until the ⊗ retrograde marker sits in the amber reticle, then burn with F.",
+                    "Keys 1 to 9 warp time while you coast. M opens the orbit map with your coast path and impact point.",
+                    "For touchdown, centre the blue ◇ UP marker and ease down below 3 m/s. Press ? for the controls."]
         case .rover:
             return ["W drives, A and D steer, Space brakes.",
                     "Press C to sit in the driver's seat. Drag to swing the chase camera round.",
@@ -77,6 +102,13 @@ struct PlayerSettings: Codable, Equatable {
     var invertY = false
     var cockpitLook = true
     var showTips = true
+    // Optional so settings saved before these existed still decode
+    var hdr: Bool?
+    var hdrBrightness: Double?
+    var metalFX: Bool?
+    var hdrOn: Bool { hdr ?? true }
+    var hdrBrightnessValue: Double { hdrBrightness ?? 1.4 }
+    var metalFXOn: Bool { metalFX ?? true }
 
     private static let key = "quietmoon.settings"
     static func load() -> PlayerSettings {
@@ -107,6 +139,8 @@ final class FrontEndModel: ObservableObject {
         didSet { if settings != oldValue { settings.save() } }
     }
     @Published var muted = false
+    /// The window's display can show levels above SDR white (set by GameController).
+    @Published var hdrAvailable = false
 
     var blocksGame: Bool { screen != .playing || intro }
 
@@ -191,8 +225,8 @@ struct FrontEndView: View {
                     VStack(spacing: 10) {
                         ModeButton(mode: .explore, key: "1", model: model)
                         ModeButton(mode: .lander, key: "2", model: model)
-                        ModeButton(mode: nil, key: "", model: model)
-                        ModeButton(mode: .rover, key: "3", model: model)
+                        ModeButton(mode: .orbit, key: "3", model: model)
+                        ModeButton(mode: .rover, key: "4", model: model)
                         MenuButton(title: "Back") { model.hoverMode = nil; model.menuPage = .main }
                             .padding(.top, 8)
                     }
@@ -200,7 +234,7 @@ struct FrontEndView: View {
             }
             .padding(.top, 36)
             Spacer()
-            Text(model.menuPage == .main ? "Return to play" : "Choose with the mouse or press 1-3  ·  Esc back")
+            Text(model.menuPage == .main ? "Return to play" : "Choose with the mouse or press 1-4  ·  Esc back")
                 .font(.system(size: 12)).foregroundColor(.white.opacity(0.45)).padding(.bottom, 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -224,13 +258,13 @@ struct FrontEndView: View {
 
     private func intro(_ mode: PlayMode) -> some View {
         dialog {
-            Text(mode == .explore ? "FREE FLIGHT" : "APOLLO LUNAR ROVING VEHICLE")
+            Text(mode.intro.kicker)
                 .font(.system(size: 12, weight: .semibold)).tracking(3).foregroundColor(accent)
-            Text(mode == .explore ? "EXPLORE" : "DRIVE THE ROVER").font(.system(size: 34, weight: .bold)).tracking(4)
-            Text(mode == .explore ? "Fly anywhere. The Moon goes on forever." : "Take the LRV out across the regolith.")
+            Text(mode.intro.title).font(.system(size: 34, weight: .bold)).tracking(4)
+            Text(mode.intro.line)
                 .opacity(0.8)
             ControlsGrid(rows: mode.controls).padding(.vertical, 6)
-            wideButton(mode == .explore ? "START FLYING" : "START DRIVING", primary: true) { model.beginMode() }
+            wideButton(mode.intro.button, primary: true) { model.beginMode() }
             Text("Return to start").font(.system(size: 12)).opacity(0.5)
         }
     }
@@ -404,8 +438,22 @@ struct SettingsView: View {
         row("Pebbles", "Raised stones and chips close to the camera.") { Toggle("", isOn: $model.settings.drawPebbles).labelsHidden() }
         row("Render scale", "Lower the 3D resolution for smoother play.") {
             Picker("", selection: $model.settings.renderScale) {
-                Text("50%").tag(0.5); Text("75%").tag(0.75); Text("100%").tag(1.0)
+                Text("50%").tag(0.5); Text("67%").tag(0.67); Text("75%").tag(0.75); Text("100%").tag(1.0)
             }.labelsHidden().frame(width: 110)
+        }
+        row("MetalFX upscaling", "Sharpens the picture when the render scale is below 100%.") {
+            Toggle("", isOn: Binding(get: { model.settings.metalFXOn }, set: { model.settings.metalFX = $0 })).labelsHidden()
+        }
+        row("HDR", model.hdrAvailable ? "Sunlit ground, the Earth and engine glow brighter than white on this display."
+                                      : "This display has no HDR range, so the picture stays in SDR.") {
+            Toggle("", isOn: Binding(get: { model.settings.hdrOn }, set: { model.settings.hdr = $0 })).labelsHidden()
+                .disabled(!model.hdrAvailable)
+        }
+        if model.hdrAvailable && model.settings.hdrOn {
+            row("HDR brightness", String(format: "%.1f× exposure for the HDR picture.", model.settings.hdrBrightnessValue)) {
+                Slider(value: Binding(get: { model.settings.hdrBrightnessValue }, set: { model.settings.hdrBrightness = $0 }),
+                       in: 1...2.5).frame(width: 140)
+            }
         }
         row("Sun height", String(format: "%.0f° above the horizon. Low sun gives long Apollo-style shadows.", model.settings.sunElevationDeg)) {
             Slider(value: $model.settings.sunElevationDeg, in: 5...75).frame(width: 140)
@@ -479,11 +527,11 @@ struct HelpOverlay: View {
                             .cornerRadius(20)
                             .transition(.opacity)
                     }
-                    if !model.showControls {
+                    if !model.showControls && model.mode != .orbit {
                         Text("?  controls    Esc  menu").font(.system(size: 11)).foregroundColor(.white.opacity(0.45))
                     }
                 }
-                .padding(.bottom, 44)
+                .padding(.bottom, model.mode == .orbit ? 300 : 44)  // the navball sits at the bottom centre in orbit
                 .animation(.easeInOut(duration: 0.3), value: model.tip)
             }
         }

@@ -948,7 +948,29 @@ static float3 RRTAndODTFit(float3 v) {
     return a / b;
 }
 
+// d(RRTAndODTFit)/dv (ToneCurve.acesSlope)
+static float RRTAndODTSlope(float v) {
+    float num = v * (v + 0.0245786) - 0.000090537;
+    float den = v * (0.983729 * v + 0.4329510) + 0.238081;
+    return ((2.0 * v + 0.0245786) * den - num * (2.0 * 0.983729 * v + 0.4329510)) / (den * den);
+}
+
+// The SDR curve up to the knee, then a shoulder that rolls off towards the display peak
+// (in multiples of SDR white) instead of 1. Mirrors ToneCurve.extended in QuietMoonCore.
+static float3 toneCurve(float3 v, float peak) {
+    float3 sdr = RRTAndODTFit(v);
+    if (peak <= 1.0) return sdr;
+    const float knee = 0.25;
+    float y0 = RRTAndODTFit(float3(knee)).x;
+    float range = peak - y0;
+    float3 hdr = y0 + range * (1.0 - exp(-RRTAndODTSlope(knee) * max(v - knee, 0.0) / range));
+    float w = min((peak - 1.0) / 0.5, 1.0);
+    return select(sdr, mix(sdr, hdr, w), v > knee);
+}
+
+/// p.x = display peak in multiples of SDR white (1 = SDR target), p.y = extra HDR exposure.
 fragment float4 tonemap_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]],
+                                 constant float4& p [[buffer(0)]],
                                  texture2d<float> hdr [[texture(0)]], texture2d<float> bloom [[texture(1)]],
                                  sampler s [[sampler(0)]]) {
     float3 color = hdr.sample(s, in.uv).rgb + bloom.sample(s, in.uv).rgb * 0.5;
@@ -958,10 +980,18 @@ fragment float4 tonemap_fragment(FSOut in [[stage_in]], constant FrameUniforms& 
     const float3x3 ACESOutputMat = float3x3(float3(1.60475, -0.10208, -0.00327),
                                             float3(-0.53108, 1.10813, -0.07276),
                                             float3(-0.07367, -0.00605, 1.07602));
-    color *= f.params1.x / 0.6;
+    float peak = max(p.x, 1.0);
+    color *= f.params1.x / 0.6 * p.y;
     color = ACESInputMat * color;
-    color = RRTAndODTFit(color);
+    color = toneCurve(color, peak);
     color = ACESOutputMat * color;
-    return float4(saturate(color), 1.0);
+    return float4(clamp(color, 0.0, peak), 1.0);
+}
+
+/// Copies (and, when the sizes differ, bilinearly scales) a finished image into the target,
+/// clamped to 0...p.x (the display peak).
+fragment float4 copy_fragment(FSOut in [[stage_in]], constant float4& p [[buffer(0)]],
+                              texture2d<float> src [[texture(0)]], sampler s [[sampler(0)]]) {
+    return float4(clamp(src.sample(s, in.uv).rgb, 0.0, p.x), 1.0);
 }
 """#
