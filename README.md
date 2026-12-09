@@ -79,3 +79,23 @@ index d95ecae..2e63681 100644
      @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
      @StateObject private var holder = ControllerHolder()
 ```
+
+## after-v1/
+
+First look at the feature branch `claude/project-thread-to3nr5` at `6f2b48c` (it built
+with no compile fixes), default settings, before any tuning. `after-NN-*.jpg` are the
+same Run A and Run B commands as `before/`, so each pairs with `before-NN-*.jpg`.
+
+Extra poses (young rayed craters), 62 s wall:
+
+```
+.build/release/QuietMoonMac --offscreen 1920x1200 \
+  --poses "211,628,600,30,-45;1410,785,450,120,-40;667,-212,3000,30,-40" \
+  --snapshot 20,40,60 --snapshot-dir <dir>/X --quit-after 62
+```
+
+| File | Pose | Subject |
+| --- | --- | --- |
+| extra-01-rayed-crater-r110-h600.jpg | 211,628,600,30,-45 | 110 m radius crater at (-89, 108), youth 1.0, 16 rays, sun behind the camera |
+| extra-02-rayed-crater-r40-h450-sidelit.jpg | 1410,785,450,120,-40 | 40 m radius crater at (946, 1053), youth 1.0, 26 rays, side lit |
+| extra-03-wide-h3000-big-young-crater.jpg | 667,-212,3000,30,-40 | wide view toward the 796 m radius crater at (-1120, -3308), youth 0.92, 8 rays |
