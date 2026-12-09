@@ -60,27 +60,7 @@ struct HUDView: View {
         .padding(12)
     }
 
-    private var roverOverlay: some View {
-        VStack {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("LUNAR ROVER").font(.system(size: 13, weight: .semibold)).tracking(3)
-                    Text(String(format: "SPD %4.1f km/h   HDG %03.0f°   ODO %.0f m", abs(d.roverSpeed) * 3.6, d.roverBearingDeg, d.roverDistance))
-                        .font(.system(size: 12, design: .monospaced))
-                    if d.roverWheelsDown < 4 {
-                        Text(d.roverWheelsDown == 0 ? "AIRBORNE" : "\(d.roverWheelsDown) WHEELS DOWN")
-                            .font(.system(size: 11, design: .monospaced)).foregroundColor(.orange)
-                    }
-                }
-                .padding(10)
-                .background(Color.black.opacity(0.35))
-                .cornerRadius(6)
-                Spacer()
-            }
-            Spacer()
-        }
-        .padding(12)
-    }
+    private var roverOverlay: some View { RoverHUDView(d: d) }
 
     private var vsColor: Color {
         let down = -d.verticalSpeed

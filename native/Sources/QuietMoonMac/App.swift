@@ -16,6 +16,13 @@
 //                       rover, none) from run time T, to check the menu backdrop
 //   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
 //                       and --camera cab[@T] switches to the driver's seat
+//   --drive-at-rock [MIN-MAX][@OFFSET]
+//                       drive the rover (implies --drive): once the ground has loaded, park it 9 m short of
+//                       the nearest drawn boulder MIN to MAX metres across (default 1.2-3) and drive straight at
+//                       it, passing OFFSET metres to the side of its centre (0.915 = under the right wheels).
+//                       Prints ROVER-ROCK lines with the distance to the rock and the speed
+//   --rover-orbit AZ,EL chase camera angles in degrees (azimuth 0 = behind the rover; it then stays put)
+//   --rover-panel PATH  with --drive: also write the instrument panel artwork to a PNG
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -45,6 +52,9 @@ struct LaunchOptions {
     var poses: [CameraPose] = []
     var explore = false
     var drive = false
+    var driveAtRock: RockAim?
+    var roverOrbit: (Double, Double)?
+    var roverPanelPath: String?
     /// --menu [MODE@T,...]: stay on the mode menu, hovering these modes from time T (headless checks).
     var menuScript: [(String, Double)]?
 
@@ -56,6 +66,16 @@ struct LaunchOptions {
             case "--autoplay": o.autoplay = true
             case "--explore": o.explore = true
             case "--drive": o.drive = true
+            case "--drive-at-rock":
+                o.drive = true
+                let next = args[safe: i + 1].flatMap { $0.hasPrefix("--") ? nil : $0 }
+                if next != nil { i += 1 }
+                o.driveAtRock = RockAim(next)
+            case "--rover-orbit":
+                i += 1
+                let v = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
+                if v.count == 2 { o.roverOrbit = (v[0] * .pi / 180, v[1] * .pi / 180) }
+            case "--rover-panel": i += 1; o.roverPanelPath = args[safe: i]
             case "--menu":
                 o.menuScript = []
                 if let next = args[safe: i + 1], !next.hasPrefix("--") {

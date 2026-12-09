@@ -20,14 +20,17 @@ public struct RoverPose {
     public var spins: [Double]
     /// False in the cab view: the driver's own suit is not drawn (it still casts a shadow).
     public var drawCrew = true
+    /// What the instrument panel shows (velocity needle, heading and distance counters).
+    public var panel = RoverPanelReading.zero
     public init(position: SIMD3<Double>, orientation: simd_quatd, lengths: [Double], angles: [Double], spins: [Double],
-                drawCrew: Bool = true) {
+                drawCrew: Bool = true, panel: RoverPanelReading = .zero) {
         self.position = position
         self.orientation = orientation
         self.lengths = lengths
         self.angles = angles
         self.spins = spins
         self.drawCrew = drawCrew
+        self.panel = panel
     }
 }
 
@@ -51,6 +54,8 @@ final class RoverModel {
     let spin: [RoverPart]
     let fender: [RoverPart]
     let arm: [RoverPart]
+    /// Live texture of the instrument panel quad (RoverPanel.swift); nil if the bake has no panel.
+    let panel: RoverPanelTexture?
 
     private struct File: Decodable {
         struct Mesh: Decodable { let material: Int; let matrix: [Float]; let positions, normals, uvs, indices: String }
@@ -117,7 +122,21 @@ final class RoverModel {
                         repeats: [mapRepeat[0], mapRepeat[1], alphaRepeat[0], alphaRepeat[1]]))
             }
         }
-        body = parts(file.body)
+        var bodyParts = parts(file.body)
+        // The panel is the body's one quad carrying the 768 x 440 canvas of RoverPanel.ts: swap the
+        // baked (static) image for a texture that follows the drive.
+        let live = RoverPanelTexture(device: device)
+        if let live, let index = bodyParts.firstIndex(where: {
+            $0.mesh.indexCount == 6 && $0.map?.width == RoverPanelLayout.width && $0.map?.height == RoverPanelLayout.height
+        }) {
+            let baked = bodyParts[index]
+            bodyParts[index] = RoverPart(mesh: baked.mesh, uvs: baked.uvs, color: baked.color, map: live.texture,
+                                         alphaMap: baked.alphaMap, material: baked.material)
+            panel = live
+        } else {
+            panel = nil
+        }
+        body = bodyParts
         crew = parts(file.crew)
         spin = parts(file.spin)
         fender = parts(file.fender)
@@ -127,6 +146,8 @@ final class RoverModel {
 
     /// Every part with its rover-local transform for this pose (RoverModel.sync).
     func instances(_ pose: RoverPose, includeCrew: Bool) -> [(RoverPart, simd_float4x4)] {
+        // Repaints only when the reading has changed
+        panel?.show(pose.panel)
         var out: [(RoverPart, simd_float4x4)] = body.map { ($0, matrix_identity_float4x4) }
         if includeCrew { out += crew.map { ($0, matrix_identity_float4x4) } }
         for i in 0..<4 {
