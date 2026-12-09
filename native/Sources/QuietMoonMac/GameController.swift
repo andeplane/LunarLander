@@ -109,6 +109,12 @@ final class GameController: NSObject, MTKViewDelegate {
     private var frameTimeSum = 0.0
     private var lastHUD = 0.0
     private var lastLog = 0.0
+    /// Real time per frame since the last log line (the fps figure follows the run's clock,
+    /// which --fixed-step detaches from real time).
+    private var wallLogStart = CACurrentMediaTime()
+    private var wallLogFrames = 0
+    /// Time the GPU spent executing headless frames since the last log line
+    private var gpuLogSeconds = 0.0
     private var benchmarkFrames = 0
     private var benchmarkTime = 0.0
     private var autopilot = Autopilot()
@@ -731,7 +737,9 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         let time = clockNow() - startTime
         tick { scene, ground in
-            renderer.render(scene: scene, target: target, groundHeight: ground)?.waitUntilCompleted()
+            guard let cmd = renderer.render(scene: scene, target: target, groundHeight: ground) else { return }
+            cmd.waitUntilCompleted()
+            gpuLogSeconds += cmd.gpuEndTime - cmd.gpuStartTime
         }
         if let next = pendingSnapshots.first, time >= next {
             pendingSnapshots.removeFirst()
@@ -881,12 +889,19 @@ final class GameController: NSObject, MTKViewDelegate {
                 NSApp.terminate(nil)
             }
         }
+        wallLogFrames += 1
         if now - lastLog >= 2 {
             lastLog = now
-            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d phase=%@ agl=%.1f vs=%.2f",
+            let wallNow = CACurrentMediaTime()
+            let wallMs = (wallNow - wallLogStart) / Double(wallLogFrames) * 1000
+            let gpuMs = gpuLogSeconds / Double(wallLogFrames) * 1000
+            wallLogStart = wallNow
+            wallLogFrames = 0
+            gpuLogSeconds = 0
+            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d phase=%@ agl=%.1f vs=%.2f wall_ms=%.2f gpu_ms=%.2f",
                          hud.data.fps, hud.data.frameMs, renderer.lastTriangles, renderer.lastDrawCalls,
                          renderer.terrain.chunks.count, renderer.terrain.pendingCount, game.phase.rawValue,
-                         game.body.altitudeAGL, game.body.velocity.y))
+                         game.body.altitudeAGL, game.body.velocity.y, wallMs, gpuMs))
             if let s = game.score {
                 print("SCORE grade=\(s.grade.rawValue) total=\(Int(s.total)) stars=\(s.stars) crash=\(game.crashReason ?? "-")")
             }
