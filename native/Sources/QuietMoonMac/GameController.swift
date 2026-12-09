@@ -32,6 +32,8 @@ struct HUDData {
     var legContacts = 0
     var terrainReady = false
     var cameraMode: LanderCameraMode = .cockpit
+    /// Drift, attitude, burn time, readiness and slope for the lander instruments.
+    var lander = LanderReadouts()
     var score: ScoreBreakdown?
     var stats = TouchdownStats()
     var crashReason: String?
@@ -57,6 +59,8 @@ struct HUDData {
     var roverBearingDeg = 0.0
     var roverCab = false
     var roverWheelsDown = 0
+    var roverStatus = ""
+    var roverMouseLook = true
     // Front end
     var hideGameHUD = false
     var showFPS = false
@@ -64,23 +68,29 @@ struct HUDData {
 
 final class HUDModel: ObservableObject {
     @Published var data = HUDData()
+    /// Lander markers that follow the camera every frame (pad designator).
+    let landerOverlay = LanderOverlayModel()
 }
 
 final class KeyState {
     private(set) var down: Set<UInt16> = []
     private var pressedThisFrame: Set<UInt16> = []
+    private var blocked: Set<UInt16> = []
     func keyDown(_ code: UInt16, isRepeat: Bool) {
+        if blocked.contains(code) { return }
         if !isRepeat { pressedThisFrame.insert(code) }
         down.insert(code)
     }
-    func keyUp(_ code: UInt16) { down.remove(code) }
+    func keyUp(_ code: UInt16) { down.remove(code); blocked.remove(code) }
     func isDown(_ code: UInt16) -> Bool { down.contains(code) }
     func consumePressed() -> Set<UInt16> {
         let p = pressedThisFrame
         pressedThisFrame.removeAll()
         return p
     }
-    func releaseAll() { down.removeAll() }
+    func releaseAll() { down.removeAll(); blocked.removeAll() }
+    /// Keys held right now count as up until they are released and pressed again (photo mode).
+    func blockHeld() { blocked.formUnion(down); down.removeAll(); pressedThisFrame.removeAll() }
 }
 
 enum Key {
@@ -102,6 +112,8 @@ final class GameController: NSObject, MTKViewDelegate {
     let keys = KeyState()
     let hud = HUDModel()
     let front = FrontEndModel()
+    let photo = PhotoMode()
+    let landerScreens = LanderScreensModel()
     /// Gives keyboard focus back to the Metal view after a menu click.
     var focusGame: () -> Void = {}
     let options: LaunchOptions
@@ -145,7 +157,8 @@ final class GameController: NSObject, MTKViewDelegate {
     // Rover (web RoverMode): V toggles driving the Apollo LRV.
     var driving = false
     private(set) var rover: RoverBody?
-    private lazy var roverGround = TerrainRoverGround(sampler: sampler)
+    private lazy var roverSupport = RoverSupport(sampler: sampler, renderer: renderer, options: options)
+    private var roverGround: RoverRockGround { roverSupport.ground }
     private var roverAccumulator = 0.0
     var roverCab = false
     /// Chase camera orbit around the rover (drag to turn it).
@@ -192,6 +205,7 @@ final class GameController: NSObject, MTKViewDelegate {
         if options.drive { toggleDriving() }
         if options.orbit { _ = startOrbit() }
         setUpFrontEnd()
+        setUpLanderScreens()
         renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
         hud.data.autoplay = options.autoplay
@@ -214,6 +228,10 @@ final class GameController: NSObject, MTKViewDelegate {
             }
             return LanderInput()
         case .paused, .settings:
+            if front.screen == .paused, !orbiting, pressed.contains(Key.p) { enterPhotoMode() }
+            return LanderInput()
+        case .photo:
+            photoKeys(pressed)
             return LanderInput()
         case .playing:
             if front.intro {
@@ -222,6 +240,8 @@ final class GameController: NSObject, MTKViewDelegate {
             }
         }
         if pressed.contains(Key.slash) { front.showControls.toggle() }
+        if missionPickerActive { handleMissionPickerKeys(pressed); return LanderInput() }
+        if !orbiting, pressed.contains(Key.p) { enterPhotoMode(); return LanderInput() }
 
         if orbiting {
             orbit?.handleKeys(pressed: pressed, keys: keys)
@@ -261,6 +281,7 @@ final class GameController: NSObject, MTKViewDelegate {
         input.cameraCycle = pressed.contains(Key.c)
         input.restart = pressed.contains(Key.r)
         input.confirm = pressed.contains(Key.returnKey) || (pressed.contains(Key.space) && game.phase != .flying)
+        applyLanderScreenClicks(to: &input)
         // A single tap of up/down nudges the lever by one 5% step (holding slews it)
         if pressed.contains(Key.up) && input.throttleAbsolute == nil {
             input.throttleAbsolute = min(game.body.engine.lever + LanderConfig.throttleStep, 1)
@@ -309,6 +330,7 @@ final class GameController: NSObject, MTKViewDelegate {
             audio.synth?.silence()
             focusGame()
         }
+        front.enterPhoto = { [weak self] in self?.enterPhotoMode() }
         front.toggleMute = { [weak self] in
             guard let self else { return }
             audio.toggleMuted()
@@ -346,6 +368,7 @@ final class GameController: NSObject, MTKViewDelegate {
             exploring = false
             driving = false
             game.startMission(game.missionIndex)
+            openMissionPicker(reset: false)
             renderer.effects.reset()
             front.intro = false
             front.queueTips(for: .lander)
@@ -365,7 +388,9 @@ final class GameController: NSObject, MTKViewDelegate {
             if front.menuPage == .modes { front.hoverMode = nil; front.menuPage = .main }
         case .settings: front.screen = front.settingsReturn
         case .paused: front.resume()
+        case .photo: exitPhotoMode()
         case .playing:
+            if closeMissionPickerToMenu() { return }
             if front.intro { front.mainMenu() }
             else if front.showControls { front.showControls = false }
             else {
@@ -532,6 +557,7 @@ final class GameController: NSObject, MTKViewDelegate {
             let side = SIMD3(cos(h), 0, -sin(h)) * 14
             let spot = findParking(p.x + side.x, p.z + side.z) ?? SIMD3(p.x + side.x, sampler.height(p.x + side.x, p.z + side.z) + 0.9, p.z + side.z)
             rover = RoverBody(ground: roverGround, spawn: spot, yaw: h)
+            roverSupport.placed(at: spot)
         }
     }
 
@@ -541,34 +567,25 @@ final class GameController: NSObject, MTKViewDelegate {
         roverAzimuth = 0.38
         roverElevation = 0.22
         roverTouchedOrbit = false
+        cabLookTarget = .zero
+        cabLook = .zero
     }
 
-    /// Flattest nearby patch under all four wheels (RoverMode.findParking, without boulders).
+    /// Flattest nearby patch under all four wheels that no boulder stands on (RoverMode.findParking).
     private func findParking(_ x: Double, _ z: Double) -> SIMD3<Double>? {
-        let offsets: [(Double, Double)] = [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3), (4, 4), (-4, -4), (-4, 4), (4, -4),
-                                           (12, 0), (-12, 0), (0, 12), (0, -12)]
-        var best: SIMD3<Double>?, bestScore = Double.infinity
-        for (ox, oz) in offsets {
-            let px = x + ox, pz = z + oz
-            let heights = [sampler.height(px, pz)] + RoverConfig.wheels.map { sampler.height(px + $0.x, pz + $0.z) }
-            let low = heights.min()!, high = heights.max()!
-            let score = high - low + 0.025 * (ox * ox + oz * oz).squareRoot()
-            if score < bestScore { bestScore = score; best = SIMD3(px, high + 0.67, pz) }
-        }
-        return best
+        roverSupport.findParking(x, z)
     }
 
     private func recoverRover() {
-        guard let rover else { return }
-        let p = rover.position
-        if let spot = findParking(p.x, p.z) {
-            rover.reset(spawn: spot, yaw: -rover.bearing)
-            roverCameraSnap = true
-        }
+        guard let rover, roverSupport.recover(rover) else { return }
+        roverCameraSnap = true
     }
 
     private func updateRover(dt: Double, time: Double) -> Double {
         guard let rover else { return 1 }
+        // A new rover waits for its ground to stream in, then is parked clear of the boulders
+        if roverSupport.preparing { return 1 }
+        roverGround.update(x: rover.position.x, z: rover.position.z)
         var throttle = (keys.isDown(Key.w) || keys.isDown(Key.up) ? 1.0 : 0) - (keys.isDown(Key.s) || keys.isDown(Key.down) ? 1.0 : 0)
         var steer = (keys.isDown(Key.a) || keys.isDown(Key.left) ? 1.0 : 0) - (keys.isDown(Key.d) || keys.isDown(Key.right) ? 1.0 : 0)
         var brake = keys.isDown(Key.space)
@@ -579,6 +596,8 @@ final class GameController: NSObject, MTKViewDelegate {
             steer = sin(time * 0.35) * 0.6
             brake = !ready
         }
+        if let script = roverSupport.script(rover, time: time) { (throttle, steer, brake) = (script.throttle, script.steer, script.brake) }
+        if let orbit = roverSupport.orbit(time: time) { (roverAzimuth, roverElevation, roverTouchedOrbit) = (orbit.x, orbit.y, true) }
         rover.throttle = throttle
         rover.steer = steer
         rover.brake = brake
@@ -594,8 +613,12 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func roverPose(alpha: Double) -> RoverPose? {
         guard let rover else { return nil }
+        // Parked once its ground loads, also behind the intro panel, but never while paused or in
+        // photo mode, where nothing in the game may move
+        if front.screen == .playing, roverSupport.prepare(rover) { roverCameraSnap = true }
         return RoverPose(position: rover.interpolatedPosition(alpha), orientation: rover.interpolatedOrientation(alpha),
-                         lengths: rover.lengths, angles: rover.angles, spins: rover.spins, drawCrew: !roverCab)
+                         lengths: rover.lengths, angles: rover.angles, spins: rover.spins, drawCrew: !roverCab,
+                         panel: roverSupport.panelReading(rover))
     }
 
     private static func lookRotation(_ d: SIMD3<Double>) -> simd_quatd {
@@ -629,7 +652,7 @@ final class GameController: NSObject, MTKViewDelegate {
         let target = pose.position + SIMD3(0, 0.46, 0)
         let dir = SIMD3(sin(az) * cos(roverElevation), sin(roverElevation), cos(az) * cos(roverElevation))
         var goal = target + dir * distance
-        // Shorten the boom at hills instead of putting the camera inside them
+        // Shorten the boom at hills or boulders instead of putting the camera inside them
         if let hit = roverGround.raycast(origin: target, direction: dir, maxDistance: distance) {
             goal = target + dir * max(0.35, hit.t - 0.22)
         }
@@ -871,12 +894,14 @@ final class GameController: NSObject, MTKViewDelegate {
             pendingSnapshots.removeFirst()
             let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(String(format: "qm_%03.0f.png", next))
             // The Metal target holds only the 3D view: lay the orbit instruments over it
-            let overlay = orbitHUDImage(width: target.width, height: target.height)
-            if target.pixelFormat == .rgba16Float {
-                writeHDRSnapshot(target, png: url, overlay: overlay)
-            } else {
-                writePNG(target, to: url, overlay: overlay)
-            }
+            writeFrame(target, to: url, overlay: orbitHUDImage(width: target.width, height: target.height))
+            finishSnapshot(url)
+            print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
+            fflush(stdout)
+        }
+        for url in dueLanderSnapshots() {
+            writeFrame(target, to: url)
+            finishSnapshot(url)
             print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
             fflush(stdout)
         }
@@ -887,7 +912,20 @@ final class GameController: NSObject, MTKViewDelegate {
         }
     }
 
-    private func writePNG(_ texture: MTLTexture, to url: URL, overlay: CGImage? = nil) {
+    /// Writes a rendered frame: an SDR target as a PNG, an EDR (rgba16Float) target through
+    /// writeHDRSnapshot, which tone-clips it to a PNG and adds the HDR files beside it.
+    func writeFrame(_ texture: MTLTexture, to url: URL, overlay: CGImage? = nil) {
+        // --snapshot-dir may not exist yet: without this the first frames were dropped silently
+        // until something else (photo mode) happened to create the folder
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if texture.pixelFormat == .rgba16Float {
+            writeHDRSnapshot(texture, png: url, overlay: overlay)
+        } else {
+            writePNG(texture, to: url, overlay: overlay)
+        }
+    }
+
+    func writePNG(_ texture: MTLTexture, to url: URL, overlay: CGImage? = nil) {
         let w = texture.width, h = texture.height, rowBytes = w * 4
         var bytes = [UInt8](repeating: 0, count: rowBytes * h)
         texture.getBytes(&bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
@@ -996,7 +1034,8 @@ final class GameController: NSObject, MTKViewDelegate {
             if front.hoverMode != mode { front.hoverMode = mode }
         }
         let frozen = front.blocksGame
-        front.updateTips(time: time)
+        // Tips wait while the mission picker is up (it does not block the game, but hides it)
+        if !missionPickerActive { front.updateTips(time: time) }
         let terrainReady = renderer.terrain.isReady(at: game.body.position.x, game.body.position.z)
         if options.autoplay && !driving {
             var auto = game.phase == .flying ? autopilot.input(for: game) : LanderInput()
@@ -1016,6 +1055,7 @@ final class GameController: NSObject, MTKViewDelegate {
             if input.restart { autoplayLaunched = false }
             input = auto
         }
+        applyLanderStage(&input, time: time)
         if game.phase == .briefing && !terrainReady { input.confirm = false }
         let previousMission = (game.missionIndex, game.phase)
         // The lander game pauses while exploring or driving
@@ -1077,6 +1117,9 @@ final class GameController: NSObject, MTKViewDelegate {
             scene.padCenter = nil
         }
 
+        scene.impactPoint = landerImpactPoint()
+        photoFrame(&scene, dt: dt, time: time)
+        updateLanderOverlay(camera: scene.camera, aspect: viewAspect)
         render(scene, sampler.height(scene.camera.position.x, scene.camera.position.z))
 
         // Stats
@@ -1237,6 +1280,7 @@ final class GameController: NSObject, MTKViewDelegate {
         d.legContacts = body.legContactCount
         d.terrainReady = terrainReady
         d.cameraMode = game.cameraMode
+        d.lander = game.readouts
         d.score = game.score
         d.stats = game.stats
         d.crashReason = game.crashReason
@@ -1256,8 +1300,10 @@ final class GameController: NSObject, MTKViewDelegate {
             d.roverWheelsDown = rover.grounded
         }
         d.roverCab = roverCab
+        d.roverStatus = driving ? roverSupport.status : ""
+        d.roverMouseLook = front.settings.cockpitLook
         d.hideGameHUD = front.screen != .playing || orbiting
-        d.showFPS = front.settings.showFPS
+        d.showFPS = front.settings.showFPS && front.screen != .photo
         hud.data = d
     }
 }
