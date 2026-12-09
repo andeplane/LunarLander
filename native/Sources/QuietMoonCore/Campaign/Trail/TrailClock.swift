@@ -80,7 +80,7 @@ public struct TrailSupplies: Codable, Sendable, Equatable {
     }
 
     /// Percent per story hour at full speed on the flat (the motors).
-    public static let drainAtFullSpeed = 16.0
+    public static let drainAtFullSpeed = 12.0
     /// Percent per story hour standing still (radio, heaters, fans).
     public static let idleDrain = 1.0
     /// Percent per story hour the panels give with the Sun straight overhead.

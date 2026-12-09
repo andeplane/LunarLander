@@ -89,8 +89,8 @@ final class TrailTests: XCTestCase {
         XCTAssertFalse(s.breathe(hours: 71))
         var b = TrailSupplies()
         b.run(hours: 2, speedShare: 1, climb: 0, sunElevationDeg: 30)
-        // 100 - 2 h x (16 drive + 1 idle - 4.5 sun at 30 degrees)
-        XCTAssertEqual(b.battery, 75, accuracy: 1e-9)
+        // 100 - 2 h x (12 drive + 1 idle - 4.5 sun at 30 degrees)
+        XCTAssertEqual(b.battery, 83, accuracy: 1e-9)
         let low = b.battery
         b.run(hours: 3, speedShare: 0, climb: 0, sunElevationDeg: 30)
         XCTAssertGreaterThan(b.battery, low)
@@ -191,7 +191,7 @@ final class TrailTests: XCTestCase {
         XCTAssertGreaterThan(phase.hours, 34)
         XCTAssertLessThan(phase.hours, 66)
         XCTAssertGreaterThan(phase.progress.supplies.airHours, 30)
-        XCTAssertGreaterThan(phase.progress.supplies.battery, 0)
+        XCTAssertGreaterThan(phase.progress.supplies.battery, TrailSupplies.reserve, "the autopilot reaches the rim without limping")
         XCTAssertEqual(crust, 0, "the autopilot eases past the hollows")
     }
 }
