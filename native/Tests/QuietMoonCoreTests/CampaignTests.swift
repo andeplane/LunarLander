@@ -97,6 +97,8 @@ final class CampaignTests: XCTestCase {
         director.checkpoint("porch")
         let loaded = try XCTUnwrap(store.load())
         XCTAssertEqual(loaded.checkpoint, "porch")
+        director.update { $0.setTanks(50) }
+        XCTAssertEqual(director.checkpointState, loaded)
         XCTAssertTrue(loaded.has("readCairnNote"))
         XCTAssertEqual(loaded.places["mirror"], CampaignPlace(x: 1, z: 2))
         XCTAssertEqual(loaded.log.first?.speaker, .teo)

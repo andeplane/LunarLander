@@ -18,9 +18,13 @@ public final class CampaignDirector {
     public var clockRate = 1.0 / 3600
     private let store: CampaignStore
 
+    /// The state as it was at the last checkpoint (what a restart goes back to, saved or not).
+    public private(set) var checkpointState: CampaignState
+
     public init(state: CampaignState = CampaignState(), store: CampaignStore = CampaignStore(defaults: nil)) {
         self.state = state
         self.store = store
+        checkpointState = state
     }
 
     /// A saved campaign to continue, if any.
@@ -47,6 +51,7 @@ public final class CampaignDirector {
     /// Saves where the player is. Resuming begins the phase with this checkpoint id.
     public func checkpoint(_ id: String?) {
         state.checkpoint = id
+        checkpointState = state
         store.save(state)
     }
 
@@ -69,12 +74,14 @@ public final class CampaignDirector {
             state.phase = next
             state.checkpoint = nil
         }
+        checkpointState = state
         store.save(state)
     }
 
     /// Forgets the saved campaign.
     public func reset(to fresh: CampaignState = CampaignState()) {
         state = fresh
+        checkpointState = fresh
         store.clear()
         begin(fresh.phase)
     }

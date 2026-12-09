@@ -163,7 +163,7 @@ final class CampaignController {
     /// Restarts the current phase from its last checkpoint (pause menu).
     func restartFromCheckpoint(game: GameController) {
         guard active else { return }
-        let state = store.load() ?? director.state
+        let state = director.checkpointState
         director = CampaignDirector(state: state, store: store)
         phase?.end(game: game)
         phase = nil
