@@ -77,6 +77,7 @@ public final class WheelTracks {
         }
         cells.removeAll()
         liveCount = 0
+        head = 0
         for i in strips.indices { strips[i] = Strip() }
     }
 
@@ -181,12 +182,15 @@ public final class WheelTracks {
 
     private func store(_ segment: TrackSegment, keeping neighbours: [Int]) -> Int {
         // The newest print wins: clear older segments under this one
-        let middle = segment.middle
-        let home = Self.cell(middle)
+        let home = Self.cell(segment.middle)
         let heading = Self.heading(segment)
-        for dz in -1...1 {
-            for dx in -1...1 {
-                let key = SIMD2(home.x &+ Int32(dx), home.y &+ Int32(dz))
+        // Every cell an older middle within reach of any part of this segment can sit in
+        let reach = Self.alongsideRadius
+        let low = Self.cell(SIMD3(min(segment.start.x, segment.end.x) - reach, 0, min(segment.start.z, segment.end.z) - reach))
+        let high = Self.cell(SIMD3(max(segment.start.x, segment.end.x) + reach, 0, max(segment.start.z, segment.end.z) + reach))
+        for cz in low.y...high.y {
+            for cx in low.x...high.x {
+                let key = SIMD2(cx, cz)
                 guard let list = cells[key] else { continue }
                 for other in list where !neighbours.contains(Int(other)) {
                     guard let old = segments[Int(other)] else { continue }

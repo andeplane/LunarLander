@@ -50,8 +50,23 @@ public final class SurfaceEffects {
     private let blastPipeline: MTLRenderPipelineState
     private let plumePipeline: MTLRenderPipelineState
     private let grainPipeline: MTLRenderPipelineState
-    private let grainBuffer: MTLBuffer
-    private let trackBuffer: MTLBuffer
+    /// The GPU copies of the grains and track vertices. The CPU writes one while the GPU may still be
+    /// drawing earlier frames from the others; `inFlight` keeps it from getting more than
+    /// `copies.count` frames ahead.
+    private final class GPUCopy {
+        let grains: MTLBuffer
+        let tracks: MTLBuffer
+        /// Grain ranges and track slots changed since this copy was last brought up to date.
+        var grainRanges: [Range<Int>] = []
+        var grainSlotsPending = 0
+        var trackSlots = Set<Int>()
+        init(grains: MTLBuffer, tracks: MTLBuffer) { self.grains = grains; self.tracks = tracks }
+    }
+    private let copies: [GPUCopy]
+    private var current = 0
+    private let inFlight: DispatchSemaphore
+    /// CPU copy of every track vertex, the source of each GPU copy's updates.
+    private var trackMirror: [Float]
     private let trackIndices: MTLBuffer
     private let device: MTLDevice
     /// Index buffers for a square window of terrain cells, by chunk resolution (see `blastWindow`).
@@ -126,13 +141,20 @@ public final class SurfaceEffects {
         grainPipeline = try pipeline("dust_grain_vertex", "dust_grain_fragment", .over)
 
         precondition(MemoryLayout<DustGrain>.stride == 48, "DustGrain must match DustGrainData in the shader")
-        grainBuffer = device.makeBuffer(length: dust.capacity * MemoryLayout<DustGrain>.stride, options: .storageModeShared)!
-        memset(grainBuffer.contents(), 0, grainBuffer.length)
-
         let floatsPerSegment = 4 * Self.floatsPerTrackVertex
         self.device = device
-        trackBuffer = device.makeBuffer(length: tracks.capacity * floatsPerSegment * 4, options: .storageModeShared)!
-        memset(trackBuffer.contents(), 0, trackBuffer.length)
+        trackMirror = [Float](repeating: 0, count: tracks.capacity * floatsPerSegment)
+        let frames = 3
+        var copies: [GPUCopy] = []
+        for _ in 0..<frames {
+            let grains = device.makeBuffer(length: dust.capacity * MemoryLayout<DustGrain>.stride, options: .storageModeShared)!
+            memset(grains.contents(), 0, grains.length)
+            let tracks = device.makeBuffer(length: self.tracks.capacity * floatsPerSegment * 4, options: .storageModeShared)!
+            memset(tracks.contents(), 0, tracks.length)
+            copies.append(GPUCopy(grains: grains, tracks: tracks))
+        }
+        self.copies = copies
+        inFlight = DispatchSemaphore(value: frames)
         var indices = [UInt32]()
         indices.reserveCapacity(tracks.capacity * 6)
         for slot in 0..<tracks.capacity {
@@ -144,11 +166,51 @@ public final class SurfaceEffects {
 
     // MARK: Simulation (once per frame)
 
-    func update(scene: SceneState, terrain: TerrainStreamer, sampler: TerrainHeightSampler) {
+    /// Forgets everything on the ground and in the air: tyre tracks, the swept patch, dust in flight.
+    /// The host calls it when a run starts again at the same site.
+    public func reset() {
+        dust.clear()
+        tracks.clear()
+        blast = nil
+        lastBlast = nil
+        scourAmount = 0
+        strengthLog.removeAll()
+        sheetStart = nil
+        history = [Float](repeating: 0, count: history.count)
+        plumePower = 0
+        plumeFlow = 0
+        lastLander = nil
+        footClearance = nil
+        landerVelocity = .zero
+        lastRover = nil
+        roverVelocity = .zero
+        wheelCarry = [Double](repeating: 0, count: wheelCarry.count)
+        blastCarry = 0
+        // New prints start from the first slot again: draw and refresh only what is in use
+        trackHighWater = 0
+        refreshRemaining = 0
+        refreshCursor = 0
+        trackAnchor = nil
+    }
+
+    /// Steps the simulation and brings this frame's GPU copy up to date. `cmd` is the frame's command
+    /// buffer: the copy is free to write again once it has completed.
+    func update(scene: SceneState, terrain: TerrainStreamer, sampler: TerrainHeightSampler, cmd: MTLCommandBuffer) {
         var dt = 0.0
         if let last = lastSceneTime, !scene.paused { dt = min(max(scene.time - last, 0), 0.1) }
         lastSceneTime = scene.time
         guard enabled else { blast = nil; return }
+        // Wait until the GPU has finished the frame that last used the next copy. The timeout only
+        // guards against a frame that was never committed.
+        // A frame that waited in vain must not signal either, or the count would end up above the
+        // number of copies and stop protecting them.
+        if inFlight.wait(timeout: .now() + 1) == .success {
+            let semaphore = inFlight
+            cmd.addCompletedHandler { _ in semaphore.signal() }
+        } else {
+            print("effects: the GPU kept a frame for over a second; dust may tear for a frame")
+        }
+        current = (current + 1) % copies.count
         clock += dt
         dust.advance(dt: dt)
         let ground: (Double, Double) -> Double = { x, z in terrain.visibleGround(x, z)?.height ?? sampler.height(x, z) }
@@ -235,7 +297,12 @@ public final class SurfaceEffects {
     /// Keeps the last few seconds of blast strength, so dust already on its way keeps going
     /// after the engine throttles down, and a burst of throttle ripples outward.
     private func logStrength(_ strength: Double) {
-        strengthLog.append((clock, strength))
+        // While paused the clock stands still: keep one entry for this moment, not one per frame
+        if let last = strengthLog.last, last.time >= clock {
+            strengthLog[strengthLog.count - 1] = (clock, strength)
+        } else {
+            strengthLog.append((clock, strength))
+        }
         let horizon = clock - EngineBlast.sheetRadius / EngineBlast.sheetSpeed - 0.5
         if let firstKept = strengthLog.firstIndex(where: { $0.time >= horizon }), firstKept > 0 {
             strengthLog.removeFirst(firstKept)
@@ -317,15 +384,41 @@ public final class SurfaceEffects {
     // MARK: GPU buffers
 
     private func uploadGrains() {
-        let ranges = dust.drainDirty()
-        guard !ranges.isEmpty else { return }
+        let fresh = dust.drainDirty()
+        let count = fresh.reduce(0) { $0 + $1.count }
+        for copy in copies where count > 0 {
+            if copy.grainSlotsPending + count >= dust.capacity {
+                copy.grainRanges = [0..<dust.capacity]
+                copy.grainSlotsPending = dust.capacity
+            } else {
+                copy.grainRanges += fresh
+                copy.grainSlotsPending += count
+            }
+        }
+        let copy = copies[current]
+        guard !copy.grainRanges.isEmpty else { return }
         let stride = MemoryLayout<DustGrain>.stride
         dust.grains.withUnsafeBytes { source in
-            for range in ranges {
-                memcpy(grainBuffer.contents() + range.lowerBound * stride, source.baseAddress! + range.lowerBound * stride,
+            for range in copy.grainRanges {
+                memcpy(copy.grains.contents() + range.lowerBound * stride, source.baseAddress! + range.lowerBound * stride,
                        range.count * stride)
             }
         }
+        copy.grainRanges.removeAll(keepingCapacity: true)
+        copy.grainSlotsPending = 0
+    }
+
+    /// Copies the track slots written since this frame's GPU copy was last brought up to date.
+    private func flushTracks() {
+        let copy = copies[current]
+        guard !copy.trackSlots.isEmpty else { return }
+        let floats = 4 * Self.floatsPerTrackVertex
+        trackMirror.withUnsafeBytes { source in
+            for slot in copy.trackSlots {
+                memcpy(copy.tracks.contents() + slot * floats * 4, source.baseAddress! + slot * floats * 4, floats * 4)
+            }
+        }
+        copy.trackSlots.removeAll(keepingCapacity: true)
     }
 
     private func uploadTracks(terrain: TerrainStreamer, sampler: TerrainHeightSampler) {
@@ -341,7 +434,7 @@ public final class SurfaceEffects {
         }
         for slot in changed {
             writeTrack(slot: slot, terrain: terrain, sampler: sampler)
-            trackHighWater = max(trackHighWater, slot + 1)
+            if tracks.segments[slot] != nil { trackHighWater = max(trackHighWater, slot + 1) }
         }
         // The displayed mesh changed (a chunk arrived or changed detail): lay the ribbons on it again,
         // a slice per frame.
@@ -360,13 +453,15 @@ public final class SurfaceEffects {
             refreshRemaining -= 1
             scanned += 1
         }
+        flushTracks()
     }
 
     private func writeTrack(slot: Int, terrain: TerrainStreamer, sampler: TerrainHeightSampler) {
         let perVertex = Self.floatsPerTrackVertex
-        let out = trackBuffer.contents().assumingMemoryBound(to: Float.self) + slot * 4 * perVertex
+        for copy in copies { copy.trackSlots.insert(slot) }
+        let base = slot * 4 * perVertex
         guard let s = tracks.segments[slot], let anchor = trackAnchor else {
-            for i in 0..<(4 * perVertex) { out[i] = 0 }
+            for i in 0..<(4 * perVertex) { trackMirror[base + i] = 0 }
             return
         }
         // 66 m is a whole number of chevron and wire-mesh periods: keeps `along` small without a seam
@@ -380,14 +475,15 @@ public final class SurfaceEffects {
                 let x = center.x + right.x * WheelTracks.halfWidth * side
                 let z = center.z + right.y * WheelTracks.halfWidth * side
                 let g = terrain.visibleGround(x, z) ?? (sampler.height(x, z), 0, 0)
-                let o = out + v * perVertex
-                o[0] = Float(x - anchor.x); o[1] = Float(g.height - anchor.y); o[2] = Float(z - anchor.z)
-                o[3] = Float(side)
-                o[4] = Float(along)
-                o[5] = 1
+                let o = base + v * perVertex
+                trackMirror[o] = Float(x - anchor.x); trackMirror[o + 1] = Float(g.height - anchor.y)
+                trackMirror[o + 2] = Float(z - anchor.z)
+                trackMirror[o + 3] = Float(side)
+                trackMirror[o + 4] = Float(along)
+                trackMirror[o + 5] = 1
                 // Rolling direction from the across-track direction: right = cross(forward, up)
-                o[6] = Float(right.y); o[7] = Float(-right.x)
-                o[8] = Float(g.slopeX); o[9] = Float(g.slopeZ)
+                trackMirror[o + 6] = Float(right.y); trackMirror[o + 7] = Float(-right.x)
+                trackMirror[o + 8] = Float(g.slopeX); trackMirror[o + 9] = Float(g.slopeZ)
                 v += 1
             }
         }
@@ -429,7 +525,7 @@ public final class SurfaceEffects {
         if tracks.liveCount > 0, trackHighWater > 0, let anchor = trackAnchor {
             var u = TrackUniforms(anchor: SIMD4((anchor - cam.position).float3, 0), params: [0.004, 0.0015, 0, 0])
             enc.setRenderPipelineState(trackPipeline)
-            enc.setVertexBuffer(trackBuffer, offset: 0, index: 0)
+            enc.setVertexBuffer(copies[current].tracks, offset: 0, index: 0)
             enc.setVertexBytes(&u, length: MemoryLayout<TrackUniforms>.stride, index: 3)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: trackHighWater * 6, indexType: .uint32,
                                       indexBuffer: trackIndices, indexBufferOffset: 0)
@@ -544,7 +640,7 @@ public final class SurfaceEffects {
             var u = GrainUniforms(anchor: SIMD4((dust.anchor - cam.position).float3, Float(dust.clock)),
                                   params: [yScale * Float(viewportHeight) * 0.5, Float(DustField.gravity), 0, 0])
             enc.setRenderPipelineState(grainPipeline)
-            enc.setVertexBuffer(grainBuffer, offset: 0, index: 0)
+            enc.setVertexBuffer(copies[current].grains, offset: 0, index: 0)
             enc.setVertexBytes(&u, length: MemoryLayout<GrainUniforms>.stride, index: 3)
             enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
             calls += 1

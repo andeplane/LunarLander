@@ -48,6 +48,25 @@ final class DustTests: XCTestCase {
         XCTAssertEqual(field.anchor.z + Double(g.originZ), -98_765.5, accuracy: 1e-4)
     }
 
+    func testMovingFarKeepsTheGrainsInFlight() {
+        let field = DustField(capacity: 16)
+        field.emit(position: [10, 2, 10], velocity: [3, 1, 0], life: 2, size: 0.02, stretch: 0, opacity: 0.5)
+        _ = field.drainDirty()
+        let before = field.anchor + SIMD3<Double>(field.grains[0].origin)
+        // The rover has driven 5 km while the first grain is still flying
+        field.emit(position: [5010, 2, 10], velocity: [3, 1, 0], life: 2, size: 0.02, stretch: 0, opacity: 0.5)
+        let after = field.anchor + SIMD3<Double>(field.grains[0].origin)
+        XCTAssertEqual(simd_length(after - before), 0, accuracy: 1e-3)
+        XCTAssertEqual(field.grains[0].life, 2)
+        XCTAssertLessThan(simd_length(field.grains[1].origin), 2)
+        XCTAssertEqual(field.drainDirty(), [0..<16])
+        // With nothing in the air a far jump simply starts again
+        field.advance(dt: 3)
+        field.emit(position: [-9000, 0, 0], velocity: [0, 1, 0], life: 1, size: 0.02, stretch: 0, opacity: 0.5)
+        XCTAssertEqual(field.grains[0].life, 1)
+        XCTAssertEqual(field.grains[1].life, 0)
+    }
+
     func testBlastStartsBelowThirtyMetresAndGrowsTowardsTheGround() {
         XCTAssertEqual(EngineBlast.strength(throttle: 1, height: 40), 0)
         XCTAssertEqual(EngineBlast.strength(throttle: 0, height: 5), 0)
@@ -225,6 +244,21 @@ final class WheelTracksTests: XCTestCase {
         let cut = live(tracks).filter { $0.wheel == 0 && abs($0.middle.z + 2) < 0.4 }
         // The crossing track is 25 cm wide: the older one keeps its prints from 15 cm either side
         XCTAssertTrue(cut.contains { abs($0.middle.z + 2) < 0.25 && abs($0.middle.z + 2) > 0.12 })
+    }
+
+    func testALongSegmentReplacesOlderPrintsAlongItsWholeLength() {
+        let tracks = WheelTracks(capacity: 256)
+        roll(tracks, wheel: 0, from: [0, 0, 0], to: [0, 0, -2])
+        let first = live(tracks).count
+        // A fast pass back over the same line in steps of 1 m (a slow frame)
+        tracks.record(wheel: 1, contact: [0.02, 0, 0.5])
+        for z in stride(from: -0.5, through: -2.5, by: -1.0) { tracks.record(wheel: 1, contact: [0.02, 0, z]) }
+        tracks.record(wheel: 1, contact: nil)
+        let laid = live(tracks)
+        XCTAssertTrue(laid.contains { $0.wheel == 1 })
+        // Old prints under the long new pieces are gone, not only those near their middles
+        XCTAssertFalse(laid.contains { $0.wheel == 0 && $0.middle.z < -0.1 && $0.middle.z > -1.9 })
+        XCTAssertLessThan(laid.count, first)
     }
 
     func testTheRingForgetsTheOldestTracksAndReportsChanges() {
