@@ -63,6 +63,8 @@ struct HUDData {
     var roverMouseLook = true
     // Front end
     var hideGameHUD = false
+    /// The story campaign is running: the lander's mission briefing and debrief stay hidden.
+    var campaign = false
     var showFPS = false
 }
 
@@ -100,7 +102,7 @@ enum Key {
     static let shift: UInt16 = 56, rightShift: UInt16 = 60
     static let slash: UInt16 = 44, one: UInt16 = 18, two: UInt16 = 19, three: UInt16 = 20
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
-    static let f: UInt16 = 3, z: UInt16 = 6, t: UInt16 = 17, four: UInt16 = 21
+    static let f: UInt16 = 3, z: UInt16 = 6, t: UInt16 = 17, four: UInt16 = 21, five: UInt16 = 23
     /// The number row, 1 to 9 (orbit time warp).
     static let digits: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
 }
@@ -184,6 +186,15 @@ final class GameController: NSObject, MTKViewDelegate {
     private(set) lazy var orbit: OrbitMode? = makeOrbit()
     var orbitCameraScripted = false
 
+    // The story campaign (Campaign/CampaignController.swift). Scripted runs (headless, autoplay,
+    // --campaign) never read or write the player's saved campaign, for the whole run.
+    private(set) lazy var campaign = CampaignController(
+        store: CampaignStore(defaults: options.offscreen || options.autoplay || options.campaign != nil ? nil : .standard))
+    /// Kaia on foot (campaign phases): the walker and its camera replace the mode's camera.
+    var onFoot: OnFootWalker?
+    /// Phases set this while on foot so a click captures the mouse for look.
+    var onFootLookEnabled: Bool { onFoot != nil && !front.blocksGame }
+
     // Orbit camera
     var orbitYawOffset = 0.0
     var orbitPitch = 0.35
@@ -210,12 +221,18 @@ final class GameController: NSObject, MTKViewDelegate {
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
         applySurfaceOptions()
         hud.data.autoplay = options.autoplay
+        // After the renderer and the Sun options, so the lighting it restores later is the run's own
+        if options.campaign != nil {
+            campaign.autoCards = options.autoplay ? 1.5 : nil
+            campaign.start(game: self, newGame: true, phase: options.campaignPhase, checkpoint: options.campaignCheckpoint)
+            syncMode()
+        }
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     private func gatherInput() -> LanderInput {
-        let pressed = keys.consumePressed()
+        var pressed = keys.consumePressed()
         if pressed.contains(Key.escape) { handleEscape() }
         switch front.screen {
         case .menu:
@@ -226,6 +243,7 @@ final class GameController: NSObject, MTKViewDelegate {
                 if pressed.contains(Key.two) { front.start(.lander) }
                 if pressed.contains(Key.three) { front.start(.orbit) }
                 if pressed.contains(Key.four) { front.start(.rover) }
+                if pressed.contains(Key.five) { front.startCampaign(front.hasSavedCampaign ? false : true) }
             }
             return LanderInput()
         case .paused, .settings:
@@ -239,6 +257,8 @@ final class GameController: NSObject, MTKViewDelegate {
                 if pressed.contains(Key.returnKey) || pressed.contains(Key.space) { front.beginMode() }
                 return LanderInput()
             }
+            // Story cards take Return; a phase may take keys (E to interact) before the mode sees them
+            if campaign.handleKeys(&pressed, game: self) || front.storyCard { return LanderInput() }
         }
         if pressed.contains(Key.slash) { front.showControls.toggle() }
         if missionPickerActive { handleMissionPickerKeys(pressed); return LanderInput() }
@@ -253,7 +273,7 @@ final class GameController: NSObject, MTKViewDelegate {
             if pressed.contains(Key.r) { recoverRover() }
             return LanderInput()
         }
-        if exploring { return LanderInput() }
+        if exploring || onFoot != nil { return LanderInput() }
         // V: glance down at the instruments (hold), eased like LanderMode
         let glanceTarget = keys.isDown(Key.v) ? 1.0 : 0.0
         glance += max(-glanceRate, min(glanceRate, glanceTarget - glance))
@@ -298,6 +318,7 @@ final class GameController: NSObject, MTKViewDelegate {
         front.muted = audio.muted
         // Scripted and headless runs go straight into play
         let scripted = options.autoplay || options.explore || options.drive || options.orbit || options.mission > 0 || options.offscreen
+            || options.campaign != nil
             || options.benchmarkSeconds > 0 || !options.poses.isEmpty
         front.screen = scripted && options.menuScript == nil ? .playing : .menu
         if options.menuScript != nil { front.menuPage = .modes }
@@ -325,10 +346,36 @@ final class GameController: NSObject, MTKViewDelegate {
             front.intro = false
             front.showControls = false
             front.clearTips()
+            campaign.stop(game: self)
             exploring = false
             driving = false
             orbiting = false
             audio.synth?.silence()
+            front.hasSavedCampaign = campaign.resumable
+            focusGame()
+        }
+        front.hasSavedCampaign = campaign.resumable
+        front.startCampaign = { [weak self] newGame in
+            guard let self else { return }
+            setMouseCapture(false)
+            front.hoverMode = nil
+            front.menuPage = .main
+            front.clearTips()
+            front.showControls = false
+            front.intro = false
+            front.screen = .playing
+            exploring = false
+            driving = false
+            orbiting = false
+            campaign.start(game: self, newGame: newGame)
+            syncMode()
+            focusGame()
+        }
+        front.restartCheckpoint = { [weak self] in
+            guard let self else { return }
+            front.screen = .playing
+            campaign.restartFromCheckpoint(game: self)
+            syncMode()
             focusGame()
         }
         front.enterPhoto = { [weak self] in self?.enterPhotoMode() }
@@ -339,11 +386,13 @@ final class GameController: NSObject, MTKViewDelegate {
         }
     }
 
-    private func syncMode() {
+    func syncMode() {
         front.mode = orbiting ? .orbit : (exploring ? .explore : (driving ? .rover : .lander))
     }
 
     private func startMode(_ mode: PlayMode) {
+        campaign.stop(game: self)
+        onFoot = nil
         setMouseCapture(false)
         front.hoverMode = nil
         front.menuPage = .main
@@ -566,7 +615,7 @@ final class GameController: NSObject, MTKViewDelegate {
         renderer.renderScale = Float(options.renderScale ?? (options.offscreen ? 1 : s.renderScale))
         renderer.upscaler = options.upscaler ?? (s.metalFXOn ? .metalFX : .bilinear)
         renderer.contactShading = !options.noContact
-        if front.screen != .menu {
+        if front.screen != .menu && !campaign.ownsLighting {
             renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
         }
     }
@@ -1088,7 +1137,7 @@ final class GameController: NSObject, MTKViewDelegate {
         // Tips wait while the mission picker is up (it does not block the game, but hides it)
         if !missionPickerActive { front.updateTips(time: time) }
         let terrainReady = renderer.terrain.isReady(at: game.body.position.x, game.body.position.z)
-        if options.autoplay && !driving {
+        if options.autoplay && !driving && onFoot == nil {
             var auto = game.phase == .flying ? autopilot.input(for: game) : LanderInput()
             if game.phase == .briefing && terrainReady && time > 2 && !autoplayLaunched {
                 auto.confirm = true
@@ -1110,12 +1159,13 @@ final class GameController: NSObject, MTKViewDelegate {
         if game.phase == .briefing && !terrainReady { input.confirm = false }
         let previousMission = (game.missionIndex, game.phase)
         // The lander game pauses while exploring or driving
-        let alpha = exploring || driving || orbiting || frozen ? 1 : game.update(frameDt: dt, input: input)
+        let walking = onFoot != nil
+        let alpha = exploring || driving || orbiting || walking || frozen ? 1 : game.update(frameDt: dt, input: input)
         // A restart or a new mission starts at the pad again: last attempt's dust, swept ground and tracks go
         if game.phase == .briefing && (previousMission.1 != .briefing || previousMission.0 != game.missionIndex) {
             renderer.effects.reset()
         }
-        if !exploring && !driving && !orbiting && !frozen { updateAudioAndFeel(dt: dt, previous: previousMission) }
+        if !exploring && !driving && !orbiting && !walking && !frozen { updateAudioAndFeel(dt: dt, previous: previousMission) }
         let roverAlpha = driving && !exploring && !frozen ? updateRover(dt: dt, time: time) : 1
 
         let (pos, rot) = game.body.interpolated(alpha: alpha)
@@ -1153,7 +1203,8 @@ final class GameController: NSObject, MTKViewDelegate {
         if orbiting && front.screen != .menu {
             orbitFrame(&scene, dt: dt, time: time, frozen: frozen, aspect: viewAspect)
         }
-        let showOrbitHUD = orbiting && front.screen != .menu && !front.intro
+        if front.screen != .menu { campaign.frame(game: self, scene: &scene, dt: dt, frozen: frozen) }
+        let showOrbitHUD = orbiting && front.screen != .menu && !front.intro && !front.storyCard
         if orbitHUD.data.visible != showOrbitHUD { orbitHUD.data.visible = showOrbitHUD }
         if let pose = currentPose(time: time) {
             var cam = Camera()
@@ -1242,7 +1293,8 @@ final class GameController: NSObject, MTKViewDelegate {
             fflush(stdout)
         }
         if now - lastHUD >= 0.1 || game.phase != hud.data.phase || exploring != hud.data.explore || (driving && !exploring) != hud.data.driving
-            || (front.screen != .playing || orbiting) != hud.data.hideGameHUD {
+            || (front.screen != .playing || orbiting || onFoot != nil || front.storyCard) != hud.data.hideGameHUD
+            || campaign.active != hud.data.campaign {
             lastHUD = now
             publishHUD(terrainReady: terrainReady)
         }
@@ -1359,7 +1411,8 @@ final class GameController: NSObject, MTKViewDelegate {
         d.roverCab = roverCab
         d.roverStatus = driving ? roverSupport.status : ""
         d.roverMouseLook = front.settings.cockpitLook
-        d.hideGameHUD = front.screen != .playing || orbiting
+        d.hideGameHUD = front.screen != .playing || orbiting || onFoot != nil || front.storyCard
+        d.campaign = campaign.active
         d.showFPS = front.settings.showFPS && front.screen != .photo
         hud.data = d
     }
