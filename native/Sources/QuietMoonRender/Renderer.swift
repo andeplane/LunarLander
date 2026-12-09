@@ -433,7 +433,7 @@ public final class Renderer {
         guard let tonemapPipeline else { return }
 
         if let pebbles, drawPebbles {
-            pebbles.update(camera: scene.camera, aspect: Double(width) / Double(max(height, 1)), viewportHeight: lodHeight,
+            pebbles.update(camera: scene.camera, aspect: Double(first.color.width) / Double(max(first.color.height, 1)), viewportHeight: lodHeight,
                            time: scene.time, terrain: terrain)
         }
         var landerShadow: (SIMD3<Double>, [(SimpleMesh, simd_float4x4)])?
