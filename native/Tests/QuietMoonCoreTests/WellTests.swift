@@ -249,3 +249,20 @@ final class WellPhaseTests: XCTestCase {
         XCTAssertGreaterThan(phase.clock, start)
     }
 }
+
+final class WellStageTests: XCTestCase {
+    private let ground: (Double, Double) -> Double = { x, z in 0.6 * sin(x * 0.05) + 0.4 * cos(z * 0.07) }
+
+    func testEveryCheckpointCanBeReachedAgain() {
+        let start = WellPhase(site: WellSite.beside(cablePoint: [300, -200], ground: ground), terrain: ground)
+        XCTAssertNil(WellStage.reached(by: start))
+        var clock = start.clock
+        for stage in WellStage.allCases {
+            guard let p = stage.fastForward(start, terrain: ground) else { return XCTFail("never reached \(stage)") }
+            XCTAssertEqual(WellStage.reached(by: p), stage)
+            XCTAssertNil(p.caption)
+            XCTAssertGreaterThan(p.clock, clock)
+            clock = p.clock
+        }
+    }
+}

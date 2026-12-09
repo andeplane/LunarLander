@@ -67,3 +67,27 @@ start at a phase or checkpoint.
 With `--autoplay` cards press themselves after 1.5 s and each phase flies, drives or walks
 itself (each phase provides its own autopilot). `--hud-snapshot` draws the campaign HUD into
 the snapshots.
+
+## Phase 3: the Well
+
+Rules in `QuietMoonCore/Well` (pure Swift, tested in `WellTests.swift`), drawing in
+`QuietMoonRender/Well` plus the terrain hole (`WellHoleShaders.swift`, function constant 20),
+the Mac host in `QuietMoonMac/Well/WellPhaseHost.swift`.
+
+| File | What it is |
+| --- | --- |
+| `WellSite` | The pit: 50 m mouth, 105 m deep, shaft then bell, rubble cone on the floor, landmarks (camp, cache, listening post, tally wall, graves, cold-wall alcove), the analytic test for sunlight below the rim. Placed one mouth radius east of `places["well"]` (phase 2's rim point), or found near (3200, −1400). |
+| `WellHoist` | The hoist: up to five packs clipped two metres apart under the arm; slow / medium / fast; a fast wheel swings them into the throat (two strikes crack a pack). |
+| `WellPhase` | Everything else: walking, the line and its knot, tasks with durations, the bottle (8 h, one real second is 30 story seconds), the buggy's battery and sleeping to charge it, Heron's passes, captions and reveals, objectives, success and failure. |
+| `WellAutopilot` | Plays the whole phase (tests, `--autoplay`). `WellStage` (`floor`, `hoist`, `loaded`) are the checkpoint ids; a restart replays the autopilot up to the stage. |
+
+Hands over to phase 4: `counts["fuelPacks"]` (intact 40 kg packs on the trailer),
+`counts["crackedPacks"]`, `oxygenBottles` (spares plus the one worn), `batteryPercent`,
+`clockHours`, flags `well.recording`, `well.teoHeardRecording`, `well.cores`, and
+`places["wellCenter"]`. The packs are not in the Plover's tanks yet; the HUD shows the CLIMB
+they would give.
+
+Keys: W/A/S/D (W/S on the line), Shift runs, mouse or ←/→ looks, E does what the prompt says,
+H runs the wheel, ↑/↓ its speed, L the lamp, Z sleeps at the buggy. Headless, the whole phase
+plays with `--campaign --campaign-phase 3 --autoplay --warp 20` (the autopilot steps 20 times a
+frame); `--campaign-at floor|hoist|loaded` starts later.

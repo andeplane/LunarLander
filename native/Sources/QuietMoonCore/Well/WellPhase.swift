@@ -163,6 +163,8 @@ public struct WellPhase: Sendable, Equatable {
     public private(set) var objectives = WellStory.objectives()
     public private(set) var captions: [WellCaption] = []
     public private(set) var captionAge = 0.0
+    /// Goes up by one each time a new caption comes to the front (hosts mirror captions by it).
+    public private(set) var captionSerial = 0
     public var lampOn = true
 
     // Rope
@@ -763,8 +765,20 @@ public struct WellPhase: Sendable, Equatable {
     // MARK: Captions
 
     private mutating func say(_ lines: [WellCaption]) {
-        if captions.isEmpty { captionAge = 0 }
+        guard !lines.isEmpty else { return }
+        if captions.isEmpty {
+            captionAge = 0
+            captionSerial += 1
+        }
         captions += lines
+    }
+
+    /// Drops the captions waiting (after a fast-forward to a checkpoint).
+    public mutating func clearCaptions() {
+        guard listenLeft == 0 else { return }
+        captions = []
+        captionAge = 0
+        captionSerial += 1
     }
 
     private mutating func sayOnce(_ key: String, _ lines: [WellCaption]) {
@@ -779,6 +793,7 @@ public struct WellPhase: Sendable, Equatable {
         if captionAge >= current.seconds || skip {
             captions.removeFirst()
             captionAge = 0
+            if !captions.isEmpty { captionSerial += 1 }
             if listenLeft > 0 {
                 listenLeft -= 1
                 if listenLeft == 0, mode == .listening {

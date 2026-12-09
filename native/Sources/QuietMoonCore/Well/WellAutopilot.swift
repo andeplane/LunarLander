@@ -179,3 +179,44 @@ public struct WellAutopilot: Sendable {
         i.run = dist > 12 && p.carriedPack == nil
     }
 }
+
+/// Places in the phase a saved game can restart from (the campaign checkpoint id is the raw value).
+public enum WellStage: String, CaseIterable, Sendable {
+    /// First time on the floor, the crew's camp in front of her.
+    case floor
+    /// The hoist is rigged over the lip; the packs are still below.
+    case hoist
+    /// Four or more packs on the trailer; what is left is the climb out and the roll west.
+    case loaded
+
+    /// The latest stage the phase has reached, if any.
+    public static func reached(by phase: WellPhase) -> WellStage? {
+        if phase.intactTrailerPacks >= 4 { return .loaded }
+        if phase.hoist.rigged { return .hoist }
+        if phase.reachedFloor { return .floor }
+        return nil
+    }
+
+    fileprivate var order: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+
+    /// Plays the phase with the autopilot until this stage is reached and Kaia stands still on
+    /// her feet: how a restart from a checkpoint puts the world back. Nil if it never gets there.
+    public func fastForward(_ phase: WellPhase, terrain: (Double, Double) -> Double) -> WellPhase? {
+        var p = phase
+        var pilot = WellAutopilot()
+        let dt = 1.0 / 30
+        for _ in 0..<(3600 * 30) {
+            if let at = Self.reached(by: p), at.order >= order, case .walk = p.mode {
+                p.clearCaptions()
+                return p
+            }
+            let input = pilot.input(for: p, dt: dt, terrain: terrain)
+            _ = p.step(dt: dt, input: input, terrain: terrain)
+            switch p.mode {
+            case .finished, .failed: return nil
+            default: break
+            }
+        }
+        return nil
+    }
+}
