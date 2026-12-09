@@ -908,6 +908,9 @@ final class GameController: NSObject, MTKViewDelegate {
     /// Writes a rendered frame: an SDR target as a PNG, an EDR (rgba16Float) target through
     /// writeHDRSnapshot, which tone-clips it to a PNG and adds the HDR files beside it.
     func writeFrame(_ texture: MTLTexture, to url: URL, overlay: CGImage? = nil) {
+        // --snapshot-dir may not exist yet: without this the first frames were dropped silently
+        // until something else (photo mode) happened to create the folder
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if texture.pixelFormat == .rgba16Float {
             writeHDRSnapshot(texture, png: url, overlay: overlay)
         } else {
