@@ -9,7 +9,7 @@ for Apple Vision Pro. The plan, architecture and milestones are in the
 | Target | What it is |
 | --- | --- |
 | `QuietMoonCore` | Platform-free game logic ported line by line from `src/`: Alea PRNG and simplex noise (bit-identical to the npm packages), terrain relief, craters, chunk meshes, height sampler, LOD selection, the lander flight model (attitude controller, engine, rigid body), missions, pad search and scoring. |
-| `QuietMoonRender` | Metal renderer: chunk streaming on background threads, camera-relative rendering with planetary curvature, regolith (Lommel-Seeliger) lighting, sky with Milky Way, sun and Earth, 4× MSAA HDR and ACES tone mapping. The scene pass renders into any target so the visionOS host can reuse it per eye. |
+| `QuietMoonRender` | Metal renderer: chunk streaming on background threads, camera-relative rendering with planetary curvature, regolith (Lommel-Seeliger) lighting, the surface map clipmap (below), sky with Milky Way, sun and Earth, 4× MSAA HDR and ACES tone mapping. The scene pass renders into any target so the visionOS host can reuse it per eye. |
 | `QuietMoonMac` | macOS app: SwiftUI window, Metal view, keyboard input, HUD and mission screens. |
 | `QuietMoonCoreTests` | Golden tests against values generated from the TypeScript engine, plus physics sanity tests. |
 
@@ -40,6 +40,28 @@ tests:
 npx tsx native/scripts/golden.ts   # from the repository root
 cd native && swift test
 ```
+
+## Surface map (native only)
+
+Beyond about a kilometre the terrain triangles are metres wide (50 m on the far
+grid), so vertex normals alone leave the ground soft and every crater smaller
+than a triangle disappears. The surface map fixes that per pixel. It is a
+clipmap of five 2048² textures centred on the camera, at 2, 4, 8, 16 and 32 m
+per texel (the last one reaches 32 km), generated on background threads by
+`QuietMoonCore/SurfaceMap.swift` from the same height function and crater
+population as the meshes, and re-centred as the camera travels. Each texel
+holds:
+
+- the terrain slope, used as the lighting normal wherever the mesh is coarser
+  than the map, and
+- albedo: bright ejecta blankets and rays around young craters, broad darker
+  patches, brighter highland on the massifs and darker floors in large old
+  craters. The shader adds a little darkening on steep slopes.
+
+`--no-surface-map` renders the terrain without it, and `--surface-tune K=V,...`
+overrides its settings for one run (see the option list at the top of
+`Sources/QuietMoonMac/App.swift`). The look is set by `SurfaceVariety` (what is
+baked) and the strengths on `SurfaceClipmap` (how the shader applies it).
 
 ## Milestone 1 scope
 
