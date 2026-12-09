@@ -51,7 +51,11 @@ final class TrailPhaseHost: CampaignPhaseHost {
                 $0.setTanks(Double(TrailProgress().tanks))
             }
             // A checkpoint after stripping the ship: the same propellant lifts less
-            if mode.phase.progress.flags.contains("stripped") { $0.ploverDryKg = PloverSpec.strippedDryKg }
+            if mode.phase.progress.flags.contains("stripped") {
+                $0.ploverDryKg = PloverSpec.strippedDryKg
+                let tanks = Double(mode.phase.progress.tanks)
+                if $0.tanks < tanks { $0.setTanks(tanks) }
+            }
             $0.places["lander"] = CampaignPlace(x: plover.x, z: plover.y)
         }
         for line in mode.phase.captions { director.say(line.storyLine) }
