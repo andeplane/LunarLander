@@ -863,6 +863,7 @@ final class GameController: NSObject, MTKViewDelegate {
             scene.padCenter = nil
         }
 
+        scene.impactPoint = landerImpactPoint()
         updateLanderOverlay(camera: scene.camera, aspect: viewAspect)
         render(scene, sampler.height(scene.camera.position.x, scene.camera.position.z))
 

@@ -104,6 +104,13 @@ extension GameController {
 
     /// Pad designator for this frame's camera: ◇ over the pad while it is in view, otherwise an
     /// arrow on the screen edge toward it. Published only when it changes.
+    /// Where the amber impact reticle goes this frame; nil outside a lander flight and
+    /// whenever the craft is not sinking fast enough to need it.
+    func landerImpactPoint() -> SIMD3<Double>? {
+        guard front.screen == .playing, !exploring, !driving, !landerScreens.pickerOpen else { return nil }
+        return game.impactPoint
+    }
+
     func updateLanderOverlay(camera: Camera, aspect: Double) {
         var data = LanderOverlayData()
         let inLander = front.screen == .playing && !exploring && !driving && !landerScreens.pickerOpen
@@ -114,7 +121,9 @@ extension GameController {
             let screen = view.project(pad, planetRadius: renderer.lighting.planetRadius)
             let dx = pad.x - camera.position.x, dz = pad.z - camera.position.z
             data.pad = PadDesignator.make(screen: screen, bearing: bearingRelativeToHeading(x: dx, z: dz, heading: view.heading))
-            data.padDistance = LanderInstrumentMath.distanceLabel((dx * dx + dz * dz).squareRoot())
+            // The label is the lander's distance (the PAD readout), not the camera's
+            let lx = pad.x - game.body.position.x, lz = pad.z - game.body.position.z
+            data.padDistance = LanderInstrumentMath.distanceLabel((lx * lx + lz * lz).squareRoot())
         }
         if data != hud.landerOverlay.data { hud.landerOverlay.data = data }
     }

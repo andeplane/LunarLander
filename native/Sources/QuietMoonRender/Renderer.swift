@@ -38,6 +38,8 @@ public struct SceneState {
     public var drawCockpit = false
     public var engineThrottle: Double = 0
     public var padCenter: SIMD3<Double>? = nil
+    /// Lander game: where the craft will touch down if it falls freely (amber ground reticle).
+    public var impactPoint: SIMD3<Double>? = nil
     /// The Apollo rover, when driving.
     public var rover: RoverPose? = nil
     public var padRadius: Double = 10
@@ -142,6 +144,7 @@ public final class Renderer {
     private let beaconMesh: SimpleMesh
     private var padRing: SimpleMesh?
     private var padRingCenter: SIMD3<Double>?
+    private var impactRing: SimpleMesh?
 
     private var hdrMSAA: MTLTexture?
     private var hdrResolved: MTLTexture?
@@ -687,6 +690,18 @@ public final class Renderer {
                                       flags: [1, 1, 0, 0])
             if beaconAlpha > 0.001 { drawMesh(enc, beaconMesh, &beacon, &frame) }
             drawCalls += 2
+        }
+        // Impact reticle: a small amber ring lying on the ground (transparent, no depth write)
+        if let ip = scene.impactPoint {
+            let ring = impactRing ?? SimpleMesh.groundRing(device: device, inner: 0.55, outer: 0.75, segments: 48) { _, _ in 0.04 }
+            impactRing = ring
+            enc.setRenderPipelineState(transparentPipeline)
+            enc.setDepthStencilState(depthReadOnly)
+            enc.setCullMode(.none)
+            var draw = DrawUniforms(model: simd_float4x4(translation: (ip - cam.position).float3), color: [0, 0, 0, 0.9],
+                                    emissive: [1.0 * 1.3, 0.70 * 1.3, 0.28 * 1.3, 0], flags: [1, 1, 0, 0])
+            drawMesh(enc, ring, &draw, &frame)
+            drawCalls += 1
         }
         enc.endEncoding()
         lastDrawCalls = drawCalls

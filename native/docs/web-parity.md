@@ -116,7 +116,7 @@ Status values:
 | Blinking SLOPE warning below 15 m over ground steeper than 12° | Yes | Yes, under the readiness strip | Done |
 | Pad ring and pulsing beacon column | Yes | Yes | Same |
 | "×n" label on the beacon when the multiplier is above 1 | Yes | No | Later (small; needs text in the 3D scene) |
-| Amber impact reticle at the predicted touchdown point while sinking faster than 0.5 m/s | Yes | No | **Fix now** (P3, only if it can be done with a small renderer hook; otherwise leave as Later) |
+| Amber impact reticle at the predicted touchdown point while sinking faster than 0.5 m/s | Yes | Yes: an amber ground ring (`SceneState.impactPoint`), same size and rule as the web | Done |
 | Camera label | No | Yes | Mac extra |
 | First-run tips | No | Yes | Mac extra |
 
