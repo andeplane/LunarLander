@@ -8,3 +8,4 @@ All 1920x1200 offscreen, no audio.
 - lander-missions/: --missions with no scores (cards sit in a ScrollView, which the offscreen ImageRenderer does not draw)
 - lander-missions-demo/: --missions --demo-scores 0:900:3,1:700:2, picker with cards
 - orbit/: --orbit --autoplay, t=5
+- rover-dash-2/: after ee26c39 (three panel textures), --drive --autoplay --camera cab@4 at t=8 (270°, 0010 m) and t=12 (296°, 0025 m)
