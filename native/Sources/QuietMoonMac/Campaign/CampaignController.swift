@@ -190,6 +190,8 @@ final class CampaignController {
 
     /// Shows a card; `action(primary)` runs when the player presses its button.
     func showCard(_ card: CampaignCard, action: @escaping (Bool) -> Void) {
+        print("CAMPAIGN card \(card.kicker) / \(card.title)\(card.figure.map { " figure=\($0)" } ?? "") tanks=\(String(format: "%.1f", director.state.tanks)) objective=\(director.objectives.current?.id ?? "-")")
+        fflush(stdout)
         hud.data.card = card
         cardAction = action
         cardShownAt = time
@@ -224,7 +226,11 @@ final class CampaignController {
         if let wait = autoCards, hud.data.card != nil, time - cardShownAt >= wait { pressCard(primary: true) }
         let cardFrozen = frozen || hud.data.card != nil
         prompt = nil
-        if !cardFrozen { _ = director.tick(dt: dt) }
+        if !cardFrozen, let line = director.tick(dt: dt) {
+            // Headless runs read the story from the log
+            print("CAMPAIGN \(CampaignState.clockText(director.state.clockHours)) \(line.speaker.rawValue.isEmpty ? "-" : line.speaker.rawValue): \(line.text)")
+            fflush(stdout)
+        }
         phase?.update(game: game, director: director, scene: &scene, dt: cardFrozen ? 0 : dt, frozen: cardFrozen)
         if director.phaseComplete, phase != nil, hud.data.card == nil, cardAction == nil {
             // A phase that finished without its own end card moves straight on
