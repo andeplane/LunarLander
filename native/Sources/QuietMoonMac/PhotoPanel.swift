@@ -115,6 +115,10 @@ struct PhotoOverlay: View {
         .background(Color.black.opacity(0.74))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.15)))
         .cornerRadius(12)
+        // Swallow clicks and drags on the panel's empty parts so they never reach the game view
+        // behind it and turn the camera (the sliders' and buttons' own gestures still win).
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0))
     }
 
     private var sunText: String {
