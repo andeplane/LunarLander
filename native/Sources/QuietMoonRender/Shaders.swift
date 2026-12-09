@@ -13,6 +13,7 @@ struct FrameUniforms {
     float4 earthDir;        // xyz = direction to Earth, w = earthshine intensity
     float4 params0;         // planetRadius, ambientFill, backscatter, oppositionSurge
     float4 params1;         // exposure, time, sunHorizonFade, starBrightness
+    float4 skyRotation;     // quaternion: local sky -> world (curvature from travel)
 };
 
 struct DrawUniforms {
@@ -711,7 +712,10 @@ fragment float4 sky_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[
 
     // Milky Way sphere rotated PI/2 about X (CelestialSystem): world = Rx(PI/2) * local,
     // so local = (x, z, -y). three.js SphereGeometry UVs: phi = atan2(z, -x) in [0, 2PI).
-    float3 sd = float3(dir.x, dir.z, -dir.y);
+    // Undo the travel curvature rotation: world direction -> sky-local direction
+    float4 q = float4(-f.skyRotation.xyz, f.skyRotation.w);
+    float3 local = dir + 2.0 * cross(q.xyz, cross(q.xyz, dir) + q.w * dir);
+    float3 sd = float3(local.x, local.z, -local.y);
     float u = atan2(sd.z, -sd.x) / (2.0 * PI_F);  // repeat addressing wraps negatives
     float v = acos(clamp(sd.y, -1.0, 1.0)) / PI_F;
     float3 color = srgbToLinear(stars.sample(s, float2(u, v)).rgb) * f.params1.w;

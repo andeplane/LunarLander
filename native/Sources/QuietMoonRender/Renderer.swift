@@ -17,6 +17,7 @@ struct FrameUniforms {
     var earthDir: SIMD4<Float>
     var params0: SIMD4<Float>
     var params1: SIMD4<Float>
+    var skyRotation: SIMD4<Float>   // quaternion (ix, iy, iz, r): local sky -> world
 }
 
 struct DrawUniforms {
@@ -74,13 +75,24 @@ public struct Lighting {
     public var oppositionSurge = 0.35
     public var starBrightness = 2.6
     public var planetRadius = 30_000.0
+    /// Curvature rotation of the whole sky (sun, Earth, stars) from travel over the Moon
+    /// (CelestialSystem parallel transport): 2πR of travel turns it once.
+    public var skyRotation = simd_quatd(angle: 0, axis: [0, 1, 0])
     public init() {}
+
+    /// One parallel-transport step for a horizontal move (celestialMath.applyCurvatureStep).
+    public mutating func applyCurvatureStep(dx: Double, dz: Double) {
+        let d = (dx * dx + dz * dz).squareRoot()
+        guard d > 1e-9, planetRadius > 0 else { return }
+        let step = simd_quatd(angle: d / planetRadius, axis: [-dz / d, 0, dx / d])
+        skyRotation = simd_normalize(step * skyRotation)
+    }
 
     static func direction(_ az: Double, _ el: Double) -> SIMD3<Double> {
         [sin(az) * cos(el), sin(el), cos(az) * cos(el)]
     }
-    public var sunDirection: SIMD3<Double> { Self.direction(sunAzimuth, sunElevation) }
-    public var earthDirection: SIMD3<Double> { Self.direction(earthAzimuth, earthElevation) }
+    public var sunDirection: SIMD3<Double> { skyRotation.act(Self.direction(sunAzimuth, sunElevation)) }
+    public var earthDirection: SIMD3<Double> { skyRotation.act(Self.direction(earthAzimuth, earthElevation)) }
 }
 
 /// src/rendering/exposure.ts
@@ -109,6 +121,7 @@ public final class Renderer {
     private lazy var heroRocks = HeroRocks(device: device)
     private var landerModel: LanderModel?
     private var roverModel: RoverModel?
+    private var lastSkyObserver: SIMD3<Double>?
     private let roverPipeline: MTLRenderPipelineState
     private var pebbles: PebbleRenderer?
     private let pebblePipeline: MTLRenderPipelineState
@@ -340,7 +353,9 @@ public final class Renderer {
             sunDir: SIMD4<Float>(sun.float3, Float(lighting.sunIntensity * fade)),
             earthDir: SIMD4<Float>(lighting.earthDirection.float3, Float(lighting.sunIntensity * lighting.earthshineMultiplier)),
             params0: [Float(lighting.planetRadius), Float(lighting.ambientFill), Float(lighting.backscatter), Float(lighting.oppositionSurge)],
-            params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness)])
+            params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness)],
+            skyRotation: [Float(lighting.skyRotation.imag.x), Float(lighting.skyRotation.imag.y),
+                          Float(lighting.skyRotation.imag.z), Float(lighting.skyRotation.real)])
     }
 
     /// Updates streaming and renders one frame into `drawable`.
@@ -384,6 +399,10 @@ public final class Renderer {
     public func encode(scene: SceneState, views: [RenderView], groundHeight: Double, into cmd: MTLCommandBuffer) {
         guard let first = views.first else { return }
         let width = first.color.width, height = first.color.height
+        // The sky turns as the observer travels over the curved Moon
+        let cp = scene.camera.position
+        if let last = lastSkyObserver { lighting.applyCurvatureStep(dx: cp.x - last.x, dz: cp.z - last.z) }
+        lastSkyObserver = cp
         terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: Double(height))
         if let rocks = rockLibrary, drawRocks {
             heroRocks.update(camera: scene.camera, viewportHeight: Double(height), terrain: terrain, library: rocks)

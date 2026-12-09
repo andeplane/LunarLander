@@ -92,6 +92,10 @@ struct PlayerSettings: Codable, Equatable {
 final class FrontEndModel: ObservableObject {
     enum Screen { case menu, playing, paused, settings }
     @Published var screen: Screen = .menu
+    enum MenuPage { case main, modes }
+    @Published var menuPage: MenuPage = .main
+    /// The game mode under the mouse on the mode menu: the background shows it.
+    @Published var hoverMode: PlayMode?
     /// Where Back from settings goes.
     @Published var settingsReturn: Screen = .menu
     @Published var mode: PlayMode = .lander
@@ -174,63 +178,35 @@ struct FrontEndView: View {
         VStack(spacing: 0) {
             Spacer()
             Text("QUIET MOON").font(.system(size: 64, weight: .thin)).tracking(18).foregroundColor(.white)
-            Text("Explore a procedural Moon").font(.system(size: 16)).foregroundColor(.white.opacity(0.65)).padding(.top, 6)
-            VStack(spacing: 10) {
-                ForEach(Array([PlayMode.explore, .lander].enumerated()), id: \.offset) { i, mode in
-                    menuButton(mode.title, mode.subtitle, key: "\(i + 1)") { model.start(mode) }
+            Text(model.menuPage == .main ? "Explore a procedural Moon" : "Choose how to explore")
+                .font(.system(size: 16)).foregroundColor(.white.opacity(0.65)).padding(.top, 6)
+            Group {
+                if model.menuPage == .main {
+                    VStack(spacing: 12) {
+                        MenuButton(title: "Play", primary: true) { model.menuPage = .modes }
+                        MenuButton(title: "Settings") { model.settingsReturn = .menu; model.screen = .settings }
+                        MenuButton(title: "Quit") { model.quit() }
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        ModeButton(mode: .explore, key: "1", model: model)
+                        ModeButton(mode: .lander, key: "2", model: model)
+                        ModeButton(mode: nil, key: "", model: model)
+                        ModeButton(mode: .rover, key: "3", model: model)
+                        MenuButton(title: "Back") { model.hoverMode = nil; model.menuPage = .main }
+                            .padding(.top, 8)
+                    }
                 }
-                menuButton("Orbital descent", "Deorbit the lunar module and fly it to touchdown", key: "", enabled: false,
-                           badge: "COMING SOON") {}
-                menuButton(PlayMode.rover.title, PlayMode.rover.subtitle, key: "3") { model.start(.rover) }
             }
             .padding(.top, 36)
-            HStack(spacing: 24) {
-                Button("Settings") { model.settingsReturn = .menu; model.screen = .settings }
-                Button("Quit") { model.quit() }
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundColor(.white.opacity(0.7))
-            .padding(.top, 22)
             Spacer()
-            Text("Choose with the mouse or press 1-3")
+            Text(model.menuPage == .main ? "Return to play" : "Choose with the mouse or press 1-3  ·  Esc back")
                 .font(.system(size: 12)).foregroundColor(.white.opacity(0.45)).padding(.bottom, 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LinearGradient(colors: [.black.opacity(0.55), .black.opacity(0.15), .black.opacity(0.55)],
-                                   startPoint: .top, endPoint: .bottom))
-    }
-
-    private func menuButton(_ title: String, _ subtitle: String, key: String, enabled: Bool = true, badge: String? = nil,
-                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                Text(key).font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    .frame(width: 22, height: 22)
-                    .background(Color.white.opacity(key.isEmpty ? 0 : 0.12)).cornerRadius(4)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text(title).font(.system(size: 19, weight: .semibold))
-                        if let badge {
-                            Text(badge).font(.system(size: 9, weight: .bold)).tracking(1)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Color.white.opacity(0.15)).cornerRadius(3)
-                        }
-                    }
-                    Text(subtitle).font(.system(size: 13)).opacity(0.65)
-                }
-                Spacer()
-            }
-            .foregroundColor(.white.opacity(enabled ? 1 : 0.4))
-            .padding(.horizontal, 18).padding(.vertical, 12)
-            .frame(width: 440)
-            .background(Color.black.opacity(0.45))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.18)))
-            .cornerRadius(8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
+        .background(LinearGradient(colors: [.black.opacity(0.45), .clear, .black.opacity(0.45)],
+                                   startPoint: .top, endPoint: .bottom).allowsHitTesting(false))
+        .animation(.easeInOut(duration: 0.2), value: model.menuPage)
     }
 
     private var pauseMenu: some View {
@@ -257,6 +233,87 @@ struct FrontEndView: View {
             wideButton(mode == .explore ? "START FLYING" : "START DRIVING", primary: true) { model.beginMode() }
             Text("Return to start").font(.system(size: 12)).opacity(0.5)
         }
+    }
+}
+
+/// Main menu entry with hover and press states.
+struct MenuButton: View {
+    let title: String
+    var primary = false
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title.uppercased())
+                .font(.system(size: 17, weight: .semibold)).tracking(4)
+                .frame(width: 300).padding(.vertical, 13)
+                .foregroundColor(hovered ? .black : .white)
+                .background(hovered ? accent : Color.black.opacity(primary ? 0.55 : 0.4))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(hovered ? accent : Color.white.opacity(primary ? 0.45 : 0.2)))
+                .cornerRadius(8)
+                .scaleEffect(hovered ? 1.04 : 1)
+                .shadow(color: accent.opacity(hovered ? 0.5 : 0), radius: 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovered)
+    }
+}
+
+/// A game mode card: hovering it turns the background to that mode.
+struct ModeButton: View {
+    let mode: PlayMode?
+    let key: String
+    @ObservedObject var model: FrontEndModel
+    @State private var hovered = false
+
+    var body: some View {
+        let enabled = mode != nil
+        let lit = hovered && enabled
+        Button { if let mode { model.start(mode) } } label: {
+            HStack(spacing: 14) {
+                Text(key).font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .frame(width: 22, height: 22)
+                    .background(Color.white.opacity(key.isEmpty ? 0 : (lit ? 0.3 : 0.12))).cornerRadius(4)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(mode?.title ?? "Orbital descent").font(.system(size: 19, weight: .semibold))
+                        if !enabled {
+                            Text("COMING SOON").font(.system(size: 9, weight: .bold)).tracking(1)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.white.opacity(0.15)).cornerRadius(3)
+                        }
+                    }
+                    Text(mode?.subtitle ?? "Deorbit the lunar module and fly it to touchdown").font(.system(size: 13)).opacity(0.7)
+                }
+                Spacer()
+                if enabled { Text("›").font(.system(size: 26, weight: .light)).opacity(lit ? 1 : 0.3) }
+            }
+            .foregroundColor(.white.opacity(enabled ? 1 : 0.4))
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .frame(width: 460)
+            .background(lit ? accent.opacity(0.28) : Color.black.opacity(0.45))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(lit ? accent : Color.white.opacity(0.18), lineWidth: lit ? 1.5 : 1))
+            .cornerRadius(8)
+            .scaleEffect(lit ? 1.03 : 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(!enabled)
+        .onHover { inside in
+            hovered = inside
+            if inside { model.hoverMode = mode } else if model.hoverMode == mode { model.hoverMode = nil }
+        }
+        .animation(.easeOut(duration: 0.15), value: hovered)
+    }
+}
+
+/// Slight push-in while the mouse button is down.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.97 : 1).opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
 
@@ -290,15 +347,29 @@ private func dialog<Content: View>(@ViewBuilder _ content: () -> Content) -> som
 }
 
 private func wideButton(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-        Text(title).font(.system(size: 15, weight: .semibold)).tracking(primary ? 2 : 0)
-            .frame(width: 260).padding(.vertical, 10)
-            .background(primary ? accent.opacity(0.85) : Color.white.opacity(0.1))
-            .foregroundColor(primary ? .black : .white)
-            .cornerRadius(7)
-            .contentShape(Rectangle())
+    WideButton(title: title, primary: primary, action: action)
+}
+
+private struct WideButton: View {
+    let title: String
+    let primary: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 15, weight: .semibold)).tracking(primary ? 2 : 0)
+                .frame(width: 260).padding(.vertical, 10)
+                .background(primary ? accent.opacity(hovered ? 1 : 0.8) : Color.white.opacity(hovered ? 0.24 : 0.1))
+                .foregroundColor(primary ? .black : .white)
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(hovered ? 0.5 : 0)))
+                .cornerRadius(7)
+                .scaleEffect(hovered ? 1.03 : 1)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovered)
     }
-    .buttonStyle(.plain)
 }
 
 struct SettingsView: View {
