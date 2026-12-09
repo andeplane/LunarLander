@@ -40,9 +40,10 @@ Run B, 42 s wall (the two poses that stream new terrain, 20 s each):
 | before-11-h8000-yaw030.jpg | 0,0,8000,30,-50 | B, 20 s |
 | before-12-x2000-z1500-h600-yaw075.jpg | 2000,1500,600,75,-12 | B, 40 s |
 
-Benchmark on main, `--offscreen 2880x1800 --benchmark 15` (Mac under heavy load from
-other builds, so treat as noisy): 59.4 and 104.3 fps in two runs (3.50 M triangles);
-with `--poses "0,0,300,30,-6"` 84.1 fps (3.14 M triangles).
+Benchmark on main, `--offscreen 2880x1800 --benchmark 15` (3.50 M triangles, 441 chunks):
+115.1, 114.4 and 116.4 fps in three back-to-back runs. Two earlier runs, while other
+builds were loading the Mac harder, gave 59.4 and 104.3 fps, so compare like with like.
+With `--poses "0,0,300,30,-6"` one run gave 84.1 fps (3.14 M triangles), also under load.
 
 ## Headless patch used for these runs
 
