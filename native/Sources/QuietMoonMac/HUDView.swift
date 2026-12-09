@@ -35,7 +35,7 @@ struct HUDView: View {
             if d.driving { roverOverlay }
             if !d.explore && !d.driving && (d.phase == .flying || d.phase == .landed || d.phase == .crashed) {
                 instruments
-                LanderInstrumentsOverlay(d: d)
+                LanderInstrumentsOverlay(d: d, overlay: model.landerOverlay)
             }
             if !d.explore && !d.driving && d.phase == .crashed, let reason = d.crashReason {
                 banner(reason, color: .red)
@@ -104,9 +104,9 @@ struct HUDView: View {
                 VStack(alignment: .trailing, spacing: 6) {
                     readout("PAD", String(format: "%.0f m", d.padDistance))
                     readout("BRG", String(format: "%+.0f°", d.padBearingDeg))
-                    readout("FUEL", String(format: "%.0f%%  %.0f kg", d.fuelFraction * 100, d.fuelKg),
-                            color: d.fuelFraction < 0.15 ? .red : .white)
+                    readout("FUEL", d.fuelReadout, color: d.fuelColor)
                     if d.hoverHold { Text("HOVER HOLD").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundColor(.cyan) }
+                    if d.lander.hoverHoldUsed { LanderAssistTag() }
                     if d.autoplay { Text("AUTOPILOT").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundColor(.yellow) }
                 }
             }

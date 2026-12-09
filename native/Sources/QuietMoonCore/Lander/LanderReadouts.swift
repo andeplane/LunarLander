@@ -134,9 +134,6 @@ public enum LanderInstrumentMath {
     public static let driftFullScale = 3.0
     /// Pitch and roll shown on the attitude ball are clamped to this (degrees).
     public static let attitudeClampDeg = 30.0
-    /// Edge arrow distance from the screen centre, as a fraction of the view (42%).
-    public static let arrowEdgeFraction = 0.42
-
     /// Offset of the drift dot from the scope centre (+x right, +y down); `travel` is the
     /// dot's reach at full scale. Forward drift moves the dot up.
     public static func driftDotOffset(speed: Double, direction: Double, travel: Double) -> SIMD2<Double> {
@@ -232,18 +229,21 @@ public enum PadDesignator: Equatable, Sendable {
     /// `angleDeg` turns the ▲ glyph clockwise from straight up.
     case arrow(x: Double, y: Double, angleDeg: Double)
 
+    /// How far the edge arrow sits from the screen centre, as fractions of the view's width and
+    /// height. The web puts it on a box 42% out; here it rides an ellipse, which keeps it inside
+    /// the Mac HUD's corner readouts and its left instrument column.
+    public static let arrowReach = SIMD2<Double>(0.39, 0.40)
+
     /// `bearing` is the pad's bearing relative to the view heading (radians): the arrow sits
-    /// on the edge box in that direction (0 = ahead = top of the screen) and points outward.
-    public static func make(screen: ScreenPoint?, bearing: Double) -> PadDesignator {
+    /// near the screen edge in that direction (0 = ahead = top of the screen) and points outward.
+    public static func make(screen: ScreenPoint?, bearing: Double, reach: SIMD2<Double> = arrowReach) -> PadDesignator {
         if let s = screen, s.onScreen {
             // Quantised to 0.1% of the view, like the web HUD
             return .marker(x: jsRound((s.x + 1) * 500) / 1000, y: jsRound((1 - s.y) * 500) / 1000)
         }
         let deg = jsRound(bearing * 180 / .pi)
         let rad = deg * .pi / 180
-        let dx = sin(rad), dy = -cos(rad)
-        let t = LanderInstrumentMath.arrowEdgeFraction / max(abs(dx), abs(dy), 1e-6)
-        return .arrow(x: 0.5 + dx * t, y: 0.5 + dy * t, angleDeg: deg)
+        return .arrow(x: 0.5 + sin(rad) * reach.x, y: 0.5 - cos(rad) * reach.y, angleDeg: deg)
     }
 }
 

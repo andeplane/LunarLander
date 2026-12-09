@@ -16,6 +16,7 @@
 //   --snapshot-agl A,B  with --offscreen: also write qm_agl_AAA.png the first time the flying lander
 //                       sinks below each height above ground (metres)
 //   --missions          open the lander's mission picker at start (headless checks of the picker)
+//   --controls          open the ? controls panel at start (headless checks of the key lists)
 //   --demo-scores LIST  best results for this run only, as M:SCORE:STARS,... (M is 0-based); kept in
 //                       memory, the saved scores are neither read nor written
 //   --stage NAME        put the lander in a state worth a screenshot: drop (60 m over the pad, engine
@@ -55,6 +56,7 @@ struct LaunchOptions {
     var hudSnapshot = false
     var snapshotAGL: [Double] = []
     var missions = false
+    var showControls = false
     var demoScores: [(Int, Double, Int)] = []
     var stage: String?
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
@@ -102,6 +104,7 @@ struct LaunchOptions {
             case "--hud-snapshot": o.hudSnapshot = true
             case "--snapshot-agl": i += 1; o.snapshotAGL = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
             case "--missions": o.missions = true
+            case "--controls": o.showControls = true
             case "--demo-scores":
                 i += 1
                 o.demoScores = (args[safe: i] ?? "").split(separator: ",").compactMap { item in

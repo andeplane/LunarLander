@@ -1,6 +1,6 @@
 // The Fly the Lander glue between GameController and the lander screens and
 // instruments: the mission picker flow, button clicks, the per-frame pad
-// designator, and the headless helpers (--hud-snapshot, --missions,
+// designator, and the headless helpers (--hud-snapshot, --missions, --controls,
 // --demo-scores, --stage, --snapshot-agl). GameController calls in through
 // one-line hooks; the rules themselves live in QuietMoonCore and are tested there.
 
@@ -123,7 +123,7 @@ extension GameController {
 // MARK: Headless helpers
 
 extension GameController {
-    /// --demo-scores, --missions and --stage (see the App.swift header).
+    /// --demo-scores, --missions, --controls and --stage (see the App.swift header).
     func setUpLanderHeadless() {
         if !options.demoScores.isEmpty {
             // Kept in memory for this run: the player's saved scores are neither read nor written
@@ -134,6 +134,7 @@ extension GameController {
         landerScreens.pendingAGLSnapshots = options.snapshotAGL.sorted(by: >)
         if let stage = options.stage { stageLander(stage) }
         if options.missions { openMissionPicker() }
+        if options.showControls { front.showControls = true }
     }
 
     /// Puts the lander somewhere worth a screenshot before launch:

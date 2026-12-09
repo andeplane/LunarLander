@@ -488,27 +488,36 @@ final class ScreenProjectionTests: XCTestCase {
             return nil
         }
         let off = ScreenPoint(x: 0.2, y: -1.4, onScreen: false)
+        let reach = PadDesignator.arrowReach
         // Ahead: top edge, pointing up
         var a = arrow(off, 0)
         XCTAssertEqual(a?.x ?? -1, 0.5, accuracy: 1e-9)
-        XCTAssertEqual(a?.y ?? -1, 0.08, accuracy: 1e-9)
+        XCTAssertEqual(a?.y ?? -1, 0.5 - reach.y, accuracy: 1e-9)
         XCTAssertEqual(a?.angle, 0)
         // To the right: right edge, pointing right
         a = arrow(nil, 90)
-        XCTAssertEqual(a?.x ?? -1, 0.92, accuracy: 1e-9)
+        XCTAssertEqual(a?.x ?? -1, 0.5 + reach.x, accuracy: 1e-9)
         XCTAssertEqual(a?.y ?? -1, 0.5, accuracy: 1e-9)
         XCTAssertEqual(a?.angle, 90)
         // Behind: bottom edge
         a = arrow(nil, 180)
-        XCTAssertEqual(a?.y ?? -1, 0.92, accuracy: 1e-9)
+        XCTAssertEqual(a?.x ?? -1, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(a?.y ?? -1, 0.5 + reach.y, accuracy: 1e-9)
         // Left: left edge
         a = arrow(nil, -90)
-        XCTAssertEqual(a?.x ?? -1, 0.08, accuracy: 1e-9)
+        XCTAssertEqual(a?.x ?? -1, 0.5 - reach.x, accuracy: 1e-9)
         XCTAssertEqual(a?.angle, -90)
-        // Diagonal: the corner of the edge box
+        // Diagonal: on the ellipse, well inside the corner where the readouts are
         a = arrow(nil, 45)
-        XCTAssertEqual(a?.x ?? -1, 0.92, accuracy: 1e-9)
-        XCTAssertEqual(a?.y ?? -1, 0.08, accuracy: 1e-9)
+        XCTAssertEqual(a?.x ?? -1, 0.5 + reach.x * 0.5.squareRoot(), accuracy: 1e-9)
+        XCTAssertEqual(a?.y ?? -1, 0.5 - reach.y * 0.5.squareRoot(), accuracy: 1e-9)
+        XCTAssertLessThan(a?.x ?? 1, 0.8)
+        XCTAssertGreaterThan(a?.y ?? 0, 0.2)
+        // The arrow never leaves the view
+        for deg in stride(from: -180.0, through: 180, by: 15) {
+            let p = arrow(nil, deg)
+            XCTAssertTrue((0.05...0.95).contains(p?.x ?? -1) && (0.05...0.95).contains(p?.y ?? -1), "\(deg)")
+        }
         // The arrow turns in whole degrees
         XCTAssertEqual(arrow(nil, 12.4)?.angle, 12)
     }
