@@ -470,8 +470,16 @@ final class DescentPhase: CampaignPhaseHost {
         if let auto = autoWalk, let walker = game.onFoot, !frozen {
             let step = auto.input(walker: walker, objective: director.objectives.current?.id)
             script = step.input
-            if step.interact { interact() }
-            game.onFoot?.yaw = step.yaw ?? walker.yaw
+            // Take the cairn down once the lines about the mirror's face have been read
+            if step.interact, !director.speaking { interact() }
+            if let yaw = step.yaw {
+                game.onFoot?.yaw = yaw
+            } else if let look = auto.lookTarget(objective: director.objectives.current?.id) {
+                // Standing still: look at what the story is about
+                let d = look - walker.eye
+                game.onFoot?.yaw = atan2(-d.x, -d.z)
+                game.onFoot?.pitch = atan2(d.y, simd_length(SIMD2(d.x, d.z)))
+            }
         }
         let blocked: (Double, Double) -> Bool = { [mirror] x, z in mirror.blocks(x: x, z: z) }
         scene.camera = game.stepOnFoot(dt: frozen ? 0 : dt, script: script, blocked: blocked)
@@ -575,12 +583,21 @@ private struct AutoWalk {
         case "cairn"?:
             target = SIMD2(site.cairn.x, site.cairn.z) + SIMD2(-1.6, 0)
             interact = simd_length(SIMD2(site.cairn.x, site.cairn.z) - p) < 2.4
-        case "trail"?: target = SIMD2(site.trailStart.x, site.trailStart.z) + SIMD2(site.trailDirection.x, site.trailDirection.z) * 60
+        case "trail"?: target = SIMD2(site.trailStart.x, site.trailStart.z) + SIMD2(site.trailDirection.x, site.trailDirection.z) * 44
         default: return (OnFootInput(), nil, false)
         }
         var step = go(to: target, from: p, lope: objective == "walk" || objective == "trail")
         step.interact = interact
         return step
+    }
+
+    /// Where to look while standing (nil = keep the heading).
+    func lookTarget(objective: String?) -> SIMD3<Double>? {
+        switch objective {
+        case "front"?, "cairn"?: return site.mirror + SIMD3(0, 1.8, 0)
+        case "trail"?: return site.trailStart + site.trailDirection * 30
+        default: return nil
+        }
     }
 
     private func go(to target: SIMD2<Double>, from p: SIMD2<Double>, lope: Bool) -> (input: OnFootInput, yaw: Double?, interact: Bool) {

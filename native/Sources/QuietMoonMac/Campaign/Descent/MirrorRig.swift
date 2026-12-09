@@ -24,7 +24,8 @@ struct MirrorRig {
 
     static let foil = SIMD3<Float>(0.78, 0.78, 0.80)
     static let mast = SIMD3<Float>(0.55, 0.55, 0.56)
-    static let print = SIMD3<Float>(0.045, 0.043, 0.04)
+    /// Bootprints: disturbed soil a little darker than the ground around them (not black).
+    static let print = SIMD3<Float>(0.085, 0.082, 0.078)
 
     init(site: PorchSite, sun: SIMD3<Double>, earth: SIMD3<Double>, sampler: TerrainHeightSampler) {
         self.site = site
@@ -123,7 +124,7 @@ struct MirrorRig {
 
     private static func footprint(at p: SIMD3<Double>, yaw: Double, sampler: TerrainHeightSampler) -> PropInstance {
         PropInstance(.box, at: p + SIMD3(0, 0.002, 0), orientation: simd_quatd(angle: -yaw, axis: [0, 1, 0]),
-                      scale: [0.30, 0.012, 0.12], color: Self.print, castsShadow: false)
+                      scale: [0.29, 0.006, 0.11], color: Self.print, castsShadow: false)
     }
 
     /// A thin rod between two points (cylinder along +y).
