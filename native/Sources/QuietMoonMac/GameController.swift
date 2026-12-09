@@ -833,8 +833,14 @@ final class GameController: NSObject, MTKViewDelegate {
         let heic = base.appendingPathExtension("heic")
         if let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB), let pq = CGColorSpace(name: CGColorSpace.itur_2100_PQ),
            let image = CIImage(mtlTexture: texture, options: [.colorSpace: linear]) {
+            // Core Image writes linear 1.0 as 100 nits in PQ, but PQ files are shown (and read back)
+            // with 203 nits as SDR white, so scale to keep 1.0 at SDR white
+            let k = CGFloat(203.0 / 100.0)
+            let scaled = image.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: k, w: 0)])
             // Metal textures start at the top row, Core Image at the bottom
-            try? CIContext(mtlDevice: renderer.device).writeHEIF10Representation(of: image.oriented(.downMirrored), to: heic,
+            try? CIContext(mtlDevice: renderer.device).writeHEIF10Representation(of: scaled.oriented(.downMirrored), to: heic,
                                                                                 colorSpace: pq, options: [:])
         }
         let total = Float(w * h)
