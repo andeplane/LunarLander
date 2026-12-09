@@ -353,7 +353,9 @@ extension GameController {
             photo.scriptEntered = true
             enterPhotoMode()
         }
-        guard photoActive, photo.scriptEntered else { return }
+        // Nothing else until the photo camera has drawn a frame (a stalled, heavily loaded run
+        // can otherwise reach the exit time in the very frame it enters)
+        guard photoActive, photo.scriptEntered, photo.camera != nil else { return }
         if let t = script.saveAt, !photo.scriptSaved, time >= t {
             photo.scriptSaved = true
             photo.saveRequested = true
