@@ -57,7 +57,7 @@ struct OrbitFrame {
     float4 viewport;     // xy = target size in pixels
     float4x4 shadow;     // eye-relative inertial -> craft shadow map clip space
     float4 shadowInfo;   // x = 1 when the craft shadow map is valid, y = texel size in uv, z = metres per uv unit
-    float4 ground;       // rgb = radiance of the sunlit ground below the craft
+    float4 ground;       // rgb = radiance of the sunlit ground below the craft, w = Milky Way lift
 };
 
 struct OrbitTerrain {
@@ -77,7 +77,7 @@ struct OrbitTerrain {
     float4 shadowInfo;   // y = texel size in uv, z = metres per uv unit
     float4 glow;         // xyz = engine light in the patch frame, w = its strength
     float4 blast;        // xyz = point on the ground under the engine (patch frame), w = dust blast strength
-    float4 time;         // x = seconds
+    float4 time;         // x = seconds, y = 1 when the baked regolith detail map is bound, zw = ground metres at the eye (mod 64)
 };
 
 struct OrbitDraw {
@@ -132,14 +132,25 @@ fragment float4 orbit_backdrop_fragment(OrbitFSOut in [[stage_in]], constant Orb
                                         texture2d<float> stars [[texture(0)]], texture2d<float> earthTex [[texture(1)]],
                                         sampler s [[sampler(0)]]) {
     float3 dir = normalize(f.camRight.xyz * (in.ndc.x * f.camRight.w) + f.camUp.xyz * (in.ndc.y * f.camUp.w) - f.camBack.xyz);
-    float3 color = orbitSrgbToLinear(orbitGlobeSample(stars, s, orbitGlobeUV(dir))) * f.params.y;
+    float3 sky = orbitSrgbToLinear(orbitGlobeSample(stars, s, orbitGlobeUV(dir)));
+    // Lift the faint haze of the Milky Way more than the stars, which are bright already
+    float skyLuma = dot(sky, float3(0.2126, 0.7152, 0.0722));
+    float3 color = sky * (f.params.y * (1.0 + f.ground.w * exp(-skyLuma * 24.0)));
 
-    // Sun disc and halo
+    // Sun: a small hard disc, a corona that falls off fast, and thin streaks like a lens would add
     float3 l = f.sunDir.xyz;
     float sunAngle = acos(clamp(dot(dir, l), -1.0, 1.0));
-    float sunRadius = 0.01;
-    color += float3(1.0, 0.97, 0.9) * 60.0 * (1.0 - smoothstep(sunRadius * 0.9, sunRadius * 1.05, sunAngle));
-    color += float3(1.0, 0.95, 0.85) * (0.6 * exp(-sunAngle / 0.02) + 0.05 * exp(-sunAngle / 0.12));
+    float sunRadius = 0.0065;
+    color += float3(1.0, 0.97, 0.9) * 40.0 * (1.0 - smoothstep(sunRadius * 0.85, sunRadius * 1.1, sunAngle));
+    color += float3(1.0, 0.95, 0.86) * (0.8 * exp(-sunAngle / 0.012) + 0.09 * exp(-sunAngle / 0.06) + 0.010 * exp(-sunAngle / 0.32));
+    float sunDepth = -dot(l, f.camBack.xyz);
+    if (sunDepth > 0.05) {
+        // Straight on screen, in units of half the view height
+        float2 sunNdc = float2(dot(l, f.camRight.xyz) / (sunDepth * f.camRight.w), dot(l, f.camUp.xyz) / (sunDepth * f.camUp.w));
+        float2 sp = (in.ndc - sunNdc) * float2(f.camRight.w / f.camUp.w, 1.0);
+        float streaks = exp(-abs(sp.y) / 0.0028) * exp(-abs(sp.x) / 0.16) + 0.5 * exp(-abs(sp.x) / 0.0028) * exp(-abs(sp.y) / 0.07);
+        color += float3(1.0, 0.93, 0.82) * (0.16 * streaks);
+    }
 
     // Earth: a lit sphere with the day map
     float3 e = f.earthDir.xyz;
@@ -333,6 +344,29 @@ static float regolithGrain(texture2d<float> regolith, sampler s, float3 coords, 
     return dot(weights, float3(regolith.sample(s, coords.yz).r, regolith.sample(s, coords.zx).r, regolith.sample(s, coords.xy).r));
 }
 
+// One octave of the surface game's baked regolith detail map (rg = slopes, b = tone), laid flat
+// on the ground around the eye: adds its relief as a height gradient in the patch frame and
+// returns its tone around zero.
+static float orbitDetailLayer(texture2d<float> map, sampler s, float2 uv, float gain, thread float3& gradient) {
+    float4 texel = map.sample(s, uv);
+    float2 slope = texel.rg * 2.0 - 1.0;
+    gradient += gain * float3(slope.x, 0.0, slope.y);
+    return texel.b - 0.5;
+}
+
+static float orbitHash21(float2 p) {
+    float3 p3 = fract(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+static float orbitValueNoise(float2 p) {
+    float2 cell = floor(p), fr = p - cell;
+    fr = fr * fr * (3.0 - 2.0 * fr);
+    return mix(mix(orbitHash21(cell), orbitHash21(cell + float2(1.0, 0.0)), fr.x),
+               mix(orbitHash21(cell + float2(0.0, 1.0)), orbitHash21(cell + float2(1.0, 1.0)), fr.x), fr.y);
+}
+
 // Sixteen points on a disc (golden-angle spiral) for the soft shadow of the craft.
 static float2 orbitDiscTap(int i, float turn) {
     float r = sqrt((float(i) + 0.5) / 16.0);
@@ -365,6 +399,7 @@ fragment float4 orbit_terrain_fragment(OrbitTerrainVSOut in [[stage_in]], consta
                                        texture2d<float> atlas [[texture(0)]], texture2d<float> albedoMap [[texture(1)]],
                                        texture2d<float> regolith [[texture(2)]],
                                        depth2d<float> craftShadowMap [[texture(3)]],
+                                       texture2d<float> detailMap [[texture(4)]],
                                        sampler gs [[sampler(0)]], sampler globeSampler [[sampler(1)]],
                                        sampler grainSampler [[sampler(2)]], sampler shadowSampler [[sampler(3)]]) {
     float3x3 patchToWorld = float3x3(u.axisRight.xyz, u.axisUp.xyz, u.axisForward.xyz);
@@ -393,10 +428,45 @@ fragment float4 orbit_terrain_fragment(OrbitTerrainVSOut in [[stage_in]], consta
     float grainHeight = strength * ((coarse - 0.5) * 0.115 + (fine - 0.5) * fineAmount * 0.007);
     float ghx = dfdx(grainHeight), ghy = dfdy(grainHeight);
     if (distanceToEye < 4500.0) {
-        rock *= 1.0 + detail * strength;
-        float3 perturbation = ghx * cross(sdy, normal) + ghy * cross(normal, sdx);
-        float determinant = dot(sdx, cross(sdy, normal));
-        normal = normalize(abs(determinant) * normal - sign(determinant) * perturbation);
+        if (u.time.y > 0.5) {
+            // Close to the ground the surface game's baked regolith relief takes over from the
+            // photo grain: three octaves (21 m, 8 m and 2.9 m tiles, whole repeats per 64 m).
+            float mediumFade = (1.0 - smoothstep(0.15, 0.9, footprint)) * u.tune2.y;
+            float midFade = (1.0 - smoothstep(0.05, 0.35, footprint)) * u.tune2.y;
+            float fineFade = (1.0 - smoothstep(0.012, 0.09, footprint)) * u.tune2.y;
+            float3 gradient = float3(0.0);
+            float tone = 0.0;
+            // Metres across the ground, anchored to it (the renderer adds up the eye's travel)
+            float2 ground = u.time.zw + surface.xz;
+            float2 turned = float2(0.8 * ground.x - 0.6 * ground.y, 0.6 * ground.x + 0.8 * ground.y);
+            if (mediumFade > 0.0) tone += 0.38 * mediumFade * orbitDetailLayer(detailMap, grainSampler, ground * 0.046875 + float2(0.37, 0.11), 0.5 * mediumFade, gradient);
+            if (midFade > 0.0) {
+                // Turned 36.87 degrees (a 3-4-5 triangle keeps whole repeats per 64 m) so the octaves never line up
+                float3 g = float3(0.0);
+                tone += 0.42 * midFade * orbitDetailLayer(detailMap, grainSampler, turned * 0.15625 + float2(0.19, 0.61), 0.6 * midFade, g);
+                gradient += float3(0.8 * g.x + 0.6 * g.z, 0.0, -0.6 * g.x + 0.8 * g.z);
+            }
+            if (fineFade > 0.0) tone += 0.6 * fineFade * orbitDetailLayer(detailMap, grainSampler, ground * 0.34375 + float2(0.53, 0.29), 0.9 * fineFade, gradient);
+            // The photo grain stays as a soft mottle; its screen-space bump is no longer needed
+            rock *= max(1.0 + (detail * 0.45 + tone) * strength, 0.15);
+            float3 slope = gradient - normal * dot(normal, gradient);
+            // Under a low sun, limit how far the fine relief may lean away from the light, or it
+            // breaks into black specks (the surface game's moonLimitSlope)
+            float3 sunward = u.sun.xyz - normal * dot(normal, u.sun.xyz);
+            float sunFlat = length(sunward);
+            if (sunFlat > 1e-4) {
+                sunward /= sunFlat;
+                float limit = 0.45 * max(dot(normal, u.sun.xyz), 0.0) / sunFlat + 0.03;
+                float away = max(dot(slope, sunward), 0.0);
+                slope -= sunward * (away - limit * away / (limit + away));
+            }
+            normal = normalize(normal - slope);
+        } else {
+            rock *= 1.0 + detail * strength;
+            float3 perturbation = ghx * cross(sdy, normal) + ghy * cross(normal, sdx);
+            float determinant = dot(sdx, cross(sdy, normal));
+            normal = normalize(abs(determinant) * normal - sign(determinant) * perturbation);
+        }
     }
 
     float3 v = normalize(-surface);
@@ -435,18 +505,21 @@ fragment float4 orbit_terrain_fragment(OrbitTerrainVSOut in [[stage_in]], consta
         }
     }
     float3 color = rock * (u.tune.y / ORBIT_PI) * light;
-    // Dust driven out along the ground by the exhaust: thin fast streaks radiating from under the bell
+    // Dust driven out along the ground by the exhaust: a thin bright sheet of fast streaks
+    // radiating from under the bell, as in the Apollo landing films
     if (u.blast.w > 0.0) {
         float3 fromBlast = surface - u.blast.xyz;
         float range = length(fromBlast);
-        if (range < 60.0) {
+        if (range < 70.0) {
             float bearing = atan2(fromBlast.z, fromBlast.x) / ORBIT_TAU;
-            float flow = u.time.x * 1.9;
-            float streaks = regolith.sample(grainSampler, float2(bearing * 9.0, range * 0.035 - flow)).r
-                          * regolith.sample(grainSampler, float2(bearing * 23.0 + 0.37, range * 0.011 - flow * 0.6)).r;
-            float sheet = u.blast.w * exp(-range / 11.0) * smoothstep(0.4, 2.2, range) * (0.25 + 3.2 * streaks);
-            float3 dust = float3(0.36, 0.34, 0.31) * (u.tune.y / ORBIT_PI) * (u.sun.w * max(dot(n, l), 0.0) * 1.35 + u.tune.x);
-            color = mix(color, dust, clamp(sheet, 0.0, 0.85));
+            float flow = u.time.x * 17.0;
+            float rays = orbitValueNoise(float2(bearing * 150.0, 3.7)) * 0.6 + orbitValueNoise(float2(bearing * 420.0, 9.1)) * 0.4;
+            float gusts = orbitValueNoise(float2(bearing * 60.0, range * 0.55 - flow));
+            float streaks = smoothstep(0.38, 0.8, rays) * (0.35 + 0.65 * gusts);
+            float sheet = u.blast.w * exp(-range / 13.0) * smoothstep(0.2, 2.6, range) * (0.22 + 0.78 * streaks);
+            // Lit from the side all through its depth, so it does not darken like the ground under a low sun
+            float3 dust = float3(0.33, 0.32, 0.30) * (u.tune.y / ORBIT_PI) * (u.sun.w * (0.9 + 0.6 * max(dot(n, l), 0.0)) + u.tune.x);
+            color = mix(color, dust, clamp(sheet, 0.0, 0.8));
         }
     }
     return float4(color, 1.0);
@@ -557,7 +630,7 @@ fragment float4 orbit_model_fragment(OrbitModelVSOut in [[stage_in]], bool front
     float k = a * 0.5;
     float G = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
     float3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
-    float3 spec = min(D * G * F / max(4.0 * nv * nl, 1e-3), float3(24.0));
+    float3 spec = min(D * G * F / max(4.0 * nv * nl, 1e-3), float3(2.5));
     float3 lit = (diffuse / ORBIT_PI + spec) * (f.sunDir.w * sunVis * nl);
 
     // The sunlit Moon below is the only other big light: it fills surfaces that face down

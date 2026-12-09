@@ -521,7 +521,7 @@ public final class Renderer {
         if let orbit = scene.orbit {
             // Orbital descent: the Moon from orbit, the LM and the coast path, nothing of the surface scene
             let stats = orbitRenderer?.draw(enc, scene: orbit, width: hdrResolved?.width ?? 1, height: hdrResolved?.height ?? 1,
-                                            lander: landerModel, stars: starsTexture, earth: earthTexture)
+                                            lander: landerModel, stars: starsTexture, earth: earthTexture, detail: regolithDetail)
             enc.endEncoding()
             lastDrawCalls = stats?.calls ?? 0
             lastTriangles = stats?.triangles ?? 0

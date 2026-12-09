@@ -138,6 +138,8 @@ public final class OrbitRenderer {
     /// Regolith grain and its bump close to the eye (0 turns it off).
     public var grainStrength: Float = 1.0
     public var starBrightness: Float = 0.9
+    /// Extra gain on the faintest parts of the star map, so the Milky Way shows beside the sunlit Moon.
+    public var milkyWay: Float = 2.5
     /// Direction to the Earth, inertial. Low over the horizon ahead of the opening camera.
     public var earthDirection: SIMD3<Double> = simd_normalize(SIMD3<Double>(0.122, 0.591, 0.798))
     /// Flat fill on the craft, and the radiance of the sunlit ground below it (it lights the
@@ -215,6 +217,8 @@ public final class OrbitRenderer {
     /// Parallel-transported patch frame (FlightTerrain.ts lastUp / forward).
     private var lastUp = SIMD3<Double>(1, 0, 0)
     private var patchForward = SIMD3<Double>(0, 0, 1)
+    private var lastEye: SIMD3<Double>?
+    private var groundTravel = SIMD2<Double>(0, 0)
     private var plumePower = 0.0
     private var plumeFlow = 0.0
     private var plumeLastElapsed = -1.0
@@ -475,7 +479,7 @@ public final class OrbitRenderer {
 
     /// Draws the whole orbit scene into an open scene pass (rgba16Float, depth32Float reversed Z, MSAA).
     func draw(_ enc: MTLRenderCommandEncoder, scene: OrbitScene, width: Int, height: Int,
-              lander: LanderModel?, stars: MTLTexture?, earth: MTLTexture?) -> (calls: Int, triangles: Int) {
+              lander: LanderModel?, stars: MTLTexture?, earth: MTLTexture?, detail: MTLTexture? = nil) -> (calls: Int, triangles: Int) {
         var calls = 0, triangles = 0
         let moonRadius = OrbitConstants.moonRadius
         let view = scene.view
@@ -513,7 +517,7 @@ public final class OrbitRenderer {
             viewport: [Float(width), Float(height), 0, 0],
             shadow: shadowFromEye ?? matrix_identity_float4x4,
             shadowInfo: [shadowFromEye == nil ? 0 : 1, shadowTexel, shadowMetres, 0],
-            ground: SIMD4<Float>(SIMD3<Float>(1.0, 0.97, 0.92) * Float(groundGlow), 0))
+            ground: SIMD4<Float>(SIMD3<Float>(1.0, 0.97, 0.92) * Float(groundGlow), milkyWay))
         let frameSize = MemoryLayout<OrbitFrameUniforms>.stride
 
         // Backdrop: stars, sun and Earth
@@ -542,6 +546,14 @@ public final class OrbitRenderer {
         patchForward = simd_normalize(simd_cross(right, up))
         lastUp = up
         let forward = patchForward
+        // Distance travelled over the ground in the patch frame, which never spins about the
+        // vertical: it anchors the near-ground detail to the surface. Kept modulo its 64 m repeat.
+        if let last = lastEye, simd_length(eye - last) < 20_000 {
+            let step = eye - last
+            groundTravel.x = (groundTravel.x + simd_dot(step, right)).truncatingRemainder(dividingBy: 64)
+            groundTravel.y = (groundTravel.y + simd_dot(step, forward)).truncatingRemainder(dividingBy: 64)
+        }
+        lastEye = eye
 
         // Bound the horizontal bearings of all screen rays by the view's diagonal cone.
         // When it contains the nadir every sector can contribute a pixel.
@@ -599,7 +611,8 @@ public final class OrbitRenderer {
             shadowInfo: [0, shadowTexel, shadowMetres, 0],
             glow: SIMD4<Float>(glowAt, engineGlow * Float(power * (1 - smoothstepD(30, 120, scene.craftClearance)))),
             blast: SIMD4<Float>(groundBelow, dustBlast * Float(power.squareRoot() * nearGround)),
-            time: [Float(scene.elapsed.truncatingRemainder(dividingBy: 1000)), 0, 0, 0])
+            time: [Float(scene.elapsed.truncatingRemainder(dividingBy: 1000)), detail == nil ? 0 : 1,
+                   Float(groundTravel.x), Float(groundTravel.y)])
         let terrainSize = MemoryLayout<OrbitTerrainUniforms>.stride
         enc.setRenderPipelineState(terrainPipeline)
         enc.setDepthStencilState(depthWrite)
@@ -614,6 +627,7 @@ public final class OrbitRenderer {
         enc.setFragmentTexture(albedo ?? grey, index: 1)
         enc.setFragmentTexture(regolith ?? grey, index: 2)
         enc.setFragmentTexture(shadowMap, index: 3)
+        enc.setFragmentTexture(detail ?? grey, index: 4)
         enc.setFragmentSamplerState(geoSampler, index: 0)
         enc.setFragmentSamplerState(globeSampler, index: 1)
         enc.setFragmentSamplerState(repeatSampler, index: 2)

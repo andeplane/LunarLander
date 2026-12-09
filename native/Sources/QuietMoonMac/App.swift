@@ -20,6 +20,10 @@
 //                       descent flies it down, --camera map[@T] opens the orbit map (map-lm also
 //                       zooms in on the module), and offscreen snapshots include the instruments
 //   --warp N            with --orbit: requested time warp (1-256; terrain clearance limits it)
+//   --orbit-skip S[@R]  with --orbit --autoplay: fly the guided descent to mission time S (seconds)
+//                       before the first frame, then run at R times real time (default 1), so
+//                       screenshots of a moment late in the descent do not depend on the clock;
+//                       --camera flight:yaw,pitch[,range] or map:yaw,pitch[,range] poses the camera
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -52,6 +56,9 @@ struct LaunchOptions {
     /// --orbit: start in Orbital descent; --warp N requests a time warp there.
     var orbit = false
     var warp = 1.0
+    /// --orbit-skip S[@R]: start the guided descent at mission time S, then run at R times real time.
+    var orbitSkip = 0.0
+    var orbitRate = 1.0
     /// --menu [MODE@T,...]: stay on the mode menu, hovering these modes from time T (headless checks).
     var menuScript: [(String, Double)]?
 
@@ -65,6 +72,11 @@ struct LaunchOptions {
             case "--drive": o.drive = true
             case "--orbit": o.orbit = true
             case "--warp": i += 1; o.warp = Double(args[safe: i] ?? "") ?? 1
+            case "--orbit-skip":
+                i += 1
+                let parts = (args[safe: i] ?? "").split(separator: "@")
+                o.orbitSkip = parts.first.flatMap { Double($0) } ?? 0
+                if parts.count > 1 { o.orbitRate = Double(parts[1]) ?? 1 }
             case "--menu":
                 o.menuScript = []
                 if let next = args[safe: i + 1], !next.hasPrefix("--") {

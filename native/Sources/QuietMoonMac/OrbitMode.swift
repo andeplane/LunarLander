@@ -104,6 +104,10 @@ final class OrbitMode {
     var autoplay = false
     /// Warp requested again after every restart (--warp N).
     var defaultWarp = 1.0
+    /// Scripted runs (--orbit-skip S@R): every restart flies the guided descent to this mission
+    /// time before the first frame, and the simulation then runs at `timeScale` times real time.
+    var skipTo = 0.0
+    var timeScale = 1.0
     /// Remember the attitude-hold choice between launches (off for scripted runs).
     var persistHold = true
     /// Fired once when the flight ends: status and touchdown speed in m/s.
@@ -223,6 +227,12 @@ final class OrbitMode {
         controls = OrbitControls(attitude: autoplay ? .guided : .inertial, lever: 0, hold: attitudeHold)
         clearRotation()
         setWarp(defaultWarp)
+        if autoplay, skipTo > 0 {
+            let guided = OrbitControls(attitude: .guided, lever: 0, hold: attitudeHold)
+            while isFlying, state.elapsed < skipTo {
+                flight.advance(&state, controls: guided, seconds: 1.0 / 60, requestedWarp: 1)
+            }
+        }
         path = flight.predictPath(state)
         rig.reset()
         rig.focusMoon()
@@ -305,7 +315,7 @@ final class OrbitMode {
             clearRotation()
             return
         }
-        let dt = min(0.3, max(0, frameDt))
+        let dt = min(0.3, max(0, frameDt)) * timeScale
         let flying = isFlying
         if flying {
             if autoplay {
@@ -511,6 +521,8 @@ extension GameController {
         renderer.loadOrbit(geology: mode.geology, assets: QuietMoonAssets.url)
         mode.autoplay = options.autoplay && options.orbit
         mode.defaultWarp = max(1, options.warp)
+        mode.skipTo = max(0, options.orbitSkip)
+        mode.timeScale = max(0, options.orbitRate)
         // Scripted and headless runs leave the player's saved attitude-hold choice alone
         mode.persistHold = !options.offscreen && !options.autoplay
         mode.onEnd = { [weak self] status, speed in
