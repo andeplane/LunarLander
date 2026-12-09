@@ -421,7 +421,7 @@ fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& 
 
     // Surface map: where the mesh is coarser than the map, the map's slope is the surface the
     // light sees (crater rims the triangles cannot hold); its albedo applies everywhere.
-    SurfaceSample surface = surfaceMapSample(SURFACE_MAP_PASS, detailSampler, in.rel.xz, groundDx, groundDy);
+    SurfaceSample surface = surfaceMapSample(SURFACE_MAP_PASS, surfaceMapSampler, in.rel.xz, groundDx, groundDy);
     float3 macroNormal = meshNormal;
     float mapNormal = 0.0;
     float2 craterletCut = float2(1.0, 0.0);

@@ -828,7 +828,7 @@ final class GameController: NSObject, MTKViewDelegate {
     private var headlessActivity: NSObjectProtocol?
     /// --settle: when the terrain and surface map last had work pending, and the last snapshot.
     private var lastUnsettled = 0.0
-    private var lastSnapshotAt = 0.0
+    private var lastSnapshotAt = -Double.infinity
     /// --fixed-step: the run's own clock, advanced a fixed amount per frame (nil = real time).
     private var steppedClock: Double?
     private func clockNow() -> Double { steppedClock ?? CACurrentMediaTime() }
@@ -896,9 +896,17 @@ final class GameController: NSObject, MTKViewDelegate {
         if terrain.pendingCount > 0 || terrain.farPending || terrain.far == nil || renderer.surface.pendingLevels > 0 {
             lastUnsettled = time
         }
-        // --settle: a snapshot also waits until its pose has been held for a second and nothing
-        // has been loading for half a second (a busy machine streams far slower than the timeline assumes)
-        let settled = !options.settle || (time - lastSnapshotAt >= 1 && time - lastUnsettled >= 0.5)
+        // --settle: a snapshot also waits until a second has passed since the previous one and nothing
+        // has been loading for half a second (a busy machine streams far slower than the timeline
+        // assumes). The game keeps running meanwhile, so the SNAPSHOT line gives the actual capture
+        // time; a moving camera can keep streaming forever, so the wait is capped.
+        let settleCap = 20.0
+        var settled = !options.settle || (time - lastSnapshotAt >= 1 && time - lastUnsettled >= 0.5)
+        if !settled, let next = pendingSnapshots.first, time >= next + settleCap {
+            print(String(format: "SETTLE gave up after %.0f s for snapshot %.1f (terrain=%d map=%d pending)",
+                         settleCap, next, renderer.terrain.pendingCount, renderer.surface.pendingLevels))
+            settled = true
+        }
         if let next = pendingSnapshots.first, time >= next, settled {
             pendingSnapshots.removeFirst()
             lastSnapshotAt = time
@@ -910,7 +918,7 @@ final class GameController: NSObject, MTKViewDelegate {
             } else {
                 writePNG(target, to: url, overlay: overlay)
             }
-            print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
+            print("SNAPSHOT \(url.path) t=\(String(format: "%.1f", time)) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
             fflush(stdout)
         }
         logOutputIfChanged()

@@ -172,7 +172,7 @@ holds:
   patches, brighter highland on the massifs and darker floors in large old
   craters. The shader adds a little darkening on steep slopes.
 
-Only the freshest craters are bright: about 3.5% of them show any ejecta
+Only the freshest craters are bright: about 4% of small craters show any ejecta
 (large ones keep theirs a little longer), each with a striated collar that is
 brightest at the rim, a darker floor, and for most a spray of thin, clustered
 rays. A level draws ejecta only on craters it also shapes, so there is always

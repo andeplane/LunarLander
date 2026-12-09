@@ -79,7 +79,11 @@ float4x4 operator*(const float4x4&, const float4x4&);
 float2x2 operator*(const float2x2&, float); float3x3 operator*(const float3x3&, float); float4x4 operator*(const float4x4&, float);
 float4x4 transpose(const float4x4&); float3x3 transpose(const float3x3&); float2x2 transpose(const float2x2&);
 
-struct sampler {};
+enum class filter { nearest, linear };
+enum class mip_filter { none, nearest, linear };
+enum class address { repeat, mirrored_repeat, clamp_to_edge, clamp_to_zero, clamp_to_border };
+struct max_anisotropy { constexpr max_anisotropy(int) {} };
+struct sampler { constexpr sampler() {} template<class... A> constexpr sampler(A...) {} };
 struct gradient2d { gradient2d(float2, float2); };
 struct bias { bias(float); };
 struct level { level(float); };
