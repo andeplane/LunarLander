@@ -400,6 +400,13 @@ fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& 
         craterletCut = float2(su.params2.x * max(surface.texel, widestPixel), mapNormal);
     }
 
+    // Up close a map texel spans many pixels: break the soft edges of ejecta with fine
+    // (footprint-filtered) mottle so collars and rays stay grainy under the camera
+    if (surface.ejecta > 0.004) {
+        float grain = moonMottle(groundPos * 3.0 + 17.3, footprint * 3.0) * 5.0;
+        surface.ejecta = clamp(surface.ejecta * (1.0 + grain), 0.0, 1.0);
+    }
+
     float3 sunDir = f.sunDir.xyz;
     float meshNdotL = max(dot(macroNormal, sunDir), 0.0);
     float sunGroundLength = max(length(sunDir.xz), 1e-4);

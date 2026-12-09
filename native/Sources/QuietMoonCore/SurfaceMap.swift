@@ -230,7 +230,8 @@ func makeEjectaPattern(_ c: Crater, _ variety: SurfaceVariety) -> EjectaPattern?
             let feathers = Int(rng.next() * 3)
             for _ in 0..<feathers {
                 let side = rng.next() < 0.5 ? -1.0 : 1.0
-                let offset = side * (0.03 + 0.09 * rng.next())
+                // Fanned wide enough that a feather never runs alongside its ray like a second tyre track
+                let offset = side * (0.09 + 0.16 * rng.next())
                 rays.append(ray(angle + offset, length * (0.3 + 0.45 * rng.next()), halfWidth * 0.6, strength * 0.7))
             }
         }
