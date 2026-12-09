@@ -20,12 +20,19 @@ export const renderScales = [
   { value: 1, label: '100%' },
 ] as const;
 
+export const eyeAdaptations = [
+  { value: true, label: 'On' },
+  { value: false, label: 'Off' },
+] as const;
+
 export class PlayerSettings {
   cockpitLook = true;
   groundTexture = 2;
   rockBump = 1;
   renderScale = 1;
   shadowQuality: ShadowQuality = DEFAULT_SHADOW_QUALITY;
+  /** The view darkens towards the Sun and Earth and stars fade in daylight. */
+  eyeAdaptation = true;
 
   constructor() {
     try {
@@ -37,6 +44,7 @@ export class PlayerSettings {
       if (renderScales.some((option) => option.value === saved?.renderScale))
         this.renderScale = saved.renderScale;
       if (typeof saved?.cockpitLook === 'boolean') this.cockpitLook = saved.cockpitLook;
+      if (typeof saved?.eyeAdaptation === 'boolean') this.eyeAdaptation = saved.eyeAdaptation;
       if (Object.keys(roverShadowSizes).includes(saved?.shadowQuality))
         this.shadowQuality = saved.shadowQuality;
     } catch {
