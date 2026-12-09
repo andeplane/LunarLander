@@ -309,4 +309,27 @@ final class GettingHomeTests: XCTestCase {
         XCTAssertEqual(OrbitVehicle.lunarModule.deltaV(fuel: 8_300, rcsFuel: 287),
                        OrbitFlight.deltaV(fuel: 8_300, rcsFuel: 287), accuracy: 1e-9)
     }
+
+    func testFewerPacksFromTheWell() {
+        // Four packs: the choice is keep four (CLIMB 100, after the window) or drop to three
+        var drive = DriveWest(tanksAtPorch: 84, loaded: 4)
+        XCTAssertFalse(drive.choiceMade)
+        _ = drive.update(storyKm: 40)
+        XCTAssertTrue(drive.awaitingChoice)
+        XCTAssertEqual(drive.plan(keeping: 4).tanks, 100)
+        XCTAssertTrue(drive.plan(keeping: 3).makesWindow)
+        XCTAssertEqual(drive.choose(keeping: 3), [.dropped(packs: 1)])
+        // Three or fewer: nothing to choose
+        var three = DriveWest(tanksAtPorch: 84, loaded: 3)
+        XCTAssertTrue(three.choiceMade)
+        XCTAssertFalse(three.update(storyKm: 80).contains(.choice))
+    }
+
+    func testSpokenNumbers() {
+        XCTAssertEqual(GettingHomeScript.spoken(6), "six")
+        XCTAssertEqual(GettingHomeScript.spoken(96), "ninety-six")
+        XCTAssertEqual(GettingHomeScript.spoken(108), "a hundred and eight")
+        XCTAssertEqual(GettingHomeScript.spokenSpeed(11.5), "eleven and a half")
+        XCTAssertEqual("six packs".capitalizedFirst, "Six packs")
+    }
 }
