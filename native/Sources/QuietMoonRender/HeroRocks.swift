@@ -29,6 +29,8 @@ final class HeroRocks {
     private(set) var buffer: MTLBuffer?
     /// Rock positions in `buffer` are relative to this point.
     private(set) var origin = SIMD3<Double>.zero
+    /// Bumps on every regroup (the contact shadow map draws these very meshes).
+    private(set) var revision = 0
     private let device: MTLDevice
     private var lastEye = SIMD3<Double>(repeating: .infinity)
     private var lastFocal = 0.0
@@ -74,6 +76,7 @@ final class HeroRocks {
         }
         chunks = near
         origin = eye
+        revision += 1
         var all: [RockInstanceGPU] = []
         var newBatches: [Batch] = []
         for key in groups.keys.sorted() {
@@ -85,6 +88,23 @@ final class HeroRocks {
         // A fresh buffer per frame: frames still in flight keep reading the old one
         buffer = all.isEmpty ? nil : all.withUnsafeBytes {
             device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+        }
+    }
+
+    /// Depth-only draw of the refined rocks into a shadow map; the rock shadow pipeline and the
+    /// library's position buffer must be bound.
+    func drawShadow(enc: MTLRenderCommandEncoder, camera: SIMD3<Double>, library: RockLibrary) {
+        guard let buffer, !batches.isEmpty else { return }
+        var draw = DrawUniforms(model: simd_float4x4(translation: (origin - camera).float3), color: .zero, emissive: .zero,
+                                flags: .zero)
+        enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+        for batch in batches {
+            guard let mesh = library.entry(detail: batch.detail, shape: batch.shape) else { continue }
+            enc.setVertexBufferOffset(mesh.vertexOffset, index: 0)
+            enc.setVertexBuffer(buffer, offset: batch.start * MemoryLayout<RockInstanceGPU>.stride, index: 5)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
+                                      indexBuffer: library.indices, indexBufferOffset: mesh.indexOffset,
+                                      instanceCount: batch.count)
         }
     }
 

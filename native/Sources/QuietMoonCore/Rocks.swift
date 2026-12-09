@@ -132,6 +132,8 @@ public struct RockInstance: Sendable {
     public var meshTier: Int
     public var shape: Int
     public var diameter: Double
+    /// How deep the rock sits in the soil, in prototype y units (the mesh stands on y = 0).
+    public var sink: Float = 0
 }
 
 public final class RockPlacer: @unchecked Sendable {
@@ -283,8 +285,29 @@ public final class RockPlacer: @unchecked Sendable {
             ]
             out.append(RockInstance(matrix: m.map { Float($0) },
                                     color: SIMD3(Float(brightness * (1 + warmth)), Float(brightness), Float(brightness * (1 - warmth))),
-                                    meshTier: meshTierForLod(sizeTier, lod), shape: shape, diameter: diameter))
+                                    meshTier: meshTierForLod(sizeTier, lod), shape: shape, diameter: diameter,
+                                    sink: Float(sink / scaleY)))
         }
         return out
     }
+}
+
+// MARK: Contact shading
+
+/// Which level of the contact shadow map suits an eye this high above the ground: level 0 up
+/// to half a metre, one more for every doubling after that, nil above 4 m (from there the near
+/// sun cascade is as sharp as the stones are on screen). The map's reach doubles with the level,
+/// so its texels stay about a pixel wide on the nearest ground in view. The level in use is
+/// kept until the eye is 15 % outside its band, so a camera bobbing at a boundary does not
+/// flip between two maps.
+public func contactMapLevel(altitude: Double, current: Int?) -> Int? {
+    let base = 0.5, top = 3
+    let a = max(altitude, 0)
+    if let level = current, level >= 0, level <= top {
+        let upper = base * pow(2, Double(level))
+        let lower = level == 0 ? 0 : upper / 2
+        if a >= lower * 0.85 && a <= upper * 1.15 { return level }
+    }
+    let level = a <= base ? 0 : Int(ceil(log2(a / base)))
+    return level <= top ? level : nil
 }

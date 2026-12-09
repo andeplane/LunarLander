@@ -34,7 +34,7 @@ let package = Package(
         ),
         .testTarget(
             name: "QuietMoonCoreTests",
-            dependencies: ["QuietMoonCore"],
+            dependencies: ["QuietMoonCore", "QuietMoonAssets"],
             resources: [.copy("Fixtures")]
         ),
     ]

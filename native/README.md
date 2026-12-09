@@ -9,8 +9,10 @@ for Apple Vision Pro. The plan, architecture and milestones are in the
 | Target | What it is |
 | --- | --- |
 | `QuietMoonCore` | Platform-free game logic ported line by line from `src/`: Alea PRNG and simplex noise (bit-identical to the npm packages), terrain relief, craters, chunk meshes, height sampler, LOD selection, the lander flight model (attitude controller, engine, rigid body), missions, pad search and scoring. |
-| `QuietMoonRender` | Metal renderer: chunk streaming on background threads, camera-relative rendering with planetary curvature, regolith (Lommel-Seeliger) lighting, the surface map clipmap (below), sky with Milky Way, sun and Earth, 4× MSAA HDR and ACES tone mapping. On HDR displays (XDR) the Mac app presents in EDR: the tone curve keeps the SDR look up to its knee and lets highlights run up to the display's headroom. A render scale below 100% is brought back to full size with MetalFX spatial upscaling. The scene pass renders into any target so the visionOS host can reuse it per eye. |
+| `QuietMoonRender` | Metal renderer: chunk streaming on background threads, camera-relative rendering with planetary curvature, regolith (Lommel-Seeliger) lighting, the surface map clipmap (below), sky with Milky Way, sun and Earth, 4× MSAA HDR and ACES tone mapping. On HDR displays (XDR) the Mac app presents in EDR: the tone curve keeps the SDR look up to its knee and lets highlights run up to the display's headroom. A render scale below 100% is brought back to full size with MetalFX spatial upscaling. The scene pass renders into any target so the visionOS host can reuse it per eye. Stones are grounded by contact shading (`ContactShading.swift`): a contact shadow map with millimetre texels near the camera, sized by the eye's height above the ground, and dust banked against the feet of rocks and pebbles (`--no-contact` renders without it). |
 | `QuietMoonMac` | macOS app: SwiftUI window, Metal view, keyboard input, HUD and mission screens. |
+| `QuietMoonVision` | visionOS engine: a Compositor Services immersive space that renders the Moon per eye with head tracking and drives all three modes (Fly the Lander, Explore, Drive the Rover) from a game controller, plus offscreen Moon previews for the menu. |
+| `Vision/` | The Vision Pro app (XcodeGen project): main menu window, settings, controls, pause and intro panels. |
 | `QuietMoonCoreTests` | Golden tests against values generated from the TypeScript engine, plus physics sanity tests. |
 
 ## Build and run (macOS 14+, Xcode 16+)
@@ -31,6 +33,107 @@ Controls: W/S/A/D tilt (release to auto-level), Q/E or ←/→ yaw, ↑/↓ thro
 (cockpit, belly, chase; drag and scroll in chase), R restart, Return to launch
 or continue.
 
+## Dust and tracks
+
+`SurfaceEffects` (in `QuietMoonRender`) draws what the vehicles do to the
+regolith, from the lander and rover poses the host already puts in the scene:
+
+- Below about 30 m the descent engine scours a ring of ground under it. The
+  dust leaves as a low, fast, radial sheet of streaks (the terrain under the
+  lander drawn again with `blast_fragment`) plus ballistic grains, and the
+  swept ground stays paler after shutdown. The exhaust itself is a port of
+  `src/orbit/DescentPlume.ts`.
+- Footpads kick up a puff on touchdown.
+- The rover leaves chevron tyre tracks (ribbons laid on the displayed mesh)
+  and throws rooster tails that fall back on parabolas: there is no air, so
+  nothing billows or hangs.
+
+The logic that does not need Metal (`Effects/Dust.swift`,
+`Effects/WheelTracks.swift`) lives in `QuietMoonCore` and is unit tested.
+`--no-effects` turns it all off for before/after renders.
+
+## Vision Pro app
+
+```bash
+cd native/Vision
+xcodegen generate
+xcodebuild -project QuietMoonVision.xcodeproj -scheme QuietMoonVisionApp \
+  -destination 'platform=visionOS Simulator,name=<your simulator>' build
+```
+
+Use the `QuietMoonVisionApp` scheme: the SwiftPM library product is also
+called `QuietMoonVision`, so that scheme name is ambiguous. After changing the
+Swift package, do a clean build.
+
+The app opens on a glass main menu with a card per mode. Looking at a card
+lights it up and fades the window background to that mode's Moon preview
+(rendered offscreen by the real engine and cached). The bottom ornament has
+Controls (the controller mapping for each mode) and Settings (boulders,
+pebbles, sun height, turning, rover view, flight speed, invert tilt, tips),
+saved under the same `quietmoon.settings` key as the Mac app. Choosing a mode
+opens the full immersive space and closes the menu; a pinch or the
+controller's Menu button opens the pause panel (Resume, Restart, Change mode,
+Settings, Controls, Leave the Moon).
+
+Launch arguments for headless runs and screenshots:
+
+| Argument | Effect |
+| --- | --- |
+| `-menu-hover lander\|explore\|rover` | draw that card highlighted and show its preview |
+| `-menu-settings`, `-menu-controls [mode]` | open the Settings or Controls sheet |
+| `-mode lander\|explore\|rover` | start straight in that mode, immersed |
+| `-immerse` | start immersed right away (Fly the Lander unless `-mode` says otherwise) |
+| `-autoplay` | autopilot, cruise or slalom, so the mode moves without a controller |
+| `-pause [seconds]` | open the pause panel after the given delay (default 8) |
+| `-tips`, `-no-tips` | force the intro panel on or off |
+| `-fresh-previews` | re-render the menu previews instead of using the cache |
+| `-no-audio` | accepted for scripts; the app plays no audio yet |
+
+## Orbital descent
+
+The port of the web game's `orbit.html`: start in an 18 km parking orbit,
+brake, and fly the lunar module down to the surface. Choose it on the mode
+menu (key 3) or start it directly:
+
+```bash
+swift run -c release QuietMoonMac --orbit              # fly it yourself
+swift run -c release QuietMoonMac --orbit --autoplay   # the guided descent flies it down
+```
+
+Controls (the same keys as the web): W/S pitch, A/D yaw, Q/E roll, T attitude
+hold (on by default: release a key and the RCS stops the turn), Z brake spin,
+↑/↓ throttle in 5 % steps, F full thrust, X cut, 1 to 9 time warp (1× to 256×,
+limited near terrain), M or C flight camera or orbit map, drag to orbit the
+camera and scroll to zoom, H hide the instruments, ? controls, R restart from
+orbit, Esc pause.
+
+What the Mac version adds over the web view, with the same flight model and
+controls: the module casts its own shadow (a shadow map from the sun, used both
+for the shadow the module throws on itself and for a module-shaped shadow on
+the ground that softens with height), gold and black thermal blankets with a
+crinkled-foil finish that pick up the sunlit ground, a bright core in the
+descent plume, sun glare with a corona and short streaks, a Milky Way that
+stays visible beside the sunlit Moon, baked regolith relief under the module
+below a few hundred metres, and near touchdown a warm engine glow and dust
+streaks on the ground.
+
+Unattended checks (no window, no sound): add `--offscreen WxH --snapshot T1,T2
+--quit-after S --no-audio`. Snapshots in this mode include the instruments (or
+the mode cards with `--menu orbit@0`). The log prints an `ORBIT t=… alt=…
+status=…` line every two seconds. Scripting flags:
+
+| Flag | What it does |
+| --- | --- |
+| `--warp N` | Requests a time warp. |
+| `--camera map@T` | Opens the orbit map at run time T; `map-lm@T` also zooms in on the module. |
+| `--camera flight:yaw,pitch[,range]@T` | Sets the flight camera pose (radians, metres). `map:yaw,pitch[,range]@T` does the same for the map. |
+| `--orbit-skip S[@R]` | With `--autoplay`: flies the guided descent to mission time S before the first frame, then runs at R times real time (default 1). Makes late-descent snapshots repeatable whatever the frame rate. Guided timeline: 438 s pitch-over (RCS), 502 s about 22 m up, 508 s about 4 m, 510 s touchdown. |
+
+The look is set by the tunables at the top of
+`Sources/QuietMoonRender/Orbit/OrbitRenderer.swift` (sun, earthshine, regolith
+response, plume and RCS gains, engine glow, dust, foil crinkle) and
+`Renderer.orbitExposure`.
+
 ## Keeping the two engines in step
 
 The TypeScript in `src/` stays the reference. After changing terrain, crater,
@@ -39,6 +142,16 @@ tests:
 
 ```bash
 npx tsx native/scripts/golden.ts   # from the repository root
+cd native && swift test
+```
+
+The orbital descent has its own fixture, `Fixtures/orbit-golden.json`
+(gravity, the craft, engine and RCS, the flight step, guided descents and the
+predicted path), written from `src/orbit/`. After changing anything there,
+regenerate it and run the Swift tests:
+
+```bash
+npx vitest run --config native/scripts/golden-orbit.config.ts   # from the repository root
 cd native && swift test
 ```
 

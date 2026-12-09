@@ -22,6 +22,14 @@
 //   --surface-tune K=V,...  override surface map settings for a run: tone, ejecta, slope, cut (shader
 //                       strengths) and young, full, large, bowl, halo, rayYouth, rayShare, rayLength,
 //                       dark, highland, floor (SurfaceVariety)
+//   --orbit             start in Orbital descent (18 km parking orbit); with --autoplay the guided
+//                       descent flies it down, --camera map[@T] opens the orbit map (map-lm also
+//                       zooms in on the module), and offscreen snapshots include the instruments
+//   --warp N            with --orbit: requested time warp (1-256; terrain clearance limits it)
+//   --orbit-skip S[@R]  with --orbit --autoplay: fly the guided descent to mission time S (seconds)
+//                       before the first frame, then run at R times real time (default 1), so
+//                       screenshots of a moment late in the descent do not depend on the clock;
+//                       --camera flight:yaw,pitch[,range] or map:yaw,pitch[,range] poses the camera
 //   --hdr [PEAK]        with --offscreen: render the HDR (EDR) image for a display PEAK times
 //                       brighter than SDR white (default 4). Snapshots then also write an HDR
 //                       .heic next to the .png (the PNG clips at SDR white)
@@ -29,6 +37,15 @@
 //   --hdr-brightness B  HDR exposure boost (default 1.4, the settings slider)
 //   --render-scale S    render the 3D scene at S (0.25...1) of the output size, then upscale
 //   --upscaler U        metalfx (default) or bilinear, for --render-scale below 1
+//   --no-effects        no dust, tyre tracks or exhaust plume (for before/after renders)
+//   --bench-effects     headless: draw the effects on every other frame only and log the GPU
+//                       time of the plain frames and what the effects add (BENCH lines)
+//   --fixed-step HZ     with --offscreen: every frame advances the clock by 1/HZ however long it took
+//                       to render, so snapshot times mean the same on a busy machine
+//   --fast-until T      with --fixed-step: frames before run time T advance 0.1 s each (skips ahead
+//                       to the part worth looking at; the physics step does not change)
+//   --no-contact        leave out contact shading (fine near shadow map and dust at the foot
+//                       of stones), for before/after shots
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -56,12 +73,29 @@ struct LaunchOptions {
     var noPebbles = false
     var noSurfaceMap = false
     var surfaceTune: [String: Double] = [:]
+    /// --no-effects: no dust, tyre tracks or exhaust plume (for before/after renders).
+    var noEffects = false
+    /// --bench-effects: headless runs leave the effects out of every other frame and log the GPU
+    /// time of the plain frames and what the effects add, so the two share the same machine load.
+    var benchEffects = false
+    /// --fixed-step HZ: headless frames advance the clock by 1/HZ (0 = real time).
+    var fixedStepHz = 0.0
+    /// --fast-until T: with --fixed-step, frames before run time T advance 0.1 s each.
+    var fastUntil = 0.0
+    /// --no-contact: the frame without contact shading (before/after comparisons).
+    var noContact = false
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
     var camera: String?
     var cameraAt = 0.0
     var poses: [CameraPose] = []
     var explore = false
     var drive = false
+    /// --orbit: start in Orbital descent; --warp N requests a time warp there.
+    var orbit = false
+    var warp = 1.0
+    /// --orbit-skip S[@R]: start the guided descent at mission time S, then run at R times real time.
+    var orbitSkip = 0.0
+    var orbitRate = 1.0
     /// --hdr [PEAK]: headless HDR output for a display this many times brighter than SDR white.
     var hdrPeak: Double?
     var noHDR = false
@@ -79,6 +113,13 @@ struct LaunchOptions {
             case "--autoplay": o.autoplay = true
             case "--explore": o.explore = true
             case "--drive": o.drive = true
+            case "--orbit": o.orbit = true
+            case "--warp": i += 1; o.warp = Double(args[safe: i] ?? "") ?? 1
+            case "--orbit-skip":
+                i += 1
+                let parts = (args[safe: i] ?? "").split(separator: "@")
+                o.orbitSkip = parts.first.flatMap { Double($0) } ?? 0
+                if parts.count > 1 { o.orbitRate = Double(parts[1]) ?? 1 }
             case "--menu":
                 o.menuScript = []
                 if let next = args[safe: i + 1], !next.hasPrefix("--") {
@@ -119,6 +160,11 @@ struct LaunchOptions {
             case "--hdr-brightness": i += 1; o.hdrBrightness = Double(args[safe: i] ?? "")
             case "--render-scale": i += 1; o.renderScale = Double(args[safe: i] ?? "")
             case "--upscaler": i += 1; o.upscaler = Renderer.Upscaler(rawValue: (args[safe: i] ?? "").lowercased())
+            case "--no-effects": o.noEffects = true
+            case "--bench-effects": o.benchEffects = true
+            case "--fixed-step": i += 1; o.fixedStepHz = Double(args[safe: i] ?? "") ?? 0
+            case "--fast-until": i += 1; o.fastUntil = Double(args[safe: i] ?? "") ?? 0
+            case "--no-contact": o.noContact = true
             case "--camera":
                 i += 1
                 let parts = (args[safe: i] ?? "").split(separator: "@")
@@ -217,6 +263,7 @@ struct QuietMoonApp: App {
                             .allowsHitTesting(false)
                         HelpOverlay(model: controller.front)
                             .allowsHitTesting(false)
+                        OrbitHUDView(model: controller.orbitHUD, front: controller.front)
                         FrontEndView(model: controller.front)
                     }
                 } else {
@@ -335,6 +382,11 @@ final class GameMTKView: MTKView {
         let k = CGFloat(settings.mouseSensitivity)
         let p = NSPoint(x: last.x + (raw.x - last.x) * k, y: last.y + (raw.y - last.y) * k * (settings.invertY ? -1 : 1))
         defer { lastDrag = raw }
+        if controller.orbiting {
+            // Web pointer deltas: y grows downwards
+            controller.orbit?.drag(dx: Double(p.x - last.x), dy: -Double(p.y - last.y))
+            return
+        }
         if controller.exploring {
             controller.exploreYaw -= Double(p.x - last.x) * 0.004
             controller.explorePitch = min(max(controller.explorePitch + Double(p.y - last.y) * 0.004, -1.55), 1.55)
@@ -351,6 +403,12 @@ final class GameMTKView: MTKView {
     }
     override func scrollWheel(with event: NSEvent) {
         guard let controller, !controller.front.blocksGame else { return }
+        if controller.orbiting {
+            // Web wheel deltaY: scrolling up is negative and zooms in; a notched wheel reports lines
+            let delta = Double(event.scrollingDeltaY)
+            controller.orbit?.scroll(pixels: event.hasPreciseScrollingDeltas ? -delta : -delta * 16)
+            return
+        }
         if controller.exploring {
             controller.exploreSpeed = min(max(controller.exploreSpeed * (1 + Double(event.scrollingDeltaY) * 0.02), 1), 2000)
             return
