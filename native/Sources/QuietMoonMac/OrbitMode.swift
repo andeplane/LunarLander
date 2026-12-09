@@ -413,8 +413,8 @@ final class OrbitMode {
     func showcaseScene(dt: Double, aspect: Double) -> OrbitScene {
         if !showStarted {
             showStarted = true
-            showRig.flightRange = 24
-            showRig.flightPitch = 0.3
+            showRig.flightRange = 19
+            showRig.flightPitch = 0.24
         }
         let step = min(max(dt, 0), 0.1)
         flight.advance(&showState, controls: OrbitControls(attitude: .inertial, lever: 0, hold: true), seconds: step)
@@ -424,7 +424,9 @@ final class OrbitMode {
         }
         showRig.flightYaw += step * 0.08
         showRig.track(showState)
-        let view = showRig.view(mode: .flight, state: showState, aspect: aspect, flight: flight)
+        var view = showRig.view(mode: .flight, state: showState, aspect: aspect, flight: flight)
+        // Look a little to the left of the module, so it sits to the right of the menu cards
+        view.orientation = view.orientation * simd_quatd(angle: 0.36, axis: SIMD3<Double>(0, 1, 0))
         return makeScene(view: view, of: showState)
     }
 
@@ -607,17 +609,21 @@ extension GameController {
     }
 
     /// The orbit HUD as an image, laid out for a 1440-point-wide window, to lay over an
-    /// offscreen snapshot (the Metal target only holds the 3D view).
+    /// offscreen snapshot (the Metal target only holds the 3D view). On the mode menu it is the
+    /// menu itself, so headless runs can check the mode cards.
     func orbitHUDImage(width: Int, height: Int) -> CGImage? {
-        guard orbiting, width > 0, height > 0 else { return nil }
+        let menu = front.screen == .menu
+        guard orbiting || menu, width > 0, height > 0 else { return nil }
         let points = 1440.0
         let scale = Double(width) / points
         let model = orbitHUD
         let front = self.front
         return MainActor.assumeIsolated {
-            let content = OrbitHUDView(model: model, front: front)
-                .frame(width: points, height: Double(height) / scale)
-                .environment(\.colorScheme, .dark)
+            let size = CGSize(width: points, height: Double(height) / scale)
+            let content: AnyView = menu
+                ? AnyView(FrontEndView(model: front).frame(width: size.width, height: size.height).environment(\.colorScheme, .dark))
+                : AnyView(OrbitHUDView(model: model, front: front).frame(width: size.width, height: size.height)
+                    .environment(\.colorScheme, .dark))
             let renderer = ImageRenderer(content: content)
             renderer.scale = scale
             renderer.isOpaque = false

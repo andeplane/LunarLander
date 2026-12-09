@@ -375,7 +375,7 @@ struct OrbitHUDView: View {
     /// Touchdown, impact or escape (#overlay).
     private var ending: some View {
         ZStack {
-            rgb(0x030507, 0.3).allowsHitTesting(false)
+            rgb(0x030507, 0.18).allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 10) {
                 Text(d.overlayTitle).font(.system(size: 15, weight: .semibold)).foregroundColor(hudAmber)
                 Text(d.overlayBody).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
@@ -386,6 +386,9 @@ struct OrbitHUDView: View {
             }
             .frame(maxWidth: 352, alignment: .leading)
             .instrument(horizontal: 19, vertical: 19)
+            // Above the module rather than over it (the web centres the card on the craft)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .padding(.top, 150)
         }
     }
 }

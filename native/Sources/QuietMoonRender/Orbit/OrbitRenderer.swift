@@ -144,12 +144,12 @@ public final class OrbitRenderer {
     public var earthDirection: SIMD3<Double> = simd_normalize(SIMD3<Double>(0.122, 0.591, 0.798))
     /// Flat fill on the craft, and the radiance of the sunlit ground below it (it lights the
     /// underside and shows in the foil).
-    public var craftAmbient: Float = 0.05
-    public var moonshine: Float = 0.3
+    public var craftAmbient: Float = 0.07
+    public var moonshine: Float = 0.38
     /// Descent plume: the faint wide haze of the web game and the bright core at the bell.
     public var plumeGain: Float = 1.6
     public var plumeCoreGain: Float = 0.9
-    public var rcsGain: Float = 1.2
+    public var rcsGain: Float = 2.2
     /// Light the engine throws on the ground near touchdown, and the dust it drives along the surface.
     public var engineGlow: Float = 70
     public var dustBlast: Float = 1.0
@@ -471,7 +471,7 @@ public final class OrbitRenderer {
         if part.texture != nil { return (0, 0.6, 0) }
         let c = part.color
         let high = max(c.x, c.y, c.z), low = min(c.x, c.y, c.z)
-        if high > 0.05, (high - low) / high > 0.35 { return (0.42, 0.38, 0.5 * foilCrinkle) }
+        if high > 0.05, (high - low) / high > 0.35 { return (0.32, 0.38, 0.5 * foilCrinkle) }
         if high < 0.06 { return (0.1, 0.42, 0.22 * foilCrinkle) }
         if high < 0.25 { return (0.25, 0.5, 0.1 * foilCrinkle) }
         return (0.3, 0.5, 0.05 * foilCrinkle)
