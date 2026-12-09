@@ -156,8 +156,13 @@ final class AppModel {
             actions.dismissWindow(id: SceneID.menu)
             if intro { show(.intro(mode)) }
             if let delay = launch.pauseAfter {
-                try? await Task.sleep(for: .seconds(delay))
-                if phase == .immersive, panel == nil { pause() }
+                // A task of its own: this one may belong to the menu window just dismissed, and a
+                // cancelled sleep returns at once
+                Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    guard let self, phase == .immersive, panel == nil else { return }
+                    pause()
+                }
             }
         default:
             phase = .menu
@@ -166,6 +171,7 @@ final class AppModel {
     }
 
     private func show(_ panel: Panel) {
+        if launch.autoplay { NSLog("QuietMoon show panel %@ in phase %@", "\(panel)", "\(phase)") }
         self.panel = panel
         session.setHeld(true)
         if !panelOpen { actions?.openWindow(id: SceneID.panel) }
@@ -218,6 +224,21 @@ final class AppModel {
         loadPreviews()
     }
 
+    /// The panel only belongs over the Moon: if the system brings it up on its own (say, restoring
+    /// the last session), swap it for the main menu.
+    func panelAppeared() {
+        if launch.autoplay { NSLog("QuietMoon panel appeared in phase %@", "\(phase)") }
+        panelOpen = true
+        guard phase == .menu else { return }
+        // After this pass of onAppear, so the panel has handed over its scene actions
+        Task { @MainActor [weak self] in
+            guard let self, phase == .menu, let actions else { return }
+            panel = nil
+            if !menuOpen { actions.openWindow(id: SceneID.menu) }
+            actions.dismissWindow(id: SceneID.panel)
+        }
+    }
+
     /// The panel window went away without a button (its close control): carry on playing.
     func panelClosed() {
         panelOpen = false
@@ -226,6 +247,7 @@ final class AppModel {
     }
 
     private func handle(_ event: MoonEvent) {
+        if launch.autoplay { NSLog("QuietMoon event: %@", "\(event)") }
         switch event {
         case .menuButton:
             switch panel {

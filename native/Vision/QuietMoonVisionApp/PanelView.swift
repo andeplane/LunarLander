@@ -37,7 +37,7 @@ struct PanelView: View {
         .frame(width: 520, height: 700)
         .bindSceneActions(model)
         .onAppear {
-            model.panelOpen = true
+            model.panelAppeared()
             controlsMode = model.session.currentMode
         }
         .onDisappear { model.panelClosed() }
@@ -193,6 +193,12 @@ private struct IntroPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if model.preview(mode) != nil {
+                MoonPicture(mode: mode)
+                    .frame(height: 170)
+                    .clipShape(.rect(cornerRadius: 24))
+                    .padding(.bottom, 22)
+            }
             Label(mode.kicker.uppercased(), systemImage: mode.symbol)
                 .font(.callout.weight(.semibold))
                 .tracking(1.4)
