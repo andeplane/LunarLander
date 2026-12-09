@@ -34,7 +34,7 @@ protocol CampaignPhaseHost: AnyObject {
     var id: CampaignPhaseID { get }
     func titleCard(state: CampaignState) -> CampaignCard
     func begin(game: GameController, director: CampaignDirector, checkpoint: String?)
-    func handleKeys(_ pressed: Set<UInt16>, game: GameController) -> Bool
+    func handleKeys(_ pressed: inout Set<UInt16>, game: GameController) -> Bool
     func update(game: GameController, director: CampaignDirector, scene: inout SceneState, dt: Double, frozen: Bool)
     func end(game: GameController)
 }
@@ -46,7 +46,7 @@ Register it with one line in `CampaignPhases.make`. `CampaignController` (one pe
 - The **mode menu** has a *The Long Quiet* card (key 5): Begin, or Continue / New game when a save exists. The **pause menu** gets *Restart from checkpoint*.
 - Before a phase starts it shows the phase's **title card**. `game.campaign.showCard(_:action:)` shows any other card (a note found in the world uses `style: .note`, a result uses `.result` or `.warning` with a big `figure`); the game is frozen behind it and Return presses its button.
 - `begin` sets up the world: start the mode you need (`game.startOrbit()`, the lander game, the rover, `game.startOnFoot(at:yaw:)`) and the objectives. `checkpoint` is the id you last passed to `director.checkpoint(_:)`, or nil at the start.
-- `handleKeys` sees the keys pressed this frame while no card is up. Return true to keep them from the mode underneath (do this for every key while on foot, so the lander's Return can't start a mission).
+- `handleKeys` sees the keys pressed this frame while no card is up. Remove the keys you use from `pressed` to keep them from the mode underneath (R, Return during a campaign landing), or return true to keep all of them (do this while on foot, so the lander's Return can't start a mission).
 - `update` runs every frame after the mode has advanced; draw the walker's camera with `scene.camera = game.stepOnFoot(dt:)`, set props and markers on the scene, and set `game.campaign.prompt` for a short centre prompt ("E  take down the cairn"). `dt` is 0 while frozen.
 - When the phase is done call `director.completePhase()`, then show your end card; its action calls `game.campaign.advanceToNextPhase(game:)` (or let the controller move on by itself when no card is up).
 - `end` undoes what `begin` set (leave orbit, stop on foot, restore anything you changed on the renderer). The controller restores the lighting it found when the campaign started; set the sky with `game.campaign.setSky(...)`.

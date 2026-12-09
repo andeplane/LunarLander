@@ -19,9 +19,9 @@ protocol CampaignPhaseHost: AnyObject {
     func titleCard(state: CampaignState) -> CampaignCard
     /// Sets up the world, the mode and the objectives. `checkpoint` is nil at the start of the phase.
     func begin(game: GameController, director: CampaignDirector, checkpoint: String?)
-    /// Keys pressed this frame while the phase is playing (no card up). Return true to keep them
-    /// from the mode underneath (orbit, lander, rover).
-    func handleKeys(_ pressed: Set<UInt16>, game: GameController) -> Bool
+    /// Keys pressed this frame while the phase is playing (no card up). Remove the keys you use
+    /// from `pressed` to keep them from the mode underneath, or return true to keep all of them.
+    func handleKeys(_ pressed: inout Set<UInt16>, game: GameController) -> Bool
     /// Every frame after the mode has advanced; may change the scene (camera, props, markers).
     /// `frozen`: a menu, the pause screen or a card is up (nothing should move).
     func update(game: GameController, director: CampaignDirector, scene: inout SceneState, dt: Double, frozen: Bool)
@@ -203,7 +203,7 @@ final class CampaignController {
     // MARK: Frame
 
     /// Keys while playing. True when the campaign used them (a card is up, or the phase took them).
-    func handleKeys(_ pressed: Set<UInt16>, game: GameController) -> Bool {
+    func handleKeys(_ pressed: inout Set<UInt16>, game: GameController) -> Bool {
         guard active else { return false }
         if hud.data.card != nil {
             if pressed.contains(Key.returnKey) || pressed.contains(Key.space) { pressCard(primary: true) }
@@ -211,7 +211,7 @@ final class CampaignController {
         }
         // Tab skips the caption on screen
         if pressed.contains(Key.tab) { director.skipCaption() }
-        return phase?.handleKeys(pressed, game: game) ?? false
+        return phase?.handleKeys(&pressed, game: game) ?? false
     }
 
     /// Every frame: runs the phase and publishes the HUD.

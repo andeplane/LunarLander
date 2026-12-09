@@ -231,7 +231,7 @@ final class GameController: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     private func gatherInput() -> LanderInput {
-        let pressed = keys.consumePressed()
+        var pressed = keys.consumePressed()
         if pressed.contains(Key.escape) { handleEscape() }
         switch front.screen {
         case .menu:
@@ -257,7 +257,7 @@ final class GameController: NSObject, MTKViewDelegate {
                 return LanderInput()
             }
             // Story cards take Return; a phase may take keys (E to interact) before the mode sees them
-            if campaign.handleKeys(pressed, game: self) || front.storyCard { return LanderInput() }
+            if campaign.handleKeys(&pressed, game: self) || front.storyCard { return LanderInput() }
         }
         if pressed.contains(Key.slash) { front.showControls.toggle() }
         if missionPickerActive { handleMissionPickerKeys(pressed); return LanderInput() }
