@@ -442,7 +442,9 @@ vertex GrainVSOut dust_grain_vertex(uint vid [[vertex_id]], uint iid [[instance_
     o.aspect = halfLength / halfWidth;
     float fadeIn = saturate(age / 0.05);
     float fadeOut = 1.0 - smoothstep(0.8, 1.0, age / g.life);
-    o.alpha = g.opacity * fadeIn * fadeOut / (widen * pow(spread, 1.2) * pow(o.aspect, 0.25));
+    // Grains passing right by the lens would be large blurred flakes: let them go unseen
+    float near = smoothstep(1.2, 3.5, dist);
+    o.alpha = g.opacity * fadeIn * fadeOut * near / (widen * pow(spread, 1.2) * pow(o.aspect, 0.25));
     float3 viewRel;
     o.position = curvedClip(f, rel, 1.0, viewRel);
     return o;
@@ -458,6 +460,9 @@ fragment float4 dust_grain_fragment(GrainVSOut in [[stage_in]], constant FrameUn
     float sunVis = sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, float3(0.0, 1.0, 0.0));
     // Thin dust in shadow hides almost nothing of the lit ground beyond it
     a *= mix(0.3, 1.0, sunVis);
-    return float4(dustLight(f, toEye, sunVis) * a, a);
+    // Each grain is lit square on, so under a low sun it would outshine the ground it flies over many
+    // times and sparkle; hold it to a few times the ground's brightness
+    float lowSun = min(1.0, 0.3 + 2.8 * max(f.sunDir.y, 0.0));
+    return float4(dustLight(f, toEye, sunVis * lowSun) * a, a);
 }
 """#

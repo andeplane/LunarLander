@@ -107,8 +107,27 @@ final class DustTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(Double(g.originZ) + field.anchor.z, 0)
             XCTAssertGreaterThan(g.velocityY, 0)             // thrown upward
             XCTAssertLessThan(-g.velocityZ, 3.6)             // slower than the rover: it falls behind
-            XCTAssertLessThan(g.velocityY, 3.0)
+            XCTAssertLessThan(g.velocityY, 3.6)
         }
+    }
+
+    func testRoosterTailFlingsArcsOnlyAtSpeed() {
+        func highest(speed: Double) -> (apex: Double, share: Double) {
+            let field = DustField(capacity: 16384)
+            var carry = 0.0
+            WheelSpray.emit(into: field, contact: [0, 0, 0], forward: [0, 0, -1], axle: [1, 0, 0], normal: [0, 1, 0],
+                            speed: speed, wheelRadius: 0.4, dt: 1, carry: &carry, ground: level)
+            let grains = field.grains.prefix(field.emitted)
+            let apexes = grains.map { Double($0.velocityY * $0.velocityY) / (2 * DustField.gravity) }
+            let tall = apexes.filter { $0 > 0.8 }.count
+            return (apexes.max() ?? 0, Double(tall) / Double(max(grains.count, 1)))
+        }
+        let full = highest(speed: 3.6)
+        XCTAssertGreaterThan(full.apex, 1.2)          // clumps arc well above the wheels
+        XCTAssertLessThan(full.apex, 2.6)
+        XCTAssertGreaterThan(full.share, 0.005)
+        XCTAssertLessThan(full.share, 0.08)            // most of it stays a low spray
+        XCTAssertLessThan(highest(speed: 1.0).apex, 0.5)   // a crawl only dusts the wheels
     }
 }
 

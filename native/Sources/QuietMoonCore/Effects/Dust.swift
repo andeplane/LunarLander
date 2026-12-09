@@ -174,7 +174,7 @@ public struct BlastState: Equatable, Sendable {
 public enum EngineBlast {
     /// The exhaust starts to move dust when the nozzle is this close to the ground (Apollo crews
     /// called it out between 30 and 40 m).
-    public static let onsetHeight = 36.0
+    public static let onsetHeight = 40.0
     /// The dust sheet is drawn out to this radius.
     public static let sheetRadius = 64.0
     /// Speed of the sheet along the ground (m/s).
@@ -191,8 +191,9 @@ public enum EngineBlast {
     /// 0 above `onsetHeight`, rising as the nozzle nears the ground and with throttle.
     public static func strength(throttle: Double, height: Double) -> Double {
         guard throttle > 0.01, height < onsetHeight else { return 0 }
-        let onset = smoothstep(onsetHeight, 26, height)
-        let close = 0.15 + 0.85 * pow(smoothstep(26, 2, height), 1.4)
+        // A thin sheet from about 35 m, clear by 15 m, digging hardest in the last few metres
+        let onset = smoothstep(onsetHeight, 28, height)
+        let close = 0.38 + 0.62 * pow(smoothstep(30, 2, height), 1.2)
         return pow(min(throttle, 1), 0.6) * onset * close
     }
 
@@ -289,6 +290,11 @@ public enum EngineBlast {
 /// Dust thrown by a rolling wheel: grains ride the tread up the back of the wheel and leave it
 /// on the way, so behind the rover they rise in a rooster tail and fall back on parabolas.
 public enum WheelSpray {
+    private static func smoothstep(_ a: Double, _ b: Double, _ x: Double) -> Double {
+        let t = min(max((x - a) / (b - a), 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
     /// Grains per second per wheel at full speed.
     public static let grainRate = 5000.0
     public static let fullSpeed = 3.6
@@ -306,13 +312,21 @@ public enum WheelSpray {
         carry -= Double(count)
         // Rolling direction of travel: grains leave behind the wheel whichever way it goes
         let travel = speed >= 0 ? forward : -forward
+        // Share of grains the tread flings: they leave higher up the back of the wheel with more of
+        // its speed and fly the arcs of a rooster tail (Apollo 16 "Grand Prix"). None at a crawl.
+        let flung = 0.07 * smoothstep(0.35, 1.0, drive)
         for _ in 0..<count {
+            let thrown = field.random.unit() < flung
             // Where on the rim the grain lets go, measured from the contact patch towards the rear.
-            // Anything that rides higher is caught by the fender; in lunar gravity a grain thrown
-            // from further up the wheel would fly over the rover.
-            let release = field.random.range(20, 34) * .pi / 180
-            // Loose fines pick up only part of the tread's speed
-            let grip = field.random.range(0.48, 0.62)
+            // Fines mostly let go low; flung clumps ride up to about axle height. Anything higher is
+            // caught by the fender.
+            // Clumps leave from a few set places on the rim (where the chevrons of the tread let go),
+            // each with nearly the same share of its speed, so seen from the rover each set follows one
+            // curve: a fan of arcs rather than a cloud
+            let jet = Double(Int(field.random.unit() * 3))
+            let release = (thrown ? 31 + 9.5 * jet + field.random.range(-1.2, 1.2) : field.random.range(20, 34)) * .pi / 180
+            // Loose fines pick up only part of the tread's speed, packed clumps most of it
+            let grip = thrown ? field.random.range(0.73, 0.79) : field.random.range(0.48, 0.62)
             let across = field.random.range(-0.105, 0.105)
             let fine = field.random.unit()
             // Grains leave all through the step, each from where the wheel was at that moment;
@@ -323,14 +337,21 @@ public enum WheelSpray {
             // Ground-frame velocity of the rim there (rolling without slip): zero at the contact
             // patch, forward and up at the back of the wheel
             let rim = (travel * (1 - cos(release)) + normal * sin(release)) * grip
-            let v = rim * rolling + axle * field.random.range(-0.12, 0.12) + normal * field.random.range(0, 0.25)
+            let v = rim * rolling + axle * field.random.range(thrown ? -0.06 : -0.12, thrown ? 0.06 : 0.12)
+                + normal * field.random.range(0, thrown ? 0.06 : 0.25)
             let life = DustField.flightTime(from: p, velocity: v, limit: 6, ground: ground)
-            field.emit(position: p, velocity: v, life: life,
-                       // Mostly fines that read as a haze, with a few clumps big enough to follow by eye
-                       size: 0.002 + 0.005 * fine * fine,
-                       stretch: 1.0 / 160,
-                       opacity: field.random.range(0.35, 0.8),
-                       age: age)
+            if thrown {
+                // Clumps big and bright enough to follow by eye, drawn as long streaks so they read as arcs
+                field.emit(position: p, velocity: v, life: life, size: 0.003 + 0.004 * fine * fine,
+                           stretch: 1.0 / 20, opacity: field.random.range(0.45, 0.8), age: age)
+            } else {
+                field.emit(position: p, velocity: v, life: life,
+                           // Mostly fines that read as a haze
+                           size: 0.002 + 0.005 * fine * fine,
+                           stretch: 1.0 / 160,
+                           opacity: field.random.range(0.35, 0.8),
+                           age: age)
+            }
         }
     }
 }
