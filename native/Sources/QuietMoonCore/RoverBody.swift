@@ -138,6 +138,29 @@ public enum RoverConfig {
         ([0, 0, 0], [0.6, 0.12, 1.25], 365),
         ([0, 0.38, 0.93], [0.48, 0.29, 0.27], 55),
     ]
+    /// Body-local boxes (centre, half extents) around what the model shows beyond the two mass
+    /// boxes: the batteries, console and camera on the nose. They weigh nothing and only meet
+    /// boulders, so the terrain dynamics stay those of the web's two cuboids.
+    static let equipmentBoxes: [(SIMD3<Double>, SIMD3<Double>)] = [
+        ([0, 0.43, -1.2], [0.58, 0.42, 0.4]),
+    ]
+    /// Body-local points over the faces of every box, at most 0.2 m apart, tested against boulders
+    /// (a rock's flat face can meet a chassis face between its corners).
+    static let obstaclePoints: [SIMD3<Double>] = {
+        var out: [SIMD3<Double>] = []
+        for (center, half) in boxes.map({ ($0.0, $0.1) }) + equipmentBoxes {
+            let n = (0..<3).map { max(1, Int((2 * half[$0] / 0.2).rounded(.up))) }
+            for i in 0...n[0] {
+                for j in 0...n[1] {
+                    for k in 0...n[2] where i == 0 || i == n[0] || j == 0 || j == n[1] || k == 0 || k == n[2] {
+                        let unit = SIMD3(Double(i) / Double(n[0]), Double(j) / Double(n[1]), Double(k) / Double(n[2]))
+                        out.append(center + half * (2 * unit - 1))
+                    }
+                }
+            }
+        }
+        return out
+    }()
     /// Camera seat in the cab, body-local.
     public static let driverEye = SIMD3<Double>(-0.33, 1.12, 0.08)
     public static let cabRestPitch = atan2(-1.38, 8.08)

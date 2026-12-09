@@ -14,8 +14,9 @@
 //  - the tyre runs into it: points on the rim the suspension cannot lift
 //    (the front and back of the wheel, or all of it once the suspension is
 //    on its stop) are rigid contacts;
-//  - the chassis hits it: chassis corners against the rock, and the rock's
-//    extreme points against the chassis boxes.
+//  - the chassis hits it: points over the chassis faces against the rock, and
+//    the rock's extreme points against the chassis boxes (the two mass boxes
+//    plus the equipment on the nose, which only boulders can touch).
 // Away from rocks every query returns exactly what the terrain returns.
 
 import Foundation
@@ -231,10 +232,10 @@ public final class RoverRockGround: RoverGround {
     static let contactMargin = 0.02
     /// The tyre rolls, so a rock grips it far less than it grips the chassis.
     static let tyreFriction = 0.15
-    /// At most this many rock points press on the chassis per rock.
-    static let maxChassisPoints = 8
+    /// At most this many contacts press on the chassis per rock (the deepest ones).
+    static let maxChassisPoints = 16
 
-    private var rocks: [SolidRock] = []
+    private(set) var rocks: [SolidRock] = []
     private var hulls: [Int: RockHull] = [:]
     private var missingShapes = Set<Int>()
     private var gatheredAt: SIMD2<Double>?
@@ -337,7 +338,9 @@ public final class RoverRockGround: RoverGround {
         let r = RoverConfig.wheelRadius, w = RoverConfig.treadHalfWidth
         let toBody = rover.orientation.inverse
         let chassisCenter = rover.position + rover.orientation.act(SIMD3<Double>(0, 0.15, 0))
-        let chassisReach = 1.7
+        let chassisReach = 1.9
+        let boxes = RoverConfig.boxes.map { ($0.0, $0.1) } + RoverConfig.equipmentBoxes
+        let turn = simd_double3x3(rover.orientation)
         for rock in rocks {
             // Tyres against the rock
             for i in rover.hubs.indices {
@@ -358,13 +361,22 @@ public final class RoverRockGround: RoverGround {
                 // The suspension lifts the wheel over whatever the riding arc meets, until it is on its stop
                 if rover.bottomed[i] { for a in Self.ridingArc { touch(a) } }
             }
-            // The rock's extreme points against the chassis boxes
             let near = rock.radius + chassisReach
             guard simd_distance_squared(chassisCenter, rock.center) < near * near else { continue }
             var found: [RoverObstacleContact] = []
+            // The chassis faces against the rock
+            let rockInBody = toBody.act(rock.center - rover.position)
+            let touching = (rock.radius + Self.contactMargin) * (rock.radius + Self.contactMargin)
+            for local in RoverConfig.obstaclePoints where simd_distance_squared(local, rockInBody) <= touching {
+                let p = rover.position + turn * local
+                if let hit = rock.depth(p, limit: Self.contactMargin) {
+                    found.append(RoverObstacleContact(point: p, normal: hit.normal, depth: hit.depth, friction: RoverConfig.chassisFriction))
+                }
+            }
+            // The rock's extreme points against the chassis boxes
             for v in rock.vertices {
                 let local = toBody.act(v - rover.position)
-                for (boxCenter, half, _) in RoverConfig.boxes {
+                for (boxCenter, half) in boxes {
                     let offset = local - boxCenter
                     let d = simd_abs(offset) - half
                     guard d.x < 0, d.y < 0, d.z < 0 else { continue }

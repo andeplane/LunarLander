@@ -16,13 +16,17 @@
 //                       rover, none) from run time T, to check the menu backdrop
 //   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
 //                       and --camera cab[@T] switches to the driver's seat
-//   --drive-at-rock [MIN-MAX][@OFFSET]
+//   --drive-at-rock [MIN-MAX][@OFFSET][,park]
 //                       drive the rover (implies --drive): once the ground has loaded, park it 9 m short of
 //                       the nearest drawn boulder MIN to MAX metres across (default 1.2-3) and drive straight at
-//                       it, passing OFFSET metres to the side of its centre (0.915 = under the right wheels).
+//                       it, passing OFFSET metres to the side of its centre (0.915 = under the right wheels);
+//                       with ,park it brakes with the front axle over the rock instead of driving on.
 //                       Prints ROVER-ROCK lines with the distance to the rock and the speed
-//   --rover-orbit AZ,EL chase camera angles in degrees (azimuth 0 = behind the rover; it then stays put)
+//   --rover-orbit AZ,EL[@T];...
+//                       chase camera angles in degrees from run time T (azimuth 0 = behind the rover,
+//                       90 = on its right); the camera then stays where it is put
 //   --rover-panel PATH  with --drive: also write the instrument panel artwork to a PNG
+//   --rover-hud PATH    with --drive: also write the driving HUD (which headless runs do not draw) to a PNG
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -53,8 +57,9 @@ struct LaunchOptions {
     var explore = false
     var drive = false
     var driveAtRock: RockAim?
-    var roverOrbit: (Double, Double)?
+    var roverOrbits: [(angles: SIMD2<Double>, from: Double)] = []
     var roverPanelPath: String?
+    var roverHUDPath: String?
     /// --menu [MODE@T,...]: stay on the mode menu, hovering these modes from time T (headless checks).
     var menuScript: [(String, Double)]?
 
@@ -73,9 +78,14 @@ struct LaunchOptions {
                 o.driveAtRock = RockAim(next)
             case "--rover-orbit":
                 i += 1
-                let v = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
-                if v.count == 2 { o.roverOrbit = (v[0] * .pi / 180, v[1] * .pi / 180) }
+                o.roverOrbits = (args[safe: i] ?? "").split(separator: ";").compactMap { item in
+                    let parts = item.split(separator: "@")
+                    let v = (parts.first ?? "").split(separator: ",").compactMap { Double($0) }
+                    guard v.count == 2 else { return nil }
+                    return (SIMD2(v[0], v[1]) * .pi / 180, parts.count > 1 ? Double(parts[1]) ?? 0 : 0)
+                }
             case "--rover-panel": i += 1; o.roverPanelPath = args[safe: i]
+            case "--rover-hud": i += 1; o.roverHUDPath = args[safe: i]
             case "--menu":
                 o.menuScript = []
                 if let next = args[safe: i + 1], !next.hasPrefix("--") {

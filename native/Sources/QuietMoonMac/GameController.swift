@@ -172,7 +172,6 @@ final class GameController: NSObject, MTKViewDelegate {
         exploring = options.explore
         super.init()
         if options.drive { toggleDriving() }
-        if let orbit = options.roverOrbit { (roverAzimuth, roverElevation, roverTouchedOrbit) = (orbit.0, orbit.1, true) }
         setUpFrontEnd()
         renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
@@ -512,7 +511,7 @@ final class GameController: NSObject, MTKViewDelegate {
     private func updateRover(dt: Double, time: Double) -> Double {
         guard let rover else { return 1 }
         // A new rover waits for its ground to stream in, then is parked clear of the boulders
-        if roverSupport.prepare(rover) { roverCameraSnap = true; return 1 }
+        if roverSupport.preparing { return 1 }
         roverGround.update(x: rover.position.x, z: rover.position.z)
         var throttle = (keys.isDown(Key.w) || keys.isDown(Key.up) ? 1.0 : 0) - (keys.isDown(Key.s) || keys.isDown(Key.down) ? 1.0 : 0)
         var steer = (keys.isDown(Key.a) || keys.isDown(Key.left) ? 1.0 : 0) - (keys.isDown(Key.d) || keys.isDown(Key.right) ? 1.0 : 0)
@@ -525,6 +524,7 @@ final class GameController: NSObject, MTKViewDelegate {
             brake = !ready
         }
         if let script = roverSupport.script(rover, time: time) { (throttle, steer, brake) = (script.throttle, script.steer, script.brake) }
+        if let orbit = roverSupport.orbit(time: time) { (roverAzimuth, roverElevation, roverTouchedOrbit) = (orbit.x, orbit.y, true) }
         rover.throttle = throttle
         rover.steer = steer
         rover.brake = brake
@@ -540,6 +540,7 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func roverPose(alpha: Double) -> RoverPose? {
         guard let rover else { return nil }
+        if roverSupport.prepare(rover) { roverCameraSnap = true }
         return RoverPose(position: rover.interpolatedPosition(alpha), orientation: rover.interpolatedOrientation(alpha),
                          lengths: rover.lengths, angles: rover.angles, spins: rover.spins, drawCrew: !roverCab,
                          panel: roverSupport.panelReading(rover))

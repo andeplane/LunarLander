@@ -79,15 +79,30 @@ final class RoverRocksTests: XCTestCase {
         }
     }
 
-    /// Deepest point of the rover inside any rock (m, 0 when clear): chassis box corners and tyre rims.
-    private func intrusion(_ rover: RoverBody, _ ground: RoverRockGround) -> Double {
+    /// Body-local points through the chassis and equipment boxes, finer than the lattice the collision itself uses.
+    private static let lattice: [SIMD3<Double>] = {
         var points: [SIMD3<Double>] = []
-        for (center, half, _) in RoverConfig.boxes {
-            for i in 0..<8 {
-                let sign = SIMD3<Double>(i & 1 == 0 ? -1 : 1, i & 2 == 0 ? -1 : 1, i & 4 == 0 ? -1 : 1)
-                points.append(rover.position + rover.orientation.act(center + half * sign))
+        for (center, half) in RoverConfig.boxes.map({ ($0.0, $0.1) }) + RoverConfig.equipmentBoxes {
+            let n = (0..<3).map { max(2, Int((2 * half[$0] / 0.13).rounded(.up))) }
+            for i in 0...n[0] {
+                for j in 0...n[1] {
+                    for k in 0...n[2] {
+                        let unit = SIMD3(Double(i) / Double(n[0]), Double(j) / Double(n[1]), Double(k) / Double(n[2]))
+                        points.append(center + half * (2 * unit - 1))
+                    }
+                }
             }
         }
+        return points
+    }()
+
+    /// Deepest point of the rover inside any rock (m, 0 when clear): a lattice through the chassis and equipment boxes, and the tyre rims.
+    private func intrusion(_ rover: RoverBody, _ ground: RoverRockGround) -> Double {
+        let turn = simd_double3x3(rover.orientation)
+        // Only the lattice points inside some rock's bounding sphere can be inside a rock
+        let centres = ground.rocks.map { (turn.transpose * ($0.center - rover.position), $0.radius * $0.radius) }
+        var points = Self.lattice.filter { local in centres.contains { simd_distance_squared(local, $0.0) <= $0.1 } }
+            .map { rover.position + turn * $0 }
         let down = rover.orientation.act(SIMD3<Double>(0, -1, 0))
         for i in 0..<4 {
             let hub = rover.position + rover.orientation.act(RoverConfig.wheels[i]) + down * rover.lengths[i]
@@ -267,6 +282,29 @@ final class RoverRocksTests: XCTestCase {
             XCTAssertLessThan(abs(rover.speed), 0.3, "shape \(shape)")
             XCTAssertGreaterThan(rover.orientation.act(SIMD3<Double>(0, 1, 0)).y, 0.8, "shape \(shape)")
         }
+    }
+
+    func testNoseStopsAtABoulderBetweenTheWheels() {
+        // A tall rock narrower than the track: the wheels pass either side and the nose meets it
+        let rocks = FakeRocks()
+        rocks.add(FakeRocks.box, x: 0, z: -8, diameter: 1, tall: 2.5)   // 1 m square, 1.5 m high: front face at z = -7.5
+        let ground = RoverRockGround(base: FlatGround(), source: rocks)
+        let rover = RoverBody(ground: ground, spawn: [0, 0.71, 0])
+        advance(rover, on: ground, 2)
+        rover.throttle = 1
+        var deepest = 0.0
+        advance(rover, on: ground, 12) { deepest = max(deepest, self.intrusion(rover, ground)) }
+        XCTAssertLessThan(deepest, 0.08)
+        // The front of the equipment (1.6 m ahead of the origin) rests against the rock's face
+        XCTAssertEqual(rover.position.z - 1.6, -7.5, accuracy: 0.12)
+        XCTAssertLessThan(abs(rover.speed), 0.2)
+        XCTAssertTrue(rover.chassisContact)
+        XCTAssertEqual(rover.grounded, 4)
+        // Reversing gets it away again
+        rover.throttle = -1
+        advance(rover, on: ground, 4)
+        XCTAssertGreaterThan(rover.position.z, -4.5)
+        XCTAssertFalse(rover.chassisContact)
     }
 
     func testWheelClimbsOverAStone() {

@@ -8,15 +8,22 @@ import ImageIO
 import QuietMoonCore
 import QuietMoonRender
 import simd
+import SwiftUI
 
-/// --drive-at-rock [MIN-MAX][@OFFSET]: which boulder to drive at, and how far to the side of
-/// its centre the rover's centre line passes (0.915 puts it in front of the right wheels).
+/// --drive-at-rock [MIN-MAX][@OFFSET][,park]: which boulder to drive at, how far to the side of
+/// its centre the rover's centre line passes (0.915 puts it in front of the right wheels), and
+/// whether to brake with the front axle over it instead of driving on.
 struct RockAim {
     var diameters: ClosedRange<Double> = 1.2...3
     var offset = 0.0
+    var park = false
 
     init(_ text: String?) {
-        guard let text else { return }
+        guard var text else { return }
+        if text.hasSuffix(",park") {
+            park = true
+            text.removeLast(5)
+        }
         let parts = text.split(separator: "@", omittingEmptySubsequences: false)
         let sizes = (parts.first ?? "").split(separator: "-").compactMap { Double($0) }
         if sizes.count == 2, sizes[0] <= sizes[1] { diameters = sizes[0]...sizes[1] }
@@ -42,6 +49,7 @@ final class RoverSupport {
         self.options = options
         ground = RoverRockGround(base: TerrainRoverGround(sampler: sampler), source: renderer)
         if let path = options.roverPanelPath { Self.writePanel(to: path) }
+        if let path = options.roverHUDPath { MainActor.assumeIsolated { Self.writeHUD(to: path) } }
     }
 
     // MARK: Parking and recovery
@@ -59,8 +67,9 @@ final class RoverSupport {
         target = nil
     }
 
-    /// Holds a new rover until the terrain under it is loaded, then parks it clear of the
-    /// boulders that came with it. True while still waiting.
+    /// Call every frame: once the terrain under a new rover is loaded, parks it clear of the
+    /// boulders that came with it. True while waiting and on the frame it is parked (the rover
+    /// is not stepped while `preparing`).
     func prepare(_ rover: RoverBody) -> Bool {
         guard preparing else { return false }
         let p = spawn ?? rover.position
@@ -70,7 +79,7 @@ final class RoverSupport {
             rover.reset(spawn: spot, yaw: -rover.bearing)
             spawn = spot
         }
-        return false
+        return true
     }
 
     /// Back on its wheels near where it is, or failing that where it was last parked (RoverMode.recover).
@@ -100,10 +109,42 @@ final class RoverSupport {
     /// --rover-panel PATH: the panel as it reads 9.4 km/h, 047°, 123 m, for a look at the artwork.
     private static func writePanel(to path: String) {
         let reading = RoverPanelReading(speed: 9.4 / 3.6, bearingDegrees: 47, trip: 123)
-        guard let image = RoverPanelArt.image(reading),
-              let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) else { return }
+        if let image = RoverPanelArt.image(reading), writePNG(image, to: path) { print("ROVER-PANEL \(path)") }
+    }
+
+    /// --rover-hud PATH: the driving HUD drawn without a window (headless runs draw only the scene),
+    /// once from the chase view while the rover is being prepared and once from the driver's seat.
+    @MainActor private static func writeHUD(to path: String) {
+        var d = HUDData()
+        d.driving = true
+        d.roverSpeed = 9.4 / 3.6
+        d.roverBearingDeg = 47
+        d.roverDistance = 1234
+        d.roverWheelsDown = 4
+        d.roverStatus = "Preparing rover…"
+        var cab = d
+        cab.roverCab = true
+        cab.roverStatus = ""
+        cab.roverWheelsDown = 3
+        cab.roverDistance = 123
+        let view = VStack(spacing: 0) {
+            RoverHUDView(d: d).frame(width: 1440, height: 450).background(Color(white: 0.42))
+            RoverHUDView(d: cab).frame(width: 1440, height: 450).background(Color(white: 0.3))
+        }
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        if let image = renderer.cgImage, writePNG(image, to: path) { print("ROVER-HUD \(path)") }
+    }
+
+    private static func writePNG(_ image: CGImage, to path: String) -> Bool {
+        guard let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) else { return false }
         CGImageDestinationAddImage(dest, image, nil)
-        if CGImageDestinationFinalize(dest) { print("ROVER-PANEL \(path)") }
+        return CGImageDestinationFinalize(dest)
+    }
+
+    /// --rover-orbit: the chase camera angles (azimuth, elevation) wanted at this run time, if any.
+    func orbit(time: Double) -> SIMD2<Double>? {
+        options.roverOrbits.last(where: { time >= $0.from })?.angles
     }
 
     // MARK: --drive-at-rock (headless proof that boulders are solid)
@@ -114,8 +155,9 @@ final class RoverSupport {
         var brake = false
     }
 
-    private var target: (rock: RoverRockPlacement, aim: SIMD2<Double>)?
+    private var target: (rock: RoverRockPlacement, aim: SIMD2<Double>, lane: SIMD2<Double>)?
     private var searched = false
+    private var parked = false
     private var lastReport = -Double.infinity
 
     /// Re-parks the rover a few metres short of the nearest boulder of the wanted size and
@@ -139,7 +181,18 @@ final class RoverSupport {
                          time, simd_distance(here, rock), target.rock.diameter / 2, rover.speed, rover.grounded, rover.chassisContact ? 1 : 0))
             fflush(stdout)
         }
-        return Controls(throttle: 1, steer: min(max(3 * simd_dot(to, left), -1), 1))
+        let steer = min(max(3 * simd_dot(to, left), -1), 1)
+        if aim.park {
+            // Creep up and brake so that the front axle stops over the rock
+            let rock = SIMD2(target.rock.origin.x, target.rock.origin.z)
+            let ahead = simd_dot(rock - here, target.lane) - 1.15
+            if parked || ahead <= rover.speed * rover.speed / 2.4 {
+                parked = true
+                return Controls(brake: true)
+            }
+            if ahead < 5 && rover.speed > 1 { return Controls(steer: steer) }
+        }
+        return Controls(throttle: 1, steer: steer)
     }
 
     private func takeAim(_ rover: RoverBody, _ aim: RockAim) {
@@ -173,7 +226,8 @@ final class RoverSupport {
                 guard clear, abs(ground.height(c.x, c.y) - ground.height(start.x, start.y)) < 1 else { continue }
                 rover.reset(spawn: SIMD3(start.x, site.y, start.y), yaw: atan2(back.x, back.y))
                 spawn = rover.position
-                target = (rock, c + side - back * 40)
+                target = (rock, c + side - back * 40, -back)
+                parked = false
                 print(String(format: "ROVER-ROCK target at %.1f,%.1f diameter=%.2f shape=%d; rover starts %.1f m back at %.1f,%.1f",
                              c.x, c.y, rock.diameter, rock.shape, runUp, start.x, start.y))
                 fflush(stdout)
