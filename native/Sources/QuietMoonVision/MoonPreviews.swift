@@ -15,7 +15,7 @@ import QuietMoonRender
 
 public final class MoonPreviewLoader: @unchecked Sendable {
     /// Bump when a showcase changes so cached pictures are rendered again.
-    public static let version = 5
+    public static let version = 6
     public let width: Int
     public let height: Int
     private let lock = NSLock()
@@ -117,15 +117,17 @@ private final class Studio {
 
     private func ground(_ p: SIMD3<Double>) -> Double { sampler.height(p.x, p.z) }
 
-    /// A camera at `c` aimed so that `subject` sits `shift` metres right of the picture's centre line.
-    private static func frame(_ subject: SIMD3<Double>, from c: SIMD3<Double>, shift: Double, fovDeg: Double) -> Camera {
+    /// A camera at `c` aimed so that `subject` sits `shift` metres right of the picture's centre
+    /// line and `lift` metres above it.
+    private static func frame(_ subject: SIMD3<Double>, from c: SIMD3<Double>, shift: Double, lift: Double = 0,
+                              fovDeg: Double) -> Camera {
         let d = subject - c
         let flat = simd_normalize(SIMD3(d.x, 0, d.z))
         let right = SIMD3(-flat.z, 0, flat.x)
         var cam = Camera()
         cam.near = 0.1
         cam.position = c
-        cam.orientation = look(subject - right * shift - c)
+        cam.orientation = look(subject - right * shift - SIMD3(0, lift, 0) - c)
         cam.fovYRadians = fovDeg * .pi / 180
         return cam
     }
@@ -148,22 +150,21 @@ private final class Studio {
             scene.landerPosition = lm
             scene.landerOrientation = simd_quatd(angle: heading + 0.35, axis: [0, 1, 0]) * simd_quatd(angle: 0.05, axis: [1, 0, 0])
             scene.drawLander = true
-            scene.camera = Self.frame(lm - SIMD3(0, 1.2, 0), from: c, shift: 3.6, fovDeg: 44)
+            scene.camera = Self.frame(lm, from: c, shift: 5.0, lift: 2.9, fovDeg: 44)
             return (scene, 17)
         case .explore:
-            // Low over a crater field, looking partly into a grazing sun: lit rims, long shadows
-            let yaw = sunAz + .pi - 0.95
+            // High over the crater field with the sun behind the shoulder: lit rims, long shadows, and
+            // the parked LM far below for scale
+            let lm = SIMD3(pad.x, pad.y + LanderConfig.gearHeight, pad.z)
+            scene.landerPosition = lm
+            scene.landerOrientation = simd_quatd(angle: heading + 0.9, axis: [0, 1, 0])
+            scene.drawLander = true
+            let yaw = sunAz + 0.9
             let look = SIMD3(-sin(yaw), 0, -cos(yaw))
-            var c = pad - look * 260
-            c.y = ground(c) + 70
-            var cam = Camera()
-            cam.near = 0.1
-            cam.position = c
-            cam.orientation = simd_quatd(angle: yaw, axis: [0, 1, 0]) * simd_quatd(angle: -0.21, axis: [1, 0, 0])
-            cam.fovYRadians = 56 * .pi / 180
-            scene.camera = cam
-            scene.drawLander = false
-            return (scene, 7)
+            var c = lm - look * 240
+            c.y = ground(c) + 55
+            scene.camera = Self.frame(lm, from: c, shift: 40, lift: 28, fovDeg: 54)
+            return (scene, 14)
         case .rover:
             // The LRV parked by the LM, from low and close; the LM stands behind it
             let lm = SIMD3(pad.x, pad.y + LanderConfig.gearHeight, pad.z)
@@ -182,9 +183,9 @@ private final class Studio {
                                     angles: rover.angles, spins: rover.spins, drawCrew: true)
             // Swing round so the LM stands off to the left of the rover
             let toCamera = simd_quatd(angle: 0.62, axis: [0, 1, 0]).act(away)
-            var c = rover.position + toCamera * 6.3
-            c.y = ground(c) + 1.25
-            scene.camera = Self.frame(rover.position + SIMD3(0, 0.35, 0), from: c, shift: 1.6, fovDeg: 52)
+            var c = rover.position + toCamera * 8.5
+            c.y = ground(c) + 2.2
+            scene.camera = Self.frame(rover.position + SIMD3(0, 0.4, 0), from: c, shift: 2.0, lift: 1.1, fovDeg: 48)
             return (scene, 24)
         }
     }

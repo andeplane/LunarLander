@@ -505,7 +505,7 @@ final class VisionMoonEngine {
             s.altitude = game.body.altitudeAGL
             s.speed = -game.body.velocity.y
         case .explore:
-            s.altitude = flight.altitude
+            s.altitude = flight.position.y - sampler.height(flight.position.x, flight.position.z)
             s.speed = flight.speed
         case .rover:
             s.speed = abs(rover?.speed ?? 0)

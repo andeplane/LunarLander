@@ -22,7 +22,6 @@ struct QuietMoonVisionApp: App {
                 .environment(model)
         }
         .windowResizability(.contentSize)
-        .defaultWindowPlacement { _, _ in WindowPlacement(.utilityPanel) }
 
         ImmersiveSpace(id: SceneID.moon) {
             QuietMoonImmersiveContent(session: model.session)

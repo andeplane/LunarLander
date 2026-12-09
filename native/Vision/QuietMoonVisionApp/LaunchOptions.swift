@@ -28,6 +28,9 @@ struct LaunchOptions {
     var tips: Bool?
     var freshPreviews = false
     var noAudio = false
+    /// -script "pause@30,resume@40,change:rover@54,leave@84,play:lander@96,setting:sun=60@34": front-end
+    /// actions at seconds after launch, through the same model calls the panel's buttons make.
+    var script: [ScriptStep] = []
 
     static let current = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
 
@@ -50,5 +53,25 @@ struct LaunchOptions {
         if has("-no-tips") { tips = false }
         freshPreviews = has("-fresh-previews")
         noAudio = has("-no-audio")
+        script = value(after: "-script").map(ScriptStep.parse) ?? []
+    }
+}
+
+/// One -script step: "name[:argument]@seconds".
+struct ScriptStep: Equatable {
+    var action: String
+    var argument: String?
+    var at: Double
+
+    /// Comma-separated steps, sorted by time; malformed ones are skipped.
+    static func parse(_ text: String) -> [ScriptStep] {
+        text.split(separator: ",").compactMap { item -> ScriptStep? in
+            let parts = item.split(separator: "@")
+            guard parts.count == 2, let at = Double(parts[1]) else { return nil }
+            let name = parts[0].split(separator: ":", maxSplits: 1).map(String.init)
+            guard let action = name.first else { return nil }
+            return ScriptStep(action: action, argument: name.count > 1 ? name[1] : nil, at: at)
+        }
+        .sorted { $0.at < $1.at }
     }
 }
