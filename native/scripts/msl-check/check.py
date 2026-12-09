@@ -21,7 +21,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 source = open(sys.argv[1]).read()
 match = re.search(r'#"""\n(.*?)\n"""#', source, re.S)
 if not match:
-    sys.exit('no #"""...""""# shader string found')
+    sys.exit('no #"""..."""# shader string found')
 code = match.group(1).replace('#include <metal_stdlib>', '#include "metal_stub.h"')
 # Vector constructors become variadic helpers; float literals get an f so they stay float
 code = re.sub(r'\b(float|int|uint|half)([234])\(', r'make_\1\2(', code)
