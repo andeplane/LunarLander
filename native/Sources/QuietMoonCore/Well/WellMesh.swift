@@ -461,6 +461,13 @@ public enum WellMeshes {
         let base = SIMD3(winch.x, g, winch.z)
         m.box(rel(base + SIMD3(0.3, 0.05, 0)), [1.8, 0.1, 1.4], simd_quatf(angle: 0, axis: [0, 1, 0]), steel * 0.7, .metal)
         m.cylinder(rel(base + SIMD3(0.5, 0.45, -0.4)), rel(base + SIMD3(0.5, 0.45, 0.4)), radius: 0.26, segments: 16, paint, .metal)
+        // Flanges, and the crew's line wound on the drum
+        for z in [-0.42, 0.42] {
+            m.cylinder(rel(base + SIMD3(0.5, 0.45, z - 0.015)), rel(base + SIMD3(0.5, 0.45, z + 0.015)), radius: 0.36,
+                       segments: 20, paint * 0.7, .metal)
+        }
+        m.cylinder(rel(base + SIMD3(0.5, 0.45, -0.39)), rel(base + SIMD3(0.5, 0.45, 0.39)), radius: 0.3, segments: 20,
+                   [0.30, 0.28, 0.22], .line)
         m.box(rel(base + SIMD3(0.5, 0.45, 0.62)), [0.4, 0.4, 0.3], simd_quatf(angle: 0, axis: [0, 1, 0]), paint * 0.8, .metal)
         m.box(rel(base + SIMD3(1.05, 0.55, -0.55)), [0.22, 0.32, 0.16], simd_quatf(angle: 0, axis: [0, 1, 0]), steel * 0.5, .metal)
         let lip = site.lipPoint

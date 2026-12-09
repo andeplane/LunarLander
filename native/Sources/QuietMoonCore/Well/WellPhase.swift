@@ -489,8 +489,9 @@ public struct WellPhase: Sendable, Equatable {
 
     private mutating func placeOnRope() {
         let p = site.descentPulley
-        // Beside the line, on the side away from the wall
-        position = [p.x - 0.35, p.y - ropeDepth - 0.95, p.z]
+        // Beside the line, on the side away from the wall and a little to its right, so the line
+        // runs down at the edge of her view rather than through the middle of it
+        position = [p.x - 0.3, p.y - ropeDepth - 0.95, p.z + 0.4]
     }
 
     /// On the line she faces the wall it hangs against, the way anyone rappels.

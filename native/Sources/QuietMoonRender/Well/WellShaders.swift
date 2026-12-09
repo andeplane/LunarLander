@@ -86,19 +86,32 @@ fragment float4 well_fragment(WellVSOut in [[stage_in]], bool front [[front_faci
     // Rock and dust: broken-up tone and a rough surface, in world metres
     float spec = 0.0, shininess = 1.0;
     if (material <= 1) {
-        float scale = material == 0 ? 1.3 : 2.2;
-        float3 p = world * scale;
-        float e = 0.11;
-        float base = wellNoise3(p);
-        float3 grad = float3(wellNoise3(p + float3(e, 0, 0)) - base, wellNoise3(p + float3(0, e, 0)) - base,
-                             wellNoise3(p + float3(0, 0, e)) - base) / e;
-        float3 fine = float3(wellNoise3(p * 4.1 + 7.0), wellNoise3(p * 4.1 + 13.0), wellNoise3(p * 4.1 + 19.0));
-        grad += fine * 0.6;
-        grad -= meshNormal * dot(grad, meshNormal);
+        // Octaves of noise in pit-local metres (world metres are too big for float detail):
+        // each one is dropped as it gets finer than a pixel
+        float3 local = world - float3(w.axis.x, w.axis.z, w.axis.y);
         float footprint = length(fwidth(world));
-        float fade = 1.0 - smoothstep(0.08, 0.6, footprint);
-        n = normalize(meshNormal - grad * ((material == 0 ? 0.22 : 0.12) * fade));
-        albedo *= 1.0 + base * (material == 0 ? 0.28 : 0.18);
+        float3 grad = float3(0.0);
+        float tone = 0.0, amp = 1.0, freq = material == 0 ? 0.8 : 2.0;
+        const float e = 0.09;
+        for (int o = 0; o < 4; o++) {
+            float fade = 1.0 - smoothstep(0.12, 0.8, footprint * freq);
+            float3 p = local * freq + float(o) * 17.0;
+            float b = wellNoise3(p);
+            grad += float3(wellNoise3(p + float3(e, 0, 0)) - b, wellNoise3(p + float3(0, e, 0)) - b,
+                           wellNoise3(p + float3(0, 0, e)) - b) / e * (amp * fade);
+            tone += (b - 0.5) * amp * fade;
+            amp *= 0.55;
+            freq *= 2.7;
+        }
+        if (material == 0) {
+            // Lava beds: the wall is layered, thin bands of darker and lighter rock with ledges
+            float bed = local.y * 1.9 + tone * 3.0;
+            albedo *= 1.0 + 0.13 * sin(bed) + 0.07 * sin(bed * 2.7 + 1.3);
+            grad.y += cos(bed) * 0.9;
+        }
+        grad -= meshNormal * dot(grad, meshNormal);
+        n = normalize(meshNormal - grad * (material == 0 ? 0.30 : 0.16));
+        albedo *= clamp(1.0 + tone * (material == 0 ? 0.75 : 0.5), 0.45, 1.6);
         // Fine dust lies on whatever faces up
         if (material == 0) albedo = mix(albedo, MOON_SOIL_COLOR, smoothstep(0.55, 0.95, meshNormal.y) * 0.5);
     } else if (material == 2) {
@@ -129,7 +142,8 @@ fragment float4 well_fragment(WellVSOut in [[stage_in]], bool front [[front_faci
         float dist = length(in.rel);
         float3 dir = in.rel / max(dist, 1e-3);
         float cone = smoothstep(0.80, 0.96, dot(dir, w.lamp.xyz));
-        float falloff = w.lamp.w / max(dist * dist, 0.3) * (1.0 - smoothstep(28.0, 48.0, dist));
+        // Softened close in, so a hand-span away is bright but not a white-out
+        float falloff = w.lamp.w / (dist * dist + 0.8) * (1.0 - smoothstep(28.0, 48.0, dist));
         lampLight = float3(1.0, 0.94, 0.84) * falloff * (0.08 + 0.92 * cone) * max(dot(n, -dir), 0.0)
                   * (material <= 1 ? regolithResponse(n, v, -dir, f.params0.z, f.params0.w) : 1.0);
         // The spot's own highlight on metal and foil
