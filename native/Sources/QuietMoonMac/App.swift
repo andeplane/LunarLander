@@ -31,6 +31,8 @@
 //   --hdr-brightness B  HDR exposure boost (default 1.4, the settings slider)
 //   --render-scale S    render the 3D scene at S (0.25...1) of the output size, then upscale
 //   --upscaler U        metalfx (default) or bilinear, for --render-scale below 1
+//   --no-contact        leave out contact shading (fine near shadow map and dust at the foot
+//                       of stones), for before/after shots
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -55,6 +57,8 @@ struct LaunchOptions {
     var noRocks = false
     var noAudio = false
     var noPebbles = false
+    /// --no-contact: the frame without contact shading (before/after comparisons).
+    var noContact = false
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
     var camera: String?
     var cameraAt = 0.0
@@ -123,6 +127,7 @@ struct LaunchOptions {
             case "--hdr-brightness": i += 1; o.hdrBrightness = Double(args[safe: i] ?? "")
             case "--render-scale": i += 1; o.renderScale = Double(args[safe: i] ?? "")
             case "--upscaler": i += 1; o.upscaler = Renderer.Upscaler(rawValue: (args[safe: i] ?? "").lowercased())
+            case "--no-contact": o.noContact = true
             case "--camera":
                 i += 1
                 let parts = (args[safe: i] ?? "").split(separator: "@")
