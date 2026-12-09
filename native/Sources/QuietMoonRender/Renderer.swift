@@ -6,6 +6,9 @@
 import Foundation
 import Metal
 import MetalKit
+#if os(macOS)
+import MetalFX
+#endif
 import simd
 import QuietMoonCore
 
@@ -153,6 +156,32 @@ public final class Renderer {
     private var bloomDown: MTLRenderPipelineState!
     private var bloomUp: MTLRenderPipelineState!
     public var bloomThreshold: Float = 0.85
+
+    // MARK: Output (HDR and upscaling)
+
+    /// Brightest level the target can show, in multiples of SDR white. Above 1 (an EDR
+    /// rgba16Float target) highlights keep their range up to this peak instead of rolling off to white.
+    public var hdrHeadroom: Float = 1
+    /// Extra exposure applied to HDR output (the host derives it from the HDR brightness
+    /// setting with ToneCurve.hdrExposureBoost). Ignored on SDR targets.
+    public var hdrExposure: Float = 1
+    /// Fraction of the target resolution the 3D scene renders at (0.25...1); the finished
+    /// image is upscaled to the target.
+    public var renderScale: Float = 1
+    public enum Upscaler: String { case bilinear, metalFX = "metalfx" }
+    /// How a scaled-down render reaches the target size. MetalFX falls back to bilinear where it is missing.
+    public var upscaler: Upscaler = .metalFX
+    /// What the last frame did, for logs: "none", "bilinear" or "metalfx".
+    public private(set) var lastUpscaler = "none"
+    public private(set) var lastRenderSize = (width: 0, height: 0)
+
+    private var postTarget: MTLTexture?
+    private var upscaledTarget: MTLTexture?
+    private var copyPipelines: [MTLPixelFormat: MTLRenderPipelineState] = [:]
+    #if os(macOS)
+    private var spatialScaler: MTLFXSpatialScaler?
+    private var spatialScalerKey = ""
+    #endif
 
     public private(set) var lastDrawCalls = 0
     public private(set) var lastTriangles = 0
@@ -387,15 +416,22 @@ public final class Renderer {
     /// The caller commits (and presents) the command buffer.
     public func encode(scene: SceneState, views: [RenderView], groundHeight: Double, into cmd: MTLCommandBuffer) {
         guard let first = views.first else { return }
-        let width = first.color.width, height = first.color.height
+        // The scene renders at the render scale; the tone-mapped image is upscaled to the target
+        let (width, height) = ToneCurve.renderSize(output: (first.color.width, first.color.height), scale: Double(renderScale))
+        let scaled = width != first.color.width || height != first.color.height
+        lastRenderSize = (width, height)
+        if !scaled { lastUpscaler = "none" }
+        // Level of detail follows the output size, so a scaled-down render keeps the full
+        // geometry (rock and pebble shapes) for the upscaler to work with
+        let lodHeight = Double(first.color.height)
         // The sky turns as the observer travels over the curved Moon
         let cp = scene.camera.position
         if let last = lastSkyObserver { lighting.applyCurvatureStep(dx: cp.x - last.x, dz: cp.z - last.z) }
         lastSkyObserver = cp
-        terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: Double(height))
+        terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: lodHeight)
         surface.update(camera: scene.camera.position, groundHeight: groundHeight)
         if let rocks = rockLibrary, drawRocks {
-            heroRocks.update(camera: scene.camera, viewportHeight: Double(height), terrain: terrain, library: rocks)
+            heroRocks.update(camera: scene.camera, viewportHeight: lodHeight, terrain: terrain, library: rocks)
         }
         ensureTargets(width: width, height: height)
         if tonemapPipeline == nil || tonemapFormat != first.color.pixelFormat {
@@ -405,7 +441,7 @@ public final class Renderer {
         guard let tonemapPipeline else { return }
 
         if let pebbles, drawPebbles {
-            pebbles.update(camera: scene.camera, aspect: Double(width) / Double(max(height, 1)), viewportHeight: Double(height),
+            pebbles.update(camera: scene.camera, aspect: Double(first.color.width) / Double(max(first.color.height, 1)), viewportHeight: lodHeight,
                            time: scene.time, terrain: terrain)
         }
         var landerShadow: (SIMD3<Double>, [(SimpleMesh, simd_float4x4)])?
@@ -433,21 +469,106 @@ public final class Renderer {
             encodeScene(cmd: cmd, scene: eyeScene, frame: &frame, shadow: &eyeShadow, depthOut: view.depth)
             encodeBloom(cmd: cmd)
 
+            // Only a float target can show levels above SDR white
+            let peak = view.color.pixelFormat == .rgba16Float ? max(hdrHeadroom, 1) : 1
+            var post = SIMD4<Float>(peak, peak > 1 ? hdrExposure : 1, 0, 0)
+            let toneTarget = scaled ? ensurePostTarget(width: width, height: height, format: view.color.pixelFormat) : view.color
             let pass = MTLRenderPassDescriptor()
-            pass.colorAttachments[0].texture = view.color
+            pass.colorAttachments[0].texture = toneTarget
             pass.colorAttachments[0].loadAction = .dontCare
             pass.colorAttachments[0].storeAction = .store
             if let enc = cmd.makeRenderCommandEncoder(descriptor: pass) {
                 enc.setRenderPipelineState(tonemapPipeline)
                 enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 2)
+                enc.setFragmentBytes(&post, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
                 enc.setFragmentTexture(hdrResolved, index: 0)
                 enc.setFragmentTexture(bloomLevels.first, index: 1)
                 enc.setFragmentSamplerState(sampler, index: 0)
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
                 enc.endEncoding()
             }
+            if scaled, let toneTarget { encodeUpscale(cmd: cmd, source: toneTarget, target: view.color) }
         }
     }
+
+    private func ensurePostTarget(width: Int, height: Int, format: MTLPixelFormat) -> MTLTexture? {
+        if let t = postTarget, t.width == width, t.height == height, t.pixelFormat == format { return t }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .private
+        postTarget = device.makeTexture(descriptor: d)
+        return postTarget
+    }
+
+    /// Brings the tone-mapped image up to the target size: MetalFX spatial upscaling into an
+    /// intermediate when available, then one pass into the target (which may be framebuffer-only).
+    private func encodeUpscale(cmd: MTLCommandBuffer, source: MTLTexture, target: MTLTexture) {
+        var image = source
+        lastUpscaler = "bilinear"
+        #if os(macOS)
+        if upscaler == .metalFX, let scaler = ensureSpatialScaler(source: source, target: target), let out = upscaledTarget {
+            scaler.colorTexture = source
+            scaler.outputTexture = out
+            scaler.encode(commandBuffer: cmd)
+            image = out
+            lastUpscaler = "metalfx"
+        }
+        #endif
+        let format = target.pixelFormat
+        if copyPipelines[format] == nil {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = library.makeFunction(name: "fullscreen_vertex")
+            d.fragmentFunction = library.makeFunction(name: "copy_fragment")
+            d.colorAttachments[0].pixelFormat = format
+            copyPipelines[format] = try? device.makeRenderPipelineState(descriptor: d)
+        }
+        guard let pipeline = copyPipelines[format] else { return }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+        // MetalFX sharpening over- and undershoots at hard edges: keep the result inside the display's range
+        var limit = SIMD4<Float>(format == .rgba16Float ? max(hdrHeadroom, 1) : 1, 0, 0, 0)
+        enc.setRenderPipelineState(pipeline)
+        enc.setFragmentBytes(&limit, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+        enc.setFragmentTexture(image, index: 0)
+        enc.setFragmentSamplerState(clampSampler, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
+    }
+
+    #if os(macOS)
+    /// The MetalFX scaler for this size and format pair (rebuilt when either changes), or nil
+    /// when the device or format has no MetalFX support.
+    private func ensureSpatialScaler(source: MTLTexture, target: MTLTexture) -> MTLFXSpatialScaler? {
+        let key = "\(source.width)x\(source.height)>\(target.width)x\(target.height)@\(target.pixelFormat.rawValue)"
+        if key == spatialScalerKey { return spatialScaler }
+        spatialScalerKey = key
+        spatialScaler = nil
+        upscaledTarget = nil
+        guard MTLFXSpatialScalerDescriptor.supportsDevice(device) else { return nil }
+        let d = MTLFXSpatialScalerDescriptor()
+        d.inputWidth = source.width
+        d.inputHeight = source.height
+        d.outputWidth = target.width
+        d.outputHeight = target.height
+        d.colorTextureFormat = source.pixelFormat
+        d.outputTextureFormat = target.pixelFormat
+        // Float targets hold extended-range linear light. MetalFX takes sRGB formats only in
+        // its perceptual mode, where it works on the encoded values
+        d.colorProcessingMode = target.pixelFormat == .rgba16Float ? .hdr : .perceptual
+        guard let scaler = d.makeSpatialScaler(device: device) else { return nil }
+        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: target.pixelFormat, width: target.width,
+                                                          height: target.height, mipmapped: false)
+        td.usage = scaler.outputTextureUsage.union(.shaderRead)
+        td.storageMode = .private
+        guard let out = device.makeTexture(descriptor: td) else { return nil }
+        spatialScaler = scaler
+        upscaledTarget = out
+        return scaler
+    }
+    #endif
 
     /// Threshold + downsample chain, then tent upsample adding each level into the next larger one.
     private func encodeBloom(cmd: MTLCommandBuffer) {
