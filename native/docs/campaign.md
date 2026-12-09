@@ -76,7 +76,7 @@ the Mac host in `QuietMoonMac/Well/WellPhaseHost.swift`.
 
 | File | What it is |
 | --- | --- |
-| `WellSite` | The pit: 50 m mouth, 105 m deep, shaft then bell, rubble cone on the floor, landmarks (camp, cache, listening post, tally wall, graves, cold-wall alcove), the analytic test for sunlight below the rim. Placed one mouth radius east of `places["well"]` (phase 2's rim point), or found near (3200, −1400). |
+| `WellSite` | The pit: 50 m mouth, 105 m deep, shaft then bell, rubble cone on the floor, landmarks (camp, cache, listening post, tally wall, graves, cold-wall alcove), the analytic test for sunlight below the rim. Centred at `places["wellCentre"]` (phase 2), else 50 m west-north-west of `places["well"]` (the east-rim point where phase 2's cable comes in), else found near (3200, −1400). The crew's winch, rover and the buggy are on the east rim. |
 | `WellHoist` | The hoist: up to five packs clipped two metres apart under the arm; slow / medium / fast; a fast wheel swings them into the throat (two strikes crack a pack). |
 | `WellPhase` | Everything else: walking, the line and its knot, tasks with durations, the bottle (8 h, one real second is 30 story seconds), the buggy's battery and sleeping to charge it, Heron's passes, captions and reveals, objectives, success and failure. |
 | `WellAutopilot` | Plays the whole phase (tests, `--autoplay`). `WellStage` (`floor`, `hoist`, `loaded`) are the checkpoint ids; a restart replays the autopilot up to the stage. |
@@ -84,7 +84,7 @@ the Mac host in `QuietMoonMac/Well/WellPhaseHost.swift`.
 Hands over to phase 4: `counts["fuelPacks"]` (intact 40 kg packs on the trailer),
 `counts["crackedPacks"]`, `oxygenBottles` (spares plus the one worn), `batteryPercent`,
 `clockHours`, flags `well.recording`, `well.teoHeardRecording`, `well.cores`, and
-`places["wellCenter"]`. The packs are not in the Plover's tanks yet; the HUD shows the CLIMB
+`places["wellCentre"]`. The packs are not in the Plover's tanks yet; the HUD shows the CLIMB
 they would give.
 
 Keys: W/A/S/D (W/S on the line), Shift runs, mouse or ←/→ looks, E does what the prompt says,

@@ -42,11 +42,14 @@ public struct WellSite: Sendable, Equatable {
         self.rimY = rimY
     }
 
-    /// Places the pit beside `point`, the rim point where the crew's buried cable goes over the
-    /// west edge (CampaignState places["well"] from the trail phase): the axis lies one mouth
+    /// Places the pit beside `point`, a rim point on its west edge: the axis lies one mouth
     /// radius east of it. The rim height is the mean of the ground around the mouth.
     public static func beside(cablePoint point: SIMD2<Double>, ground: (Double, Double) -> Double) -> WellSite {
-        let c = SIMD2(point.x + mouthRadius * outlineScale(.pi), point.y)
+        centred(at: SIMD2(point.x + mouthRadius * outlineScale(.pi), point.y), ground: ground)
+    }
+
+    /// The pit with its axis at `c` (CampaignState places["wellCentre"] from the trail phase).
+    public static func centred(at c: SIMD2<Double>, ground: (Double, Double) -> Double) -> WellSite {
         var sum = 0.0
         let n = 48
         for i in 0..<n {

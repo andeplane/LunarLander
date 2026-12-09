@@ -51,8 +51,13 @@ final class WellPhaseHost: CampaignPhaseHost {
         let ground = Self.ground(game)
         let state = director.state
         let site: WellSite
-        if let rim = state.places["well"] {
-            site = WellSite.beside(cablePoint: [rim.x, rim.z], ground: ground)
+        // The trail phase leaves the pit's centre, and the east-rim point where its cable comes in
+        // from the shelter (heading west-north-west); the crew's rim camp is on that east side
+        if let c = state.places["wellCentre"] {
+            site = WellSite.centred(at: [c.x, c.z], ground: ground)
+        } else if let rim = state.places["well"] {
+            site = WellSite.centred(at: SIMD2(rim.x, rim.z) + simd_normalize(SIMD2<Double>(-1, -0.35)) * WellSite.mouthRadius,
+                                    ground: ground)
         } else {
             site = WellSite.find(near: Self.defaultSearchPoint, ground: ground)
         }
@@ -207,7 +212,7 @@ final class WellPhaseHost: CampaignPhaseHost {
             if r.recordingPlayed { s.set("well.recording") }
             if r.teoHeardRecording { s.set("well.teoHeardRecording") }
             if r.coresRecovered { s.set("well.cores") }
-            s.places["wellCenter"] = CampaignPlace(x: p.site.center.x, z: p.site.center.y)
+            s.places["wellCentre"] = CampaignPlace(x: p.site.center.x, z: p.site.center.y)
         }
     }
 
