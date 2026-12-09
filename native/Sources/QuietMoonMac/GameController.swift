@@ -892,7 +892,10 @@ final class GameController: NSObject, MTKViewDelegate {
             gpuTimeSum = 0
             gpuFrames = 0
         }
-        if renderer.terrain.pendingCount > 0 || renderer.surface.pendingLevels > 0 { lastUnsettled = time }
+        let terrain = renderer.terrain
+        if terrain.pendingCount > 0 || terrain.farPending || terrain.far == nil || renderer.surface.pendingLevels > 0 {
+            lastUnsettled = time
+        }
         // --settle: a snapshot also waits until its pose has been held for a second and nothing
         // has been loading for half a second (a busy machine streams far slower than the timeline assumes)
         let settled = !options.settle || (time - lastSnapshotAt >= 1 && time - lastUnsettled >= 0.5)
