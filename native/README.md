@@ -11,6 +11,8 @@ for Apple Vision Pro. The plan, architecture and milestones are in the
 | `QuietMoonCore` | Platform-free game logic ported line by line from `src/`: Alea PRNG and simplex noise (bit-identical to the npm packages), terrain relief, craters, chunk meshes, height sampler, LOD selection, the lander flight model (attitude controller, engine, rigid body), missions, pad search and scoring. |
 | `QuietMoonRender` | Metal renderer: chunk streaming on background threads, camera-relative rendering with planetary curvature, regolith (Lommel-Seeliger) lighting, sky with Milky Way, sun and Earth, 4× MSAA HDR and ACES tone mapping. On HDR displays (XDR) the Mac app presents in EDR: the tone curve keeps the SDR look up to its knee and lets highlights run up to the display's headroom. A render scale below 100% is brought back to full size with MetalFX spatial upscaling. The scene pass renders into any target so the visionOS host can reuse it per eye. Stones are grounded by contact shading (`ContactShading.swift`): a contact shadow map with millimetre texels near the camera, sized by the eye's height above the ground, and dust banked against the feet of rocks and pebbles (`--no-contact` renders without it). |
 | `QuietMoonMac` | macOS app: SwiftUI window, Metal view, keyboard input, HUD and mission screens. |
+| `QuietMoonVision` | visionOS engine: a Compositor Services immersive space that renders the Moon per eye with head tracking and drives all three modes (Fly the Lander, Explore, Drive the Rover) from a game controller, plus offscreen Moon previews for the menu. |
+| `Vision/` | The Vision Pro app (XcodeGen project): main menu window, settings, controls, pause and intro panels. |
 | `QuietMoonCoreTests` | Golden tests against values generated from the TypeScript engine, plus physics sanity tests. |
 
 ## Build and run (macOS 14+, Xcode 16+)
@@ -30,6 +32,43 @@ Controls: W/S/A/D tilt (release to auto-level), Q/E or ←/→ yaw, ↑/↓ thro
 (tap = 5 %, hold to slew), Space full thrust, X cut, H hover hold, C camera
 (cockpit, belly, chase; drag and scroll in chase), R restart, Return to launch
 or continue.
+
+## Vision Pro app
+
+```bash
+cd native/Vision
+xcodegen generate
+xcodebuild -project QuietMoonVision.xcodeproj -scheme QuietMoonVisionApp \
+  -destination 'platform=visionOS Simulator,name=<your simulator>' build
+```
+
+Use the `QuietMoonVisionApp` scheme: the SwiftPM library product is also
+called `QuietMoonVision`, so that scheme name is ambiguous. After changing the
+Swift package, do a clean build.
+
+The app opens on a glass main menu with a card per mode. Looking at a card
+lights it up and fades the window background to that mode's Moon preview
+(rendered offscreen by the real engine and cached). The bottom ornament has
+Controls (the controller mapping for each mode) and Settings (boulders,
+pebbles, sun height, turning, rover view, flight speed, invert tilt, tips),
+saved under the same `quietmoon.settings` key as the Mac app. Choosing a mode
+opens the full immersive space and closes the menu; a pinch or the
+controller's Menu button opens the pause panel (Resume, Restart, Change mode,
+Settings, Controls, Leave the Moon).
+
+Launch arguments for headless runs and screenshots:
+
+| Argument | Effect |
+| --- | --- |
+| `-menu-hover lander\|explore\|rover` | draw that card highlighted and show its preview |
+| `-menu-settings`, `-menu-controls [mode]` | open the Settings or Controls sheet |
+| `-mode lander\|explore\|rover` | start straight in that mode, immersed |
+| `-immerse` | start immersed right away (Fly the Lander unless `-mode` says otherwise) |
+| `-autoplay` | autopilot, cruise or slalom, so the mode moves without a controller |
+| `-pause [seconds]` | open the pause panel after the given delay (default 8) |
+| `-tips`, `-no-tips` | force the intro panel on or off |
+| `-fresh-previews` | re-render the menu previews instead of using the cache |
+| `-no-audio` | accepted for scripts; the app plays no audio yet |
 
 ## Orbital descent
 

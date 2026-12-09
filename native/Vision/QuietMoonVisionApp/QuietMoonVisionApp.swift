@@ -1,56 +1,31 @@
-// Quiet Moon for Apple Vision Pro: a small launch window, then the lander in
-// a fully immersive space rendered by the shared Metal engine.
+// Quiet Moon for Apple Vision Pro: a glass main menu window, then the Moon in
+// a fully immersive space rendered by the shared Metal engine, with a small
+// pause panel that floats in the space.
 
 import SwiftUI
 import QuietMoonVision
 
 @main
 struct QuietMoonVisionApp: App {
+    @State private var model = AppModel()
     @State private var immersion: ImmersionStyle = .full
 
     var body: some Scene {
-        WindowGroup {
-            LaunchView()
+        WindowGroup(id: SceneID.menu) {
+            MainMenuView()
+                .environment(model)
         }
         .windowResizability(.contentSize)
 
-        ImmersiveSpace(id: "moon") {
-            QuietMoonImmersiveContent()
+        WindowGroup(id: SceneID.panel) {
+            PanelView()
+                .environment(model)
+        }
+        .windowResizability(.contentSize)
+
+        ImmersiveSpace(id: SceneID.moon) {
+            QuietMoonImmersiveContent(session: model.session)
         }
         .immersionStyle(selection: $immersion, in: .full)
-    }
-}
-
-struct LaunchView: View {
-    @Environment(\.openImmersiveSpace) private var openImmersiveSpace
-    @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
-    @State private var open = false
-
-    var body: some View {
-        VStack(spacing: 20) {
-            Text("Quiet Moon").font(.extraLargeTitle)
-            Text("Connect a game controller. Left stick tilts, right stick yaws, triggers set the throttle, A launches, B toggles hover hold.")
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 520)
-            Button(open ? "Leave the Moon" : "Fly") {
-                Task {
-                    if open {
-                        await dismissImmersiveSpace()
-                        open = false
-                    } else if case .opened = await openImmersiveSpace(id: "moon") {
-                        open = true
-                    }
-                }
-            }
-            .font(.title)
-        }
-        .padding(48)
-        .task {
-            // `-immerse` launch argument: open the Moon straight away (simulator checks)
-            if ProcessInfo.processInfo.arguments.contains("-immerse"), !open,
-               case .opened = await openImmersiveSpace(id: "moon") {
-                open = true
-            }
-        }
     }
 }
