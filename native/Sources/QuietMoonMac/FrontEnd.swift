@@ -135,6 +135,8 @@ final class FrontEndModel: ObservableObject {
     /// The mode's start panel (explore and rover; the lander has its own briefing).
     @Published var intro = false
     @Published var showControls = false
+    /// The lander's mission picker is up: it shows its own key hint where the bottom one sits.
+    @Published var missionPickerOpen = false
     @Published var tip: String?
     @Published var settings = PlayerSettings.load() {
         didSet { if settings != oldValue { settings.save() } }
@@ -540,7 +542,7 @@ struct HelpOverlay: View {
                             .cornerRadius(20)
                             .transition(.opacity)
                     }
-                    if !model.showControls && model.mode != .orbit {
+                    if !model.showControls && model.mode != .orbit && !(model.mode == .lander && model.missionPickerOpen) {
                         Text("?  controls    P  photo    Esc  menu").font(.system(size: 11)).foregroundColor(.white.opacity(0.45))
                     }
                 }

@@ -32,6 +32,7 @@ extension GameController {
 
     func setUpLanderScreens() {
         let screens = landerScreens
+        screens.pickerChanged = { [weak self] open in self?.front.missionPickerOpen = open }
         screens.selectMission = { [weak self] index in
             guard let self, let card = screens.cards[safe: index], !card.locked else { return }
             // The picker already holds a fresh briefing of the current mission: skip the second pad search

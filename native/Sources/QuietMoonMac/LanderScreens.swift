@@ -23,7 +23,9 @@ enum LanderPalette {
 }
 
 final class LanderScreensModel: ObservableObject {
-    @Published var pickerOpen = false
+    @Published var pickerOpen = false {
+        didSet { if pickerOpen != oldValue { pickerChanged(pickerOpen) } }
+    }
     @Published var cards: [MissionCard] = []
     /// The card the arrow keys (or the mouse) are on.
     @Published var highlight = 0
@@ -31,6 +33,8 @@ final class LanderScreensModel: ObservableObject {
     // Actions, set by GameController
     var selectMission: (Int) -> Void = { _ in }
     var backToMenu: () -> Void = {}
+    /// Lets the front end hide its bottom key hint under the picker (the picker has its own).
+    var pickerChanged: (Bool) -> Void = { _ in }
     var showMissions: () -> Void = {}
     /// LAUNCH and Next Mission: the same as Return.
     var confirm: () -> Void = {}
