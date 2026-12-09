@@ -205,7 +205,8 @@ final class SunShadows {
             let moved = simd_length(SIMD2(focus.x - c.center.x, focus.z - c.center.z))
             let stale = !c.rendered || abs(c.halfExtent - extents[i]) > 1e-6 || moved > 0.3 * c.halfExtent
                 || simd_length(c.sun - sun) > 0.003
-                || c.propsRevision != (props?.revision ?? 0)
+                // Props redraw at the terrain's refresh pace, so a prop moved every frame cannot starve the other maps
+                || (c.propsRevision != (props?.revision ?? 0) && c.framesSince >= refreshFrames[i])
                 || (c.revision != terrain.revision && c.framesSince >= refreshFrames[i])
             if stale { chosen = i; break }
         }
@@ -226,7 +227,8 @@ final class SunShadows {
             let moved = simd_length(SIMD2(contactFocus.x - c.center.x, contactFocus.z - c.center.z))
             renderContact = !c.rendered || abs(c.halfExtent - h) > 1e-6 || moved > 0.25 * c.halfExtent
                 || simd_length(c.sun - sun) > 0.003
-                || c.propsRevision != (props?.revision ?? 0)
+                // Props redraw at the terrain's refresh pace, so a prop moved every frame cannot starve the other maps
+                || (c.propsRevision != (props?.revision ?? 0) && c.framesSince >= refreshFrames[0])
                 || (c.revision != terrain.revision && c.framesSince >= refreshFrames[0])
             // Stones grow and rocks change detail as the eye moves: at most every 3rd frame
             if !renderContact, c.framesSince >= 3 {

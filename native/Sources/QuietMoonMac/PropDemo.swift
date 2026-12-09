@@ -34,7 +34,8 @@ enum PropDemo {
                 var p = ground(dx, dz)
                 p.y += Double(row) * 0.18
                 let s = 0.28 + 0.12 * rnd()
-                out.append(PropInstance(.rock(Int(rnd() * 64)), at: p, orientation: yaw(rnd() * 360), scale: [s, s * 0.8, s]))
+                out.append(PropInstance(.rock(Int(rnd() * 64)), at: p, orientation: yaw(rnd() * 360), scale: [s, s * 0.8, s],
+                                        onSoil: row == 0))
             }
         }
         // The primitives

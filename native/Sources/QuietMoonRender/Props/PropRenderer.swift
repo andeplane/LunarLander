@@ -23,7 +23,7 @@ public struct PropInstance: Sendable {
         /// One of the baked rock prototypes (`index` wraps over the library). It stands on y = 0
         /// and is about 1 across, so `scale` is its size in metres.
         case rock(Int)
-        /// The Apollo LM exterior, as the lander is drawn (feet on y = 0).
+        /// The Apollo LM exterior model (feet on y = 0). Needs apollo-lm.glb: without it nothing is drawn.
         case lander
     }
 
@@ -38,10 +38,12 @@ public struct PropInstance: Sendable {
     /// Emitted radiance added on top of the lit colour (glints, lamps). Ignored by rocks and the lander.
     public var emissive: SIMD3<Float>
     public var castsShadow: Bool
+    /// Rocks only: false for a stone resting on other stones, so no soil is banked against its foot.
+    public var onSoil: Bool
 
     public init(_ shape: Shape, at position: SIMD3<Double>, orientation: simd_quatd = simd_quatd(angle: 0, axis: [0, 1, 0]),
                 scale: SIMD3<Double> = [1, 1, 1], color: SIMD3<Float>? = nil, emissive: SIMD3<Float> = .zero,
-                castsShadow: Bool = true) {
+                castsShadow: Bool = true, onSoil: Bool = true) {
         self.shape = shape
         self.position = position
         self.orientation = orientation
@@ -49,7 +51,11 @@ public struct PropInstance: Sendable {
         if case .rock = shape { self.color = color ?? [1, 1, 1] } else { self.color = color ?? [0.5, 0.5, 0.5] }
         self.emissive = emissive
         self.castsShadow = castsShadow
+        self.onSoil = onSoil
     }
+
+    /// The rock shader's footing line (prototype y units): the mesh's base on soil, far below it otherwise.
+    var rockSink: Float { onSoil ? 0 : -1000 }
 
     /// Model matrix relative to `origin` (the camera): translation, rotation, then scale.
     func model(relativeTo origin: SIMD3<Double>) -> simd_float4x4 {
@@ -149,7 +155,7 @@ final class PropRenderer {
             enc.setFragmentBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
             for p in props {
                 guard case let .rock(index) = p.shape, let entry = rockEntry(index) else { continue }
-                var instance = RockInstanceGPU(model: p.model(relativeTo: camera), color: SIMD4(p.color, 0))
+                var instance = RockInstanceGPU(model: p.model(relativeTo: camera), color: SIMD4(p.color, p.rockSink))
                 enc.setVertexBufferOffset(entry.vertexOffset, index: 0)
                 enc.setVertexBufferOffset(entry.vertexOffset, index: 1)
                 enc.setVertexBytes(&instance, length: MemoryLayout<RockInstanceGPU>.stride, index: 5)
@@ -207,7 +213,7 @@ final class PropRenderer {
             enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
             for p in props where p.castsShadow {
                 guard case let .rock(index) = p.shape, let entry = rockEntry(index) else { continue }
-                var instance = RockInstanceGPU(model: p.model(relativeTo: camera), color: SIMD4(p.color, 0))
+                var instance = RockInstanceGPU(model: p.model(relativeTo: camera), color: SIMD4(p.color, p.rockSink))
                 enc.setVertexBufferOffset(entry.vertexOffset, index: 0)
                 enc.setVertexBytes(&instance, length: MemoryLayout<RockInstanceGPU>.stride, index: 5)
                 enc.drawIndexedPrimitives(type: .triangle, indexCount: entry.indexCount, indexType: .uint32,
@@ -253,7 +259,8 @@ final class PropRenderer {
             }
             for i in 0..<segments {
                 let b = base + UInt32(i * 2)
-                idx += [b, b + 2, b + 1, b + 1, b + 2, b + 3]
+                // Outward-facing, like SimpleMesh
+                idx += [b, b + 1, b + 2, b + 1, b + 3, b + 2]
             }
         }
         return SimpleMesh(device: device, positions: p, normals: n, indices: idx)
