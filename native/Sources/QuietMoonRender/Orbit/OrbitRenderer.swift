@@ -40,6 +40,8 @@ public struct OrbitScene {
     /// Map view coast path (inertial metres); empty hides it.
     public var trajectory: [SIMD3<Double>] = []
     public var trajectoryOpacity = 1.0
+    /// A second craft (Heron, The Long Quiet's orbiter); nil draws none.
+    public var heron: OrbitCompanion?
 
     public init(view: OrbitView, craftPosition: SIMD3<Double>, craftOrientation: simd_quatd, sunDirection: SIMD3<Double>) {
         self.view = view
@@ -213,6 +215,7 @@ public final class OrbitRenderer {
     private let plumePositions: MTLBuffer
     private let plumeIndices: MTLBuffer
     private let jetMesh: SimpleMesh
+    private lazy var heronParts: [HeronPart] = HeronModel.build(device: device)
     private var lineBuffers: [MTLBuffer?] = [nil, nil, nil]
     private var lineBufferIndex = 0
 
@@ -727,6 +730,12 @@ public final class OrbitRenderer {
             }
         }
 
+        if let heron = scene.heron {
+            let drawn = drawHeron(enc, heron: heron, eye: eye, camRight: camRight, camUp: camUp, camBack: camBack)
+            calls += drawn.calls
+            triangles += drawn.triangles
+        }
+
         // Coast path: a dim pass that shows through the Moon, then the bright depth-tested one
         let opacity = Float(min(max(scene.trajectoryOpacity, 0), 1))
         if scene.trajectory.count >= 2, opacity > 0.001, let points = lineBuffer(count: scene.trajectory.count) {
@@ -748,6 +757,50 @@ public final class OrbitRenderer {
             }
             pass(Self.linear(0x30, 0x4b, 0x50), alpha: 0.42 * opacity, width: 3.3, depth: depthOff)
             pass(Self.linear(0x77, 0xe4, 0xce), alpha: opacity, width: 2.4, depth: depthRead)
+        }
+        return (calls, triangles)
+    }
+
+    /// Heron: its parts with the craft shader, and a steady exhaust when its engine is lit.
+    private func drawHeron(_ enc: MTLRenderCommandEncoder, heron: OrbitCompanion, eye: SIMD3<Double>,
+                           camRight: SIMD3<Double>, camUp: SIMD3<Double>, camBack: SIMD3<Double>) -> (calls: Int, triangles: Int) {
+        var calls = 0, triangles = 0
+        let drawSize = MemoryLayout<OrbitDrawUniforms>.stride
+        let model = simd_float4x4(translation: (heron.position - eye).float3) * simd_float4x4(heron.orientation.floatQuat)
+        enc.setRenderPipelineState(modelPipeline)
+        enc.setDepthStencilState(depthWrite)
+        enc.setFragmentSamplerState(repeatSampler, index: 0)
+        enc.setFragmentTexture(shadowMap, index: 1)
+        enc.setFragmentSamplerState(shadowCompare, index: 1)
+        enc.setFragmentTexture(grey, index: 0)
+        for part in heronParts {
+            var draw = OrbitDrawUniforms(model: model, color: part.color,
+                                         params: [0, part.finish.x, part.finish.y, part.finish.z * foilCrinkle])
+            enc.setVertexBuffer(part.mesh.positions, offset: 0, index: 0)
+            enc.setVertexBuffer(part.mesh.normals, offset: 0, index: 1)
+            enc.setVertexBuffer(part.uvs, offset: 0, index: 2)
+            enc.setVertexBytes(&draw, length: drawSize, index: 4)
+            enc.setFragmentBytes(&draw, length: drawSize, index: 4)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: part.mesh.indexCount, indexType: .uint32,
+                                      indexBuffer: part.mesh.indices, indexBufferOffset: 0)
+            calls += 1
+            triangles += part.mesh.indexCount / 3
+        }
+        if heron.burning {
+            // The jet cone, scaled up to the bell and pointing aft (−Z in model space).
+            let nozzle = model * simd_float4x4(translation: [0, 0, HeronModel.nozzleZ])
+                * simd_float4x4(Self.rotation(fromUpTo: [0, 0, -1]))
+                * simd_float4x4(scale: [HeronModel.nozzleRadius / 0.2 * 0.9, 5, HeronModel.nozzleRadius / 0.2 * 0.9])
+            var draw = OrbitDrawUniforms(model: nozzle, color: [1, 1, 1, 1], params: [rcsGain * 0.6, 0, 0, 0])
+            enc.setRenderPipelineState(jetPipeline)
+            enc.setDepthStencilState(depthRead)
+            enc.setVertexBuffer(jetMesh.positions, offset: 0, index: 0)
+            enc.setVertexBuffer(jetMesh.normals, offset: 0, index: 1)
+            enc.setVertexBytes(&draw, length: drawSize, index: 4)
+            enc.setFragmentBytes(&draw, length: drawSize, index: 4)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: jetMesh.indexCount, indexType: .uint32,
+                                      indexBuffer: jetMesh.indices, indexBufferOffset: 0)
+            calls += 1
         }
         return (calls, triangles)
     }

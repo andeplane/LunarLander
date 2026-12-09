@@ -37,15 +37,15 @@ public struct LowRoadConfig: Equatable {
     public var heronMass = 9_000.0
     public var heronThrust = 20_000.0
     /// Velocity change Heron can spend on the catch (transfer + match), m/s.
-    public var catchBudget = 150.0
+    public var catchBudget = 220.0
     /// Heron plans and burns this long after engine stop.
     public var transferDelay = 45.0
     /// Heron arrives no later than this before impact (it needs room to climb out).
-    public var impactMargin = 7 * 60.0
+    public var impactMargin = 5 * 60.0
     /// "He also said I'd do it in forty": preferred arrival after engine stop.
     public var preferredCatch = 37 * 60.0
     /// Shortest transfer Heron will fly.
-    public var shortestTransfer = 8 * 60.0
+    public var shortestTransfer = 6 * 60.0
     /// Final approach from arrival to hard dock, seconds.
     public var approachTime = 150.0
     /// Latching before the climb-out burn, seconds.

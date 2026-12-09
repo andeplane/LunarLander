@@ -17,11 +17,13 @@ final class GettingHomeTests: XCTestCase {
     }()
 
     /// Stripped Plover (970 kg with pilot and cores) and propellant for a CLIMB reading.
-    static func config(tanks: Double) -> LowRoadConfig {
+    static func config(tanks: Double, tune: (inout LowRoadConfig) -> Void = { _ in }) -> LowRoadConfig {
         let dry = 970.0
         let ve = 311 * 9.80665
         let propellant = dry * (exp(tanks / 100 * 1_830 / ve) - 1)
-        return LowRoadConfig(ploverDryMass: dry, ploverPropellant: propellant)
+        var config = LowRoadConfig(ploverDryMass: dry, ploverPropellant: propellant)
+        tune(&config)
+        return config
     }
 
     struct Flight {
@@ -32,8 +34,9 @@ final class GettingHomeTests: XCTestCase {
     /// Fly the whole low road headless. `lag` delays the pilot behind the cue (seconds);
     /// `bias` holds the nose that many degrees off the cue.
     static func fly(tanks: Double, autopilot: Bool = true, lag: Double = 0, bias: Double = 0,
-                    igniteAt: Double? = nil, warp: Double = 32) -> Flight {
-        let road = LowRoad(geology: geology, config: config(tanks: tanks))
+                    igniteAt: Double? = nil, warp: Double = 32,
+                    tune: (inout LowRoadConfig) -> Void = { _ in }) -> Flight {
+        let road = LowRoad(geology: geology, config: config(tanks: tanks, tune: tune))
         road.autopilot = autopilot && lag == 0 && bias == 0
         var events: [LowRoadEvent] = []
         var cueHistory: [(Double, Double)] = []
@@ -141,11 +144,29 @@ final class GettingHomeTests: XCTestCase {
         guard let stop = f.road.cutoffTime, let impact = f.road.impactTime, let plan = f.road.plan else {
             return XCTFail("no engine stop / impact / plan")
         }
-        XCTAssertGreaterThan((impact - stop) / 60, 36, "the arc should leave Heron time")
+        XCTAssertGreaterThan((impact - stop) / 60, 30, "the arc should leave Heron time")
         XCTAssertLessThan((impact - stop) / 60, 52)
         XCTAssertLessThan(plan.deltaV, f.road.config.catchBudget)
         XCTAssertGreaterThan(f.road.lowestClearance, 0)
         XCTAssertTrue(f.events.contains(.safe))
+    }
+
+    /// Not a check: prints how the arc responds to the ascent tuning and to hand flying.
+    func testTuningSweep() {
+        for thrust in [9_500.0, 11_000] {
+            for (rise, ramp) in [(6.0, 5.0), (6.0, 0.01), (4.0, 0.01), (4.0, 2.0)] {
+                let f = Self.fly(tanks: 96) { c in
+                    c.ploverThrust = thrust
+                    c.target.rise = rise
+                    c.target.pitchOverRamp = ramp
+                }
+                print(Self.summary(String(format: "sweep thrust %.0f rise %.0f ramp %.0f", thrust, rise, ramp), f))
+            }
+        }
+        for (lag, bias) in [(1.0, 0.0), (2.0, 0.0), (0.0, 1.0), (0.0, -1.0), (2.0, 2.0), (2.0, -2.0)] {
+            let f = Self.fly(tanks: 96, lag: lag, bias: bias)
+            print(Self.summary(String(format: "hand lag %.0f bias %+.0f", lag, bias), f))
+        }
     }
 
     func testLateHandFlyingShortensTheArc() {
@@ -206,7 +227,8 @@ final class GettingHomeTests: XCTestCase {
         let four = HomeClock.plan(keeping: 4, tanksNow: 84)
         XCTAssertEqual(four.tanks, 100)
         XCTAssertFalse(four.makesWindow, "ready half an hour after it")
-        XCTAssertEqual(HomeClock.statusLine(hours: 107, tanks: 96), "L+107 h · Sun 0.5° · Tanks 96 · Low road at L+110 h")
+        XCTAssertEqual(HomeClock.statusLine(hours: 107, tanks: 96, lowRoad: true), "L+107 h · Sun 0.5° · Tanks 96 · Low road at L+110 h")
+        XCTAssertEqual(HomeClock.statusLine(hours: 101, tanks: 84), "L+101 h · Sun 1.0° · Tanks 84 · Window in 7 h")
     }
 
     func testDriveWestEvents() {

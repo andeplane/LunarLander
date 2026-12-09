@@ -96,12 +96,13 @@ public enum HomeClock {
                          normalClimb: normal, makesWindow: readyForWindow <= window + windowSlack)
     }
 
-    /// Status line in the bible's form: "L+107 h · Sun at 0.5° · Tanks 96 · Window in 1 h".
-    public static func statusLine(hours t: Double, tanks: Double) -> String {
+    /// Status line in the bible's form: "L+107 h · Sun 0.5° · Tanks 96 · Low road at L+110 h".
+    /// `lowRoad`: the window is given up and the low road is set (from the drive's last pass on).
+    public static func statusLine(hours t: Double, tanks: Double, lowRoad: Bool = false) -> String {
         let sun = porchSun(hours: t)
         let sunText = sun > 0.05 ? String(format: "Sun %.1f°", sun) : "Sun down"
         let windowText: String
-        if t < window - 0.05 {
+        if t < window - 0.05 && !lowRoad {
             windowText = String(format: "Window in %.0f h", (window - t).rounded(.up))
         } else if t < lowRoad - 0.05 {
             windowText = "Low road at L+110 h"
