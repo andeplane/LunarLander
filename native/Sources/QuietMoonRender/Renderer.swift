@@ -45,6 +45,8 @@ public struct SceneState {
     public var rover: RoverPose? = nil
     public var padRadius: Double = 10
     public var time: Double = 0
+    /// Orbital descent: when set, only this scene is drawn (then the usual bloom and tone mapping).
+    public var orbit: OrbitScene? = nil
     public init() {}
 }
 
@@ -184,6 +186,11 @@ public final class Renderer {
     public private(set) var lastDrawCalls = 0
     public private(set) var lastTriangles = 0
 
+    /// Orbital descent scene (see loadOrbit); its lighting tunables live on it.
+    public private(set) var orbitRenderer: OrbitRenderer?
+    /// Tone mapping exposure while SceneState.orbit is set.
+    public var orbitExposure: Float = 1.0
+
     public init(device: MTLDevice, terrainConfig: TerrainConfig = .default) throws {
         self.device = device
         commandQueue = device.makeCommandQueue()!
@@ -316,6 +323,18 @@ public final class Renderer {
         terrain.rockPlacer = RockPlacer(terrainSeed: terrain.config.seed, librarySize: library.librarySize)
     }
 
+    /// Prepares the orbital descent scene: geology atlas, lunar albedo and regolith grain. Safe to call again.
+    public func loadOrbit(geology: OrbitGeology, assets url: (String) -> URL?) {
+        guard orbitRenderer == nil else { return }
+        do {
+            orbitRenderer = try OrbitRenderer(device: device, queue: commandQueue, geology: geology,
+                                              albedo: url("moon-lroc-2k.jpg"), regolith: url("surface-high-detail.png"),
+                                              sampleCount: sampleCount)
+        } catch {
+            print("orbit: could not set up the orbital scene: \(error)")
+        }
+    }
+
     private func ensureTargets(width: Int, height: Int) {
         if let t = hdrResolved, t.width == width, t.height == height { return }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: hdrFormat, width: width, height: height, mipmapped: false)
@@ -418,11 +437,13 @@ public final class Renderer {
         // geometry (rock and pebble shapes) for the upscaler to work with
         let lodHeight = Double(first.color.height)
         // The sky turns as the observer travels over the curved Moon
+        // The orbital descent scene replaces the surface: leave its streaming, sky and shadows untouched
+        let surface = scene.orbit == nil
         let cp = scene.camera.position
-        if let last = lastSkyObserver { lighting.applyCurvatureStep(dx: cp.x - last.x, dz: cp.z - last.z) }
-        lastSkyObserver = cp
-        terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: lodHeight)
-        if let rocks = rockLibrary, drawRocks {
+        if surface, let last = lastSkyObserver { lighting.applyCurvatureStep(dx: cp.x - last.x, dz: cp.z - last.z) }
+        if surface { lastSkyObserver = cp }
+        if surface { terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: lodHeight) }
+        if surface, let rocks = rockLibrary, drawRocks {
             heroRocks.update(camera: scene.camera, viewportHeight: lodHeight, terrain: terrain, library: rocks)
         }
         ensureTargets(width: width, height: height)
@@ -432,30 +453,35 @@ public final class Renderer {
         }
         guard let tonemapPipeline else { return }
 
-        if let pebbles, drawPebbles {
+        if surface, let pebbles, drawPebbles {
             pebbles.update(camera: scene.camera, aspect: Double(first.color.width) / Double(max(first.color.height, 1)), viewportHeight: lodHeight,
                            time: scene.time, terrain: terrain)
         }
         var landerShadow: (SIMD3<Double>, [(SimpleMesh, simd_float4x4)])?
-        if let lp = scene.landerPosition {
+        if surface, let lp = scene.landerPosition {
             let base = simd_float4x4(translation: (lp - scene.camera.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
             var casters = landerParts(throttle: 0).map { ($0.mesh, base * $0.model) }
             if let model = landerModel { casters += model.parts.map { ($0.mesh, base * model.mount) } }
             landerShadow = (lp, casters)
         }
         // The rover takes the moving shadow map while driving (the parked lander is far away).
-        if let rover = scene.rover, let model = roverModel {
+        if surface, let rover = scene.rover, let model = roverModel {
             let base = simd_float4x4(translation: (rover.position - scene.camera.position).float3) * simd_float4x4(rover.orientation.floatQuat)
             landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
         }
-        let shadowFrame = shadows.update(cmd: cmd, cameraPosition: scene.camera.position, groundHeight: groundHeight,
+        let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position, groundHeight: groundHeight,
                                          sun: lighting.sunDirection, planetRadius: lighting.planetRadius,
                                          terrain: terrain, lander: landerShadow)
 
+        if let orbit = scene.orbit {
+            orbitRenderer?.renderScale = Float(width) / Float(max(first.color.width, 1))
+            orbitRenderer?.prepare(cmd: cmd, scene: orbit, lander: landerModel)
+        }
         for view in views {
             var eyeScene = scene
             eyeScene.camera = view.camera
             var frame = frameUniforms(scene: eyeScene, aspect: Float(view.color.width) / Float(max(view.color.height, 1)))
+            if !surface { frame.params1.x = orbitExposure }
             // Shadow matrices are relative to the head camera: shift them to this eye
             var eyeShadow = shadowFrame.shifted(by: (view.camera.position - scene.camera.position).float3)
             encodeScene(cmd: cmd, scene: eyeScene, frame: &frame, shadow: &eyeShadow, depthOut: view.depth)
@@ -616,6 +642,15 @@ public final class Renderer {
             pass.depthAttachment.depthResolveFilter = .max
         }
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+        if let orbit = scene.orbit {
+            // Orbital descent: the Moon from orbit, the LM and the coast path, nothing of the surface scene
+            let stats = orbitRenderer?.draw(enc, scene: orbit, width: hdrResolved?.width ?? 1, height: hdrResolved?.height ?? 1,
+                                            lander: landerModel, stars: starsTexture, earth: earthTexture, detail: regolithDetail)
+            enc.endEncoding()
+            lastDrawCalls = stats?.calls ?? 0
+            lastTriangles = stats?.triangles ?? 0
+            return
+        }
         var drawCalls = 0, triangles = 0
 
         // Sky

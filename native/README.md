@@ -31,6 +31,51 @@ Controls: W/S/A/D tilt (release to auto-level), Q/E or ←/→ yaw, ↑/↓ thro
 (cockpit, belly, chase; drag and scroll in chase), R restart, Return to launch
 or continue.
 
+## Orbital descent
+
+The port of the web game's `orbit.html`: start in an 18 km parking orbit,
+brake, and fly the lunar module down to the surface. Choose it on the mode
+menu (key 3) or start it directly:
+
+```bash
+swift run -c release QuietMoonMac --orbit              # fly it yourself
+swift run -c release QuietMoonMac --orbit --autoplay   # the guided descent flies it down
+```
+
+Controls (the same keys as the web): W/S pitch, A/D yaw, Q/E roll, T attitude
+hold (on by default: release a key and the RCS stops the turn), Z brake spin,
+↑/↓ throttle in 5 % steps, F full thrust, X cut, 1 to 9 time warp (1× to 256×,
+limited near terrain), M or C flight camera or orbit map, drag to orbit the
+camera and scroll to zoom, H hide the instruments, ? controls, R restart from
+orbit, Esc pause.
+
+What the Mac version adds over the web view, with the same flight model and
+controls: the module casts its own shadow (a shadow map from the sun, used both
+for the shadow the module throws on itself and for a module-shaped shadow on
+the ground that softens with height), gold and black thermal blankets with a
+crinkled-foil finish that pick up the sunlit ground, a bright core in the
+descent plume, sun glare with a corona and short streaks, a Milky Way that
+stays visible beside the sunlit Moon, baked regolith relief under the module
+below a few hundred metres, and near touchdown a warm engine glow and dust
+streaks on the ground.
+
+Unattended checks (no window, no sound): add `--offscreen WxH --snapshot T1,T2
+--quit-after S --no-audio`. Snapshots in this mode include the instruments (or
+the mode cards with `--menu orbit@0`). The log prints an `ORBIT t=… alt=…
+status=…` line every two seconds. Scripting flags:
+
+| Flag | What it does |
+| --- | --- |
+| `--warp N` | Requests a time warp. |
+| `--camera map@T` | Opens the orbit map at run time T; `map-lm@T` also zooms in on the module. |
+| `--camera flight:yaw,pitch[,range]@T` | Sets the flight camera pose (radians, metres). `map:yaw,pitch[,range]@T` does the same for the map. |
+| `--orbit-skip S[@R]` | With `--autoplay`: flies the guided descent to mission time S before the first frame, then runs at R times real time (default 1). Makes late-descent snapshots repeatable whatever the frame rate. Guided timeline: 438 s pitch-over (RCS), 502 s about 22 m up, 508 s about 4 m, 510 s touchdown. |
+
+The look is set by the tunables at the top of
+`Sources/QuietMoonRender/Orbit/OrbitRenderer.swift` (sun, earthshine, regolith
+response, plume and RCS gains, engine glow, dust, foil crinkle) and
+`Renderer.orbitExposure`.
+
 ## Keeping the two engines in step
 
 The TypeScript in `src/` stays the reference. After changing terrain, crater,
@@ -39,6 +84,16 @@ tests:
 
 ```bash
 npx tsx native/scripts/golden.ts   # from the repository root
+cd native && swift test
+```
+
+The orbital descent has its own fixture, `Fixtures/orbit-golden.json`
+(gravity, the craft, engine and RCS, the flight step, guided descents and the
+predicted path), written from `src/orbit/`. After changing anything there,
+regenerate it and run the Swift tests:
+
+```bash
+npx vitest run --config native/scripts/golden-orbit.config.ts   # from the repository root
 cd native && swift test
 ```
 

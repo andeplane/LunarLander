@@ -90,6 +90,9 @@ enum Key {
     static let shift: UInt16 = 56, rightShift: UInt16 = 60
     static let slash: UInt16 = 44, one: UInt16 = 18, two: UInt16 = 19, three: UInt16 = 20
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
+    static let f: UInt16 = 3, z: UInt16 = 6, t: UInt16 = 17, four: UInt16 = 21
+    /// The number row, 1 to 9 (orbit time warp).
+    static let digits: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
 }
 
 final class GameController: NSObject, MTKViewDelegate {
@@ -152,6 +155,12 @@ final class GameController: NSObject, MTKViewDelegate {
     var cabLookTarget = SIMD2<Double>(0, 0)
     private var cabLook = SIMD2<Double>(0, 0)
 
+    // Orbital descent (web orbit.html): see OrbitMode.swift
+    var orbiting = false
+    let orbitHUD = OrbitHUDModel()
+    private(set) lazy var orbit: OrbitMode? = makeOrbit()
+    var orbitCameraScripted = false
+
     // Orbit camera
     var orbitYawOffset = 0.0
     var orbitPitch = 0.35
@@ -170,6 +179,7 @@ final class GameController: NSObject, MTKViewDelegate {
         exploring = options.explore
         super.init()
         if options.drive { toggleDriving() }
+        if options.orbit { _ = startOrbit() }
         setUpFrontEnd()
         renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
@@ -188,7 +198,8 @@ final class GameController: NSObject, MTKViewDelegate {
             } else {
                 if pressed.contains(Key.one) { front.start(.explore) }
                 if pressed.contains(Key.two) { front.start(.lander) }
-                if pressed.contains(Key.three) { front.start(.rover) }
+                if pressed.contains(Key.three) { front.start(.orbit) }
+                if pressed.contains(Key.four) { front.start(.rover) }
             }
             return LanderInput()
         case .paused, .settings:
@@ -201,6 +212,10 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         if pressed.contains(Key.slash) { front.showControls.toggle() }
 
+        if orbiting {
+            orbit?.handleKeys(pressed: pressed, keys: keys)
+            return LanderInput()
+        }
         if driving && !exploring {
             if pressed.contains(Key.c) { toggleRoverCab() }
             if pressed.contains(Key.r) { recoverRover() }
@@ -246,7 +261,7 @@ final class GameController: NSObject, MTKViewDelegate {
     private func setUpFrontEnd() {
         front.muted = audio.muted
         // Scripted and headless runs go straight into play
-        let scripted = options.autoplay || options.explore || options.drive || options.mission > 0 || options.offscreen
+        let scripted = options.autoplay || options.explore || options.drive || options.orbit || options.mission > 0 || options.offscreen
             || options.benchmarkSeconds > 0 || !options.poses.isEmpty
         front.screen = scripted && options.menuScript == nil ? .playing : .menu
         if options.menuScript != nil { front.menuPage = .modes }
@@ -276,6 +291,7 @@ final class GameController: NSObject, MTKViewDelegate {
             front.clearTips()
             exploring = false
             driving = false
+            orbiting = false
             audio.synth?.silence()
             focusGame()
         }
@@ -287,7 +303,7 @@ final class GameController: NSObject, MTKViewDelegate {
     }
 
     private func syncMode() {
-        front.mode = exploring ? .explore : (driving ? .rover : .lander)
+        front.mode = orbiting ? .orbit : (exploring ? .explore : (driving ? .rover : .lander))
     }
 
     private func startMode(_ mode: PlayMode) {
@@ -297,7 +313,16 @@ final class GameController: NSObject, MTKViewDelegate {
         front.clearTips()
         front.showControls = false
         front.screen = .playing
+        orbiting = false
         switch mode {
+        case .orbit:
+            exploring = false
+            driving = false
+            if startOrbit() {
+                front.intro = true
+            } else {
+                front.screen = .menu
+            }
         case .explore:
             driving = false
             exploring = true
@@ -388,6 +413,9 @@ final class GameController: NSObject, MTKViewDelegate {
             p.y = max(sampler.height(p.x, p.z) + 1.6, target.y - 1.5)
             cam.position = p
             cam.orientation = Self.lookRotation(target - p)
+        case .orbit:
+            // Drawn by the orbit renderer (menuScene); keep the surface camera where it is
+            return menuCam ?? cam
         case .rover:
             let target = a + SIMD3(0, 0.9, 0)
             var p = a + SIMD3(sin(orbit), 0, cos(orbit)) * 5.6
@@ -452,6 +480,9 @@ final class GameController: NSObject, MTKViewDelegate {
                 scene.drawLander = true
             case .rover:
                 scene.rover = showcaseRover
+            case .orbit:
+                // The Orbital descent card: the module coasting in its parking orbit
+                scene.orbit = orbit?.showcaseScene(dt: dt, aspect: viewAspect)
             case .explore: break
             }
         }
@@ -801,7 +832,13 @@ final class GameController: NSObject, MTKViewDelegate {
         if let next = pendingSnapshots.first, time >= next {
             pendingSnapshots.removeFirst()
             let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(String(format: "qm_%03.0f.png", next))
-            if target.pixelFormat == .rgba16Float { writeHDRSnapshot(target, png: url) } else { writePNG(target, to: url) }
+            // The Metal target holds only the 3D view: lay the orbit instruments over it
+            let overlay = orbitHUDImage(width: target.width, height: target.height)
+            if target.pixelFormat == .rgba16Float {
+                writeHDRSnapshot(target, png: url, overlay: overlay)
+            } else {
+                writePNG(target, to: url, overlay: overlay)
+            }
             print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
             fflush(stdout)
         }
@@ -812,14 +849,14 @@ final class GameController: NSObject, MTKViewDelegate {
         }
     }
 
-    private func writePNG(_ texture: MTLTexture, to url: URL) {
+    private func writePNG(_ texture: MTLTexture, to url: URL, overlay: CGImage? = nil) {
         let w = texture.width, h = texture.height, rowBytes = w * 4
         var bytes = [UInt8](repeating: 0, count: rowBytes * h)
         texture.getBytes(&bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-        writePNG(bgra: bytes, width: w, height: h, to: url)
+        writePNG(bgra: bytes, width: w, height: h, to: url, overlay: overlay)
     }
 
-    private func writePNG(bgra bytes: [UInt8], width w: Int, height h: Int, to url: URL) {
+    private func writePNG(bgra bytes: [UInt8], width w: Int, height h: Int, to url: URL, overlay: CGImage? = nil) {
         let rowBytes = w * 4
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -827,14 +864,23 @@ final class GameController: NSObject, MTKViewDelegate {
               let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes, space: space,
                                   bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
               let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
-        CGImageDestinationAddImage(dest, image, nil)
+        var output = image
+        if let overlay, let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: rowBytes, space: space,
+                                                bitmapInfo: info.rawValue) {
+            let rect = CGRect(x: 0, y: 0, width: w, height: h)
+            context.draw(image, in: rect)
+            context.interpolationQuality = .high
+            context.draw(overlay, in: rect)
+            if let combined = context.makeImage() { output = combined }
+        }
+        CGImageDestinationAddImage(dest, output, nil)
         CGImageDestinationFinalize(dest)
     }
 
     /// Snapshot of an EDR (rgba16Float, 1 = SDR white) frame: a PNG clipped at SDR white, a
     /// second PNG scaled down by the display peak (so nothing clips and the highlights can be
     /// inspected), an HDR .heic to open on an HDR display, and the levels as a log line.
-    private func writeHDRSnapshot(_ texture: MTLTexture, png url: URL) {
+    private func writeHDRSnapshot(_ texture: MTLTexture, png url: URL, overlay: CGImage? = nil) {
         let w = texture.width, h = texture.height
         var halfs = [UInt16](repeating: 0, count: w * h * 4)
         texture.getBytes(&halfs, bytesPerRow: w * 8, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
@@ -857,7 +903,7 @@ final class GameController: NSObject, MTKViewDelegate {
             clipped[i * 4] = encode(b); clipped[i * 4 + 1] = encode(g); clipped[i * 4 + 2] = encode(r)
             scaledDown[i * 4] = encode(b / peak); scaledDown[i * 4 + 1] = encode(g / peak); scaledDown[i * 4 + 2] = encode(r / peak)
         }
-        writePNG(bgra: clipped, width: w, height: h, to: url)
+        writePNG(bgra: clipped, width: w, height: h, to: url, overlay: overlay)
         let base = url.deletingPathExtension()
         writePNG(bgra: scaledDown, width: w, height: h, to: URL(fileURLWithPath: base.path + "_range.png"))
         let heic = base.appendingPathExtension("heic")
@@ -935,8 +981,8 @@ final class GameController: NSObject, MTKViewDelegate {
         if game.phase == .briefing && !terrainReady { input.confirm = false }
         let previousMission = (game.missionIndex, game.phase)
         // The lander game pauses while exploring or driving
-        let alpha = exploring || driving || frozen ? 1 : game.update(frameDt: dt, input: input)
-        if !exploring && !driving && !frozen { updateAudioAndFeel(dt: dt, previous: previousMission) }
+        let alpha = exploring || driving || orbiting || frozen ? 1 : game.update(frameDt: dt, input: input)
+        if !exploring && !driving && !orbiting && !frozen { updateAudioAndFeel(dt: dt, previous: previousMission) }
         let roverAlpha = driving && !exploring && !frozen ? updateRover(dt: dt, time: time) : 1
 
         let (pos, rot) = game.body.interpolated(alpha: alpha)
@@ -970,6 +1016,11 @@ final class GameController: NSObject, MTKViewDelegate {
         if driving || exploring { scene.padCenter = nil }
         if front.screen == .menu { menuScene(&scene, time: time, dt: dt) }
         wasInMenu = front.screen == .menu
+        if orbiting && front.screen != .menu {
+            orbitFrame(&scene, dt: dt, time: time, frozen: frozen, aspect: viewAspect)
+        }
+        let showOrbitHUD = orbiting && front.screen != .menu && !front.intro
+        if orbitHUD.data.visible != showOrbitHUD { orbitHUD.data.visible = showOrbitHUD }
         if let pose = currentPose(time: time) {
             var cam = Camera()
             cam.position = SIMD3(pose.x, sampler.height(pose.x, pose.z) + pose.height, pose.z)
@@ -1025,7 +1076,7 @@ final class GameController: NSObject, MTKViewDelegate {
             fflush(stdout)
         }
         if now - lastHUD >= 0.1 || game.phase != hud.data.phase || exploring != hud.data.explore || (driving && !exploring) != hud.data.driving
-            || (front.screen != .playing) != hud.data.hideGameHUD {
+            || (front.screen != .playing || orbiting) != hud.data.hideGameHUD {
             lastHUD = now
             publishHUD(terrainReady: terrainReady)
         }
@@ -1139,7 +1190,7 @@ final class GameController: NSObject, MTKViewDelegate {
             d.roverWheelsDown = rover.grounded
         }
         d.roverCab = roverCab
-        d.hideGameHUD = front.screen != .playing
+        d.hideGameHUD = front.screen != .playing || orbiting
         d.showFPS = front.settings.showFPS
         hud.data = d
     }
