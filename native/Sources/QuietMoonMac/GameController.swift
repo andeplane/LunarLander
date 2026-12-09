@@ -162,6 +162,7 @@ final class GameController: NSObject, MTKViewDelegate {
         audio = LanderAudioHost(enabled: !options.offscreen && options.benchmarkSeconds == 0 && !options.noAudio)
         renderer = try Renderer(device: device)
         renderer.terrainSampler = sampler
+        renderer.effects.enabled = !options.noEffects
         game = LanderGame(sampler: sampler)
         // Autoplay and headless runs leave the player's best scores alone
         if !options.autoplay && !options.offscreen { game.highScores = HighScoreStore() }
@@ -812,6 +813,7 @@ final class GameController: NSObject, MTKViewDelegate {
         scene.padCenter = SIMD3<Double>(game.pad.x, game.pad.y, game.pad.z)
         scene.padRadius = game.mission.padRadius
         scene.time = time
+        scene.paused = frozen
         if driving, let pose = roverPose(alpha: roverAlpha) {
             scene.rover = pose
             if options.camera == "cab", time >= options.cameraAt, !roverCab { toggleRoverCab() }
