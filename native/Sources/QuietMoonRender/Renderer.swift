@@ -21,6 +21,8 @@ struct FrameUniforms {
     var params0: SIMD4<Float>
     var params1: SIMD4<Float>
     var skyRotation: SIMD4<Float>   // quaternion (ix, iy, iz, r): local sky -> world
+    /// A pit cut out of the terrain: axis x/z, mouth radius (0 = none). See WellHoleShaders.swift.
+    var hole: SIMD4<Float> = .zero
 }
 
 struct DrawUniforms {
@@ -53,6 +55,8 @@ public struct SceneState {
     public var orbit: OrbitScene? = nil
     /// Story props (stakes, cairns, the mirror, a shelter, another lander): see Props/PropRenderer.swift.
     public var props: [PropInstance] = []
+    /// The Well (The Long Quiet, phase 3): the pit, the crew's things, packs and lines.
+    public var well: WellScene? = nil
     public init() {}
 }
 
@@ -111,6 +115,9 @@ public final class Renderer {
     public let depthFormat: MTLPixelFormat = .depth32Float
 
     private let terrainPipeline: MTLRenderPipelineState
+    /// The same with the Well's mouth cut out (WELL_HOLE): only used while a pit is in the scene.
+    private let terrainHolePipeline: MTLRenderPipelineState
+    private var wellRenderer: WellRenderer?
     private let rockPipeline: MTLRenderPipelineState
     private(set) var rockLibrary: RockLibrary?
     private lazy var heroRocks = HeroRocks(device: device)
@@ -215,15 +222,16 @@ public final class Renderer {
         #else
         surface = SurfaceClipmap(device: device, terrain: terrainConfig)
         #endif
-        let lib = try device.makeLibrary(source: shaderSource + surfaceEffectsShaderSource, options: nil)
+        let lib = try device.makeLibrary(source: shaderSource + surfaceEffectsShaderSource + wellShaderSource, options: nil)
         library = lib
         effects = try SurfaceEffects(device: device, library: lib, colorFormat: hdrFormat, depthFormat: depthFormat,
                                      sampleCount: sampleCount)
 
-        func pipeline(_ vs: String, _ fs: String, blend: Bool = false, depth: Bool = true) throws -> MTLRenderPipelineState {
+        func pipeline(_ vs: String, _ fs: String, blend: Bool = false, depth: Bool = true,
+                      constants: MTLFunctionConstantValues? = nil) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = lib.makeFunction(name: vs)
-            d.fragmentFunction = lib.makeFunction(name: fs)
+            d.fragmentFunction = try constants.map { try lib.makeFunction(name: fs, constantValues: $0) } ?? lib.makeFunction(name: fs)
             d.colorAttachments[0].pixelFormat = .rgba16Float
             if blend {
                 let c = d.colorAttachments[0]!
@@ -239,6 +247,10 @@ public final class Renderer {
             return try device.makeRenderPipelineState(descriptor: d)
         }
         terrainPipeline = try pipeline("mesh_vertex", "terrain_fragment")
+        let holeOn = MTLFunctionConstantValues()
+        var on = true
+        holeOn.setConstantValue(&on, type: .bool, index: 20)
+        terrainHolePipeline = try pipeline("mesh_vertex", "terrain_fragment", constants: holeOn)
         meshPipeline = try pipeline("mesh_vertex", "mesh_fragment")
         rockPipeline = try pipeline("rock_vertex", "rock_fragment")
         modelPipeline = try pipeline("model_vertex", "model_fragment")
@@ -285,6 +297,8 @@ public final class Renderer {
         cylinder = SimpleMesh.cylinder(device: device)
         beaconMesh = SimpleMesh.cylinder(device: device, segments: 12, topRadius: 0.5 / 0.9)
         shadows.props = propRenderer
+        wellRenderer = try WellRenderer(device: device, library: lib, sampleCount: sampleCount, colorFormat: hdrFormat,
+                                        depthFormat: depthFormat)
     }
 
     /// Loads every game asset by file name (see QuietMoonAssets).
@@ -402,8 +416,9 @@ public final class Renderer {
         let sun = lighting.sunDirection
         // Sun elevation relative to the local horizon (curvature tilts the sky as you travel)
         let fade = smoothstepD(-0.1, 0.1, sun.y)
-        let exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade)
-        return FrameUniforms(
+        var exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade)
+        if let well = scene.well { exposure *= well.exposureBoost }
+        var f = FrameUniforms(
             viewProj: viewProj,
             invViewProj: viewProj.inverse,
             cameraPos: SIMD4<Float>(cam.position.float3, 0),
@@ -413,6 +428,10 @@ public final class Renderer {
             params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness)],
             skyRotation: [Float(lighting.skyRotation.imag.x), Float(lighting.skyRotation.imag.y),
                           Float(lighting.skyRotation.imag.z), Float(lighting.skyRotation.real)])
+        if let well = scene.well {
+            f.hole = [Float(well.site.center.x), Float(well.site.center.y), Float(WellSite.mouthRadius), 0]
+        }
+        return f
     }
 
     /// Updates streaming and renders one frame into `drawable`.
@@ -710,7 +729,7 @@ public final class Renderer {
         enc.setFragmentSamplerState(detailSampler, index: 2)
 
         // Terrain
-        enc.setRenderPipelineState(terrainPipeline)
+        enc.setRenderPipelineState(scene.well == nil ? terrainPipeline : terrainHolePipeline)
         enc.setDepthStencilState(depthWrite)
         enc.setFrontFacing(.counterClockwise)
         enc.setCullMode(.back)
@@ -842,6 +861,14 @@ public final class Renderer {
                                           rock: rockPipeline, model: modelPipeline)
         drawCalls += propStats.calls
         triangles += propStats.triangles
+        // The Well: walls, floor, the crew's things, packs and lines
+        if let well = scene.well, let wellRenderer {
+            let ts = terrainSampler
+            let stats = wellRenderer.draw(enc: enc, camera: cam.position, well: well, frame: &frame, time: scene.time,
+                                          depth: depthWrite, ground: { ts.height($0, $1) })
+            drawCalls += stats.calls
+            triangles += stats.triangles
+        }
         enc.setRenderPipelineState(meshPipeline)
         if let lp = scene.landerPosition, scene.drawLander {
             let base = simd_float4x4(translation: (lp - cam.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
