@@ -107,8 +107,9 @@ final class StarField {
             print("stars: star-points.bin not found, the sky shows only the Milky Way glow")
             return nil
         }
-        count = data.count / 16
-        guard let buffer = data.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: count * 16) }) else { return nil }
+        let starCount = data.count / 16
+        count = starCount
+        guard let buffer = data.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: starCount * 16) }) else { return nil }
         self.buffer = buffer
         do {
             let lib = try device.makeLibrary(source: starFieldShaderSource, options: nil)
