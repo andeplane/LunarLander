@@ -185,6 +185,35 @@ static float blastStrength(constant BlastUniforms& b, float r) {
     return mix(b.history[i >> 2][i & 3], b.history[j >> 2][j & 3], x - float(i));
 }
 
+/// sunVisibility with one filtered tap per map instead of four: the sheet covers most of the
+/// screen near touchdown and its soft dust does not show the difference.
+static float sheetSunVisibility(constant ShadowFrame& sf, depth2d<float> m0, depth2d<float> m1, depth2d<float> m2,
+                                depth2d<float> mm, sampler cmp, float3 p, float3 n) {
+    float blendOut = 1.0;
+    float accumulated = 0.0;
+    for (int i = 0; i < 3; i++) {
+        if (sf.warp[i].w < 0.5) continue;
+        float3 c = shadowCoord(sf.matrix[i], sf.warp[i], p, n, sf.texel[i]);
+        float edge = shadowEdge(c);
+        if (edge >= 1.0) continue;
+        float v = i == 0 ? m0.sample_compare(cmp, c.xy, c.z)
+            : (i == 1 ? m1.sample_compare(cmp, c.xy, c.z) : m2.sample_compare(cmp, c.xy, c.z));
+        float w = 1.0 - smoothstep(0.85, 1.0, edge);
+        accumulated += blendOut * w * v;
+        blendOut *= (1.0 - w);
+        if (blendOut < 0.001) break;
+    }
+    float vis = accumulated + blendOut;
+    if (sf.warp[3].w > 0.5 && vis > 0.0) {
+        float3 c = (sf.matrix[3] * float4(p + n * (2.6 * sf.texel.w), 1.0)).xyz;
+        if (all(c > 0.0) && all(c < 1.0)) {
+            c.z -= 0.0005;
+            vis = min(vis, mm.sample_compare(cmp, c.xy, c.z));
+        }
+    }
+    return vis;
+}
+
 constant float SCOUR_REACH = 14.0;
 
 fragment float4 blast_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS,
@@ -199,29 +228,11 @@ fragment float4 blast_fragment(VSOut in [[stage_in]], constant FrameUniforms& f 
 
     float3 n = normalize(in.normal);
     float3 v = normalize(-in.viewRel);
-    float sunVis = sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n);
-    float3 added = float3(0.0);
-
-    // Ground the engine swept: the loose top layer is gone, leaving a paler patch with rays
-    // (the "blast zones" still visible from orbit around every Apollo landing site).
-    if (swept) {
-        float turn = atan2(ds.y, ds.x) / (2.0 * PI_F) + 0.5;
-        float rays = 0.25 + 2.6 * ringNoise(turn, rs * 0.07, 71.0) * ringNoise(turn, rs * 0.045 + 9.0, 19.0);
-        float fall = 1.0 - smoothstep(2.0, SCOUR_REACH, rs);
-        added += shadeRegolith(f, MOON_SOIL_COLOR, n, v, sunVis, float3(0.0)) * (0.34 * b.scour.w * fall * rays);
-    }
-
-    // Light from the exhaust on the ground under the engine
-    if (b.glow.w > 0.0 && r < b.glow.w * 6.0) {
-        float q = r / b.glow.w;
-        float pool = 1.0 / ((1.0 + q * q) * (1.0 + q * q));
-        added += b.glow.rgb * MOON_SOIL_COLOR * (pool * max(n.y, 0.0));
-    }
 
     // The dust sheet: fines scoured from a ring under the engine leave in straight lines,
     // low and fast, as radial streaks that thin out with distance.
     float alpha = 0.0;
-    float3 dust = float3(0.0);
+    float selfShade = 1.0;
     if (r < outer) {
         float s = blastStrength(b, r);
         if (s > 0.001) {
@@ -235,14 +246,13 @@ fragment float4 blast_fragment(VSOut in [[stage_in]], constant FrameUniforms& f 
             float xi = r - b.params.x;
             float lobes = ringNoise(turn, xi * 0.03, 23.0);
             float streaks = ringNoise(turn, xi * 0.10 + 17.0, 97.0);
-            float fine = ringNoise(turn, xi * 0.27 + 5.0, 389.0);
-            float hair = ringNoise(turn, xi * 0.45 + 31.0, 1021.0);
-            // Fade each scale of streak before it is finer than a pixel
+            float pattern = (0.3 + lobes) * (0.15 + 1.7 * streaks * streaks);
+            // Fade each finer scale of streak before it is finer than a pixel
             float turnWidth = length(fwidth(d)) / (2.0 * PI_F * max(r, 0.5));
             float fineFade = 1.0 - smoothstep(0.25, 0.7, turnWidth * 389.0);
             float hairFade = 1.0 - smoothstep(0.25, 0.7, turnWidth * 1021.0);
-            float pattern = (0.3 + lobes) * (0.15 + 1.7 * streaks * streaks)
-                * mix(1.0, 0.4 + 1.2 * fine, fineFade) * mix(1.0, 0.45 + 1.1 * hair, hairFade);
+            if (fineFade > 0.0) pattern *= mix(1.0, 0.4 + 1.2 * ringNoise(turn, xi * 0.27 + 5.0, 389.0), fineFade);
+            if (hairFade > 0.0) pattern *= mix(1.0, 0.45 + 1.1 * ringNoise(turn, xi * 0.45 + 31.0, 1021.0), hairFade);
             // Ground facing the flow catches the sheet; ground falling away behind a rim lies in its lee
             float2 outward = d / max(r, 1e-3);
             float lee = dot(n.xz, outward) / max(n.y, 0.2);
@@ -255,10 +265,33 @@ fragment float4 blast_fragment(VSOut in [[stage_in]], constant FrameUniforms& f 
             // dims with the sun's height like the ground does (Lommel-Seeliger), so under a low sun
             // it cannot outshine the ground many times over
             float sunHeight = max(dot(n, f.sunDir.xyz), 0.0);
-            float selfShade = mix(1.0, min(2.0 * sunHeight / (sunHeight + grazing), 1.0), alpha);
-            dust = dustLight(f, v, sunVis * selfShade);
+            selfShade = mix(1.0, min(2.0 * sunHeight / (sunHeight + grazing), 1.0), alpha);
         }
     }
+    bool lit = b.glow.w > 0.0 && r < b.glow.w * 6.0;
+    // Most of the rectangle the pass covers has nothing on it: leave before the shadow lookups
+    if (alpha < 0.002 && !swept && !lit) discard_fragment();
+
+    float sunVis = sheetSunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n);
+    float3 added = float3(0.0);
+
+    // Ground the engine swept: the loose top layer is gone, leaving a paler patch with rays
+    // (the "blast zones" still visible from orbit around every Apollo landing site).
+    if (swept) {
+        float turn = atan2(ds.y, ds.x) / (2.0 * PI_F) + 0.5;
+        float rays = 0.25 + 2.6 * ringNoise(turn, rs * 0.07, 71.0) * ringNoise(turn, rs * 0.045 + 9.0, 19.0);
+        float fall = 1.0 - smoothstep(2.0, SCOUR_REACH, rs);
+        added += shadeRegolith(f, MOON_SOIL_COLOR, n, v, sunVis, float3(0.0)) * (0.34 * b.scour.w * fall * rays);
+    }
+
+    // Light from the exhaust on the ground under the engine
+    if (lit) {
+        float q = r / b.glow.w;
+        float pool = 1.0 / ((1.0 + q * q) * (1.0 + q * q));
+        added += b.glow.rgb * MOON_SOIL_COLOR * (pool * max(n.y, 0.0));
+    }
+
+    float3 dust = alpha > 0.0 ? dustLight(f, v, sunVis * selfShade) : float3(0.0);
     if (alpha < 0.002 && max(added.r, max(added.g, added.b)) < 0.00004) discard_fragment();
     return float4(added * (1.0 - alpha) + dust * alpha, alpha);
 }

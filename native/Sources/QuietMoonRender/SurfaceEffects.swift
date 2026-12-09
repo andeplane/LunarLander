@@ -53,6 +53,9 @@ public final class SurfaceEffects {
     private let grainBuffer: MTLBuffer
     private let trackBuffer: MTLBuffer
     private let trackIndices: MTLBuffer
+    private let device: MTLDevice
+    /// Index buffers for a square window of terrain cells, by chunk resolution (see `blastWindow`).
+    private var blastWindows: [Int: (buffer: MTLBuffer, cells: Int)] = [:]
 
     // Clock
     private var lastSceneTime: Double?
@@ -127,6 +130,7 @@ public final class SurfaceEffects {
         memset(grainBuffer.contents(), 0, grainBuffer.length)
 
         let floatsPerSegment = 4 * Self.floatsPerTrackVertex
+        self.device = device
         trackBuffer = device.makeBuffer(length: tracks.capacity * floatsPerSegment * 4, options: .storageModeShared)!
         memset(trackBuffer.contents(), 0, trackBuffer.length)
         var indices = [UInt32]()
@@ -389,6 +393,26 @@ public final class SurfaceEffects {
         }
     }
 
+    /// Indices of the first `cells` x `cells` cells of a chunk at `resolution`, wide enough for the
+    /// dust sheet. Nil when the chunk's cells are so coarse that the whole chunk is no more.
+    private func blastWindow(resolution: Int, cellSize: Double) -> (buffer: MTLBuffer, cells: Int)? {
+        if let window = blastWindows[resolution] { return window }
+        let cells = Int((2 * EngineBlast.sheetRadius / cellSize).rounded(.up)) + 2
+        guard cells < resolution else { return nil }
+        let side = resolution + 1
+        var indices = [UInt32]()
+        indices.reserveCapacity(cells * cells * 6)
+        for z in 0..<cells {
+            for x in 0..<cells {
+                let a = UInt32(z * side + x), b = a + 1, c = a + UInt32(side), d = c + 1
+                indices.append(contentsOf: [a, c, b, b, c, d])
+            }
+        }
+        guard let buffer = device.makeBuffer(bytes: indices, length: indices.count * 4, options: .storageModeShared) else { return nil }
+        blastWindows[resolution] = (buffer, cells)
+        return (buffer, cells)
+    }
+
     // MARK: Drawing (per view, inside the scene pass)
 
     func draw(enc: MTLRenderCommandEncoder, scene: SceneState, frame: inout FrameUniforms, terrain: TerrainStreamer,
@@ -451,20 +475,34 @@ public final class SurfaceEffects {
             for chunk in terrain.chunks.values {
                 let cx = Double(chunk.key.x) * cw, cz = Double(chunk.key.z) * cd
                 if maxX < cx - cw / 2 || minX > cx + cw / 2 || maxZ < cz - cd / 2 || minZ > cz + cd / 2 { continue }
-                // The chunk's triangles run row by row along z: draw only the rows the rectangle touches
+                // Cells of the chunk's grid the rectangle touches (vertices run row by row along z)
                 let res = terrain.lodLevels[chunk.lod]
-                let cell = cd / Double(res)
-                let row0 = min(max(Int(((minZ - (cz - cd / 2)) / cell).rounded(.down)), 0), res - 1)
-                let row1 = min(max(Int(((maxZ - (cz - cd / 2)) / cell).rounded(.down)), 0), res - 1)
-                let indexCount = min((row1 - row0 + 1) * res * 6, chunk.indexCount - row0 * res * 6)
-                guard indexCount > 0 else { continue }
+                let cellX = cw / Double(res), cellZ = cd / Double(res)
+                func cell(_ value: Double, _ size: Double) -> Int { min(max(Int((value / size).rounded(.down)), 0), res - 1) }
+                let col0 = cell(minX - (cx - cw / 2), cellX), col1 = cell(maxX - (cx - cw / 2), cellX)
+                let row0 = cell(minZ - (cz - cd / 2), cellZ), row1 = cell(maxZ - (cz - cd / 2), cellZ)
                 var draw = DrawUniforms(model: simd_float4x4(translation: (SIMD3<Double>(cx, 0, cz) - cam.position).float3),
                                         color: [0.012, 0.0015, 0, 0], emissive: .zero, flags: [1, 0, 0, 0])
                 enc.setVertexBuffer(chunk.positions, offset: 0, index: 0)
                 enc.setVertexBuffer(chunk.normals, offset: 0, index: 1)
                 enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
-                enc.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint32,
-                                          indexBuffer: chunk.indexBuffer, indexBufferOffset: row0 * res * 6 * 4)
+                let window = blastWindow(resolution: res, cellSize: min(cellX, cellZ))
+                let indexCount: Int
+                if let window, col1 - col0 < window.cells, row1 - row0 < window.cells {
+                    // A chunk is far wider than the sheet. The window's indices are those of the chunk's
+                    // first cells; the base vertex slides it over the cells the rectangle touches.
+                    let first = min(col0, res - window.cells)
+                    indexCount = (row1 - row0 + 1) * window.cells * 6
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint32,
+                                              indexBuffer: window.buffer, indexBufferOffset: 0, instanceCount: 1,
+                                              baseVertex: row0 * (res + 1) + first, baseInstance: 0)
+                } else {
+                    // The rectangle outgrew the window (a swept patch far from the lander): whole rows
+                    indexCount = min((row1 - row0 + 1) * res * 6, chunk.indexCount - row0 * res * 6)
+                    guard indexCount > 0 else { continue }
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint32,
+                                              indexBuffer: chunk.indexBuffer, indexBufferOffset: row0 * res * 6 * 4)
+                }
                 calls += 1
                 triangles += indexCount / 3
             }
