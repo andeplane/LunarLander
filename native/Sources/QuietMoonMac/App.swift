@@ -165,6 +165,11 @@ struct LaunchOptions {
     /// --photo SCRIPT (parsed by PhotoMode) and --photo-dir DIR.
     var photoScript: String?
     var photoDir: String?
+    /// --campaign: start a new story campaign. The run never reads or writes the player's saved campaign.
+    var campaign: String?
+    /// --campaign-phase N and --campaign-at CHECKPOINT: start there instead.
+    var campaignPhase: Int?
+    var campaignCheckpoint: String?
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -274,6 +279,9 @@ struct LaunchOptions {
             case "--photo": i += 1; o.photoScript = args[safe: i]
             case "--photo-dir": i += 1; o.photoDir = args[safe: i]
             case "--quit-after": i += 1; o.quitAfter = Double(args[safe: i] ?? "") ?? 0
+            case "--campaign": o.campaign = "new"
+            case "--campaign-phase": i += 1; o.campaignPhase = Int(args[safe: i] ?? "")
+            case "--campaign-at": i += 1; o.campaignCheckpoint = args[safe: i]
             default: break
             }
             i += 1
@@ -367,6 +375,7 @@ struct QuietMoonApp: App {
                         TrailHUDView(model: controller.trailHUD)
                             .allowsHitTesting(false)
                         OrbitHUDView(model: controller.orbitHUD, front: controller.front)
+                        CampaignHUDView(model: controller.campaign.hud)
                         FrontEndView(model: controller.front)
                         PhotoOverlay(controller: controller)
                     }
@@ -439,7 +448,7 @@ final class GameMTKView: MTKView {
         lastDrag = event.locationInWindow
         window?.makeFirstResponder(self)
         // Explore: a click captures the mouse for FPS look (web pointer lock)
-        if let controller, controller.exploring, !controller.front.blocksGame { setCapture(true) }
+        if let controller, controller.exploring || controller.onFootLookEnabled, !controller.front.blocksGame { setCapture(true) }
     }
 
     // MARK: Mouse capture (pointer lock)
@@ -462,7 +471,9 @@ final class GameMTKView: MTKView {
     override func mouseMoved(with event: NSEvent) {
         guard let controller else { return }
         if captured {
-            if controller.exploring && !controller.front.blocksGame {
+            if controller.onFootLookEnabled {
+                controller.onFootLook(dx: Double(event.deltaX), dy: Double(event.deltaY))
+            } else if controller.exploring && !controller.front.blocksGame {
                 controller.exploreLook(dx: Double(event.deltaX), dy: Double(event.deltaY))
             }
             return
@@ -490,6 +501,11 @@ final class GameMTKView: MTKView {
         let k = CGFloat(settings.mouseSensitivity)
         let p = NSPoint(x: last.x + (raw.x - last.x) * k, y: last.y + (raw.y - last.y) * k * (settings.invertY ? -1 : 1))
         defer { lastDrag = raw }
+        if controller.onFoot != nil {
+            // onFootLook applies the sensitivity and invert settings itself: pass the raw drag
+            controller.onFootLook(dx: Double(raw.x - last.x) * 2, dy: -Double(raw.y - last.y) * 2)
+            return
+        }
         if controller.orbiting {
             // Web pointer deltas: y grows downwards
             controller.orbit?.drag(dx: Double(p.x - last.x), dy: -Double(p.y - last.y))
