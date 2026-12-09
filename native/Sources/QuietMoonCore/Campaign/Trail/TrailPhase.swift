@@ -170,7 +170,7 @@ public final class TrailPhase {
             done(["depotTwo"])
             active(["rest", "depotOne"])
             p.hours = 23.2
-            p.passesHeard.formUnion([23, 24])
+            p.passesHeard.formUnion([23])   // orbit 24 rises at L+23.8, after this
             p.supplies = TrailSupplies(spareBottles: 9, bottleHoursLeft: 4.8, battery: 72)
             spawn = route.site(.depotTwo).position + SIMD2(0, 6)
         }
@@ -272,17 +272,21 @@ public final class TrailPhase {
         // Time spent on tasks last frame is breathed now, with the clock's own advance
         let before = accountedHours
         let wasResting = resting
-        if resting {
-            progress.hours = min(restUntil, progress.hours + Self.restRate * dt)
-            if progress.hours >= restUntil || openClue != nil { resting = false }
-        } else if openClue == nil {
-            var advance = dt * TrailClock.timeScale / 3600
+        if openClue == nil {
+            var advance = resting ? Self.restRate * dt : dt * TrailClock.timeScale / 3600
             if let pass = HeronPasses.current(at: progress.hours), progress.passesHeard.contains(pass.orbit),
                captions.contains(where: { $0.speaker == .teo }) {
-                // Loss of signal waits for the conversation
+                // Loss of signal waits for the conversation (in the bivvy too)
                 advance = min(advance, max(0, pass.set - 1e-4 - progress.hours))
             }
-            progress.hours += advance
+            if resting {
+                progress.hours = min(restUntil, progress.hours + advance)
+                if progress.hours >= restUntil { resting = false }
+            } else {
+                progress.hours += advance
+            }
+        } else {
+            resting = false
         }
         let elapsed = progress.hours - before
         accountedHours = progress.hours
@@ -442,7 +446,7 @@ public final class TrailPhase {
         let bearing = TrailBearing(station: p, degrees: reading, target: depot)
         if let first = mine.first {
             guard let fix = TrailPinger.cross(first, bearing) else {
-                // Replace a bearing taken from too close; keep the first otherwise
+                // The lines cross too shallowly: keep the first bearing and say to drive further
                 say(TrailStory.bearingTooClose, &events)
                 return
             }
@@ -545,10 +549,11 @@ public final class TrailPhase {
     }
 
     private func startRest(_ rover: TrailRover, _ events: inout [TrailEvent]) {
-        guard !resting, openClue == nil, rover.stopped, progress.flags.contains("stripped") else { return }
+        // The bivvy is for the night at Depot Two (resting breathes no bottle air)
+        guard !resting, openClue == nil, rover.stopped, isActive("rest") else { return }
         resting = true
-        // Until the next pass, or six hours when no pass is coming
-        restUntil = HeronPasses.next(after: progress.hours)?.rise ?? (progress.hours + 6)
+        // Until the next pass, or the end of the last one (the objective is then done)
+        restUntil = HeronPasses.next(after: progress.hours)?.rise ?? max(progress.hours, HeronPasses.passes.last?.set ?? 0)
         if !progress.flags.contains("bivvy") {
             progress.flags.insert("bivvy")
             say(TrailStory.bivvy, &events)

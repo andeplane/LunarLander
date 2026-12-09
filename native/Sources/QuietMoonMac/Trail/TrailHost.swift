@@ -14,6 +14,8 @@ final class TrailPhaseHost: CampaignPhaseHost {
     /// Run time of the last clue card a headless snapshot was taken for.
     private var shotLogged = -1.0
     private var ended = false
+    private weak var director: CampaignDirector?
+    private var savedClockRate = 1.0 / 3600
 
     func titleCard(state: CampaignState) -> CampaignCard {
         let intro = TrailStory.intro
@@ -38,7 +40,10 @@ final class TrailPhaseHost: CampaignPhaseHost {
         let spot = RoverParking.spot(nearX: s.x, z: s.y) { [sampler = game.sampler] in sampler.height($0, $1) }
         game.placeRover(at: spot, yaw: -mode.spawnBearing * .pi / 180)
 
-        director.clockRate = 0  // the phase runs its own story clock
+        // The phase runs its own story clock; the director's rate comes back in `end`
+        self.director = director
+        savedClockRate = director.clockRate
+        director.clockRate = 0
         director.update {
             // Started here without phase 1: the Plover as it landed (CLIMB 78, not yet stripped)
             if $0.tanks > 150 || !$0.completed.contains(.descent) {
@@ -85,6 +90,8 @@ final class TrailPhaseHost: CampaignPhaseHost {
     func end(game: GameController) {
         game.trail = nil
         game.trailHUD.data.visible = false
+        director?.clockRate = savedClockRate
+        director = nil
         game.setDriving(false)
         mode = nil
     }
@@ -132,7 +139,10 @@ final class TrailPhaseHost: CampaignPhaseHost {
         let base = phase.base
         let route = phase.route
         director.update { state in
+            // The rim where the cable goes over, on the Well's east side; the pit lies on along the cable
             state.places["well"] = CampaignPlace(x: base.wellRim.x, z: base.wellRim.y)
+            let centre = base.wellRim + base.cableDirection * 50
+            state.places["wellCentre"] = CampaignPlace(x: centre.x, z: centre.y)
             for (name, site) in [("petrel", TrailSiteID.petrel), ("shelter", .shelter), ("kettle", .kettle), ("cablePlate", .cablePlate)] {
                 let p = route.site(site).position
                 state.places[name] = CampaignPlace(x: p.x, z: p.y)

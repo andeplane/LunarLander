@@ -37,6 +37,11 @@ public final class TrailAutopilot {
     private var pressCooldown = 0.0
     private var reverseTime = 0.0
     private var stuckEpisodes = 0
+    /// The second-bearing station being driven to (this frame's goal), and the last one tried per depot.
+    private var currentStation: Int?
+    private var triedStation: [TrailSiteID: Int] = [:]
+    /// Depots whose fix the buggy has reached: from there it heads for the stake itself.
+    private var closingIn: Set<TrailSiteID> = []
     /// Times the autopilot asked for the buggy to be put back on its wheels.
     public private(set) var recoveries = 0
     /// What the autopilot is doing, for logs.
@@ -87,9 +92,11 @@ public final class TrailAutopilot {
         debug = goal.label.isEmpty ? "to \(phase.objectives.first { $0.state == .active }?.id ?? "-")" : goal.label
         if goal.stop {
             if rover.stopped {
-                // At a second bearing station: take it
-                if let depot = phase.huntedDepot, phase.hearing == depot, phase.progress.fixes[depot] == nil, pressCooldown == 0 {
+                // At a second bearing station: take it, once per station
+                if let depot = phase.huntedDepot, phase.hearing == depot, phase.progress.fixes[depot] == nil, pressCooldown == 0,
+                   let station = currentStation, triedStation[depot] != station {
                     pressCooldown = 0.5
+                    triedStation[depot] = station
                     c.bearing = true
                 }
                 if phase.isActive("rest"), wantsRest(phase), pressCooldown == 0 {
@@ -152,6 +159,7 @@ public final class TrailAutopilot {
 
     private func goal(phase: TrailPhase, rover: TrailRover) -> Goal? {
         let p = rover.ground
+        currentStation = nil
         let route = phase.route
         let cruise = 3.7
         func along(to target: SIMD2<Double>) -> Goal {
@@ -177,7 +185,9 @@ public final class TrailAutopilot {
             let stake = route.site(depot).position
             if let fix = phase.progress.fixes[depot] {
                 // Near the cross the stake itself is in sight: drive up beside it
-                let target = simd_distance(p, fix) < 25 ? stake : fix
+                // (and stays on it: a fix 30 m out must not have the buggy swing between the two)
+                if simd_distance(p, fix) < 25 { closingIn.insert(depot) }
+                let target = closingIn.contains(depot) ? stake : fix
                 return arrive(target, within: min(4, TrailPhase.reach[depot]! - 2), speed: 2.5).named("to the fix")
             }
             let mine = phase.progress.bearings.filter { $0.target == depot }
@@ -200,6 +210,7 @@ public final class TrailAutopilot {
                 } else {
                     atStation = 0
                 }
+                currentStation = stationAttempts[depot] ?? 0
                 return arrive(station, within: 4, speed: 3).named("to station \(index) of \(candidates.count)")
             }
             // Stop where the clicks are first heard (the prompt then asks for a bearing)
@@ -208,7 +219,9 @@ public final class TrailAutopilot {
             let d = km / TrailRoute.storyLength * route.worldLength
             let plan = route.point(at: d)
             // Past the plan's mark without a click: the ground hides it, so go and look
-            if route.project(p).distance > d - 15 { return arrive(stake, within: 30, speed: 3).named("looking for the stake") }
+            if route.project(p).distance > d - 15 {
+                return arrive(stake, within: TrailPhase.reach[depot]! - 2, speed: 3).named("looking for the stake")
+            }
             return along(to: plan).named("along the line")
         }
         let base = phase.base
