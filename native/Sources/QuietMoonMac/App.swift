@@ -167,7 +167,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+/// Entry point. Headless (--offscreen) runs skip SwiftUI altogether and run a bare
+/// NSApplication that may not show UI, so no window can ever appear.
 @main
+enum Main {
+    static func main() {
+        if CommandLine.arguments.contains("--offscreen") {
+            let app = NSApplication.shared
+            let delegate = AppDelegate()
+            app.delegate = delegate
+            app.setActivationPolicy(.prohibited)
+            withExtendedLifetime(delegate) { app.run() }
+        } else {
+            QuietMoonApp.main()
+        }
+    }
+}
+
 struct QuietMoonApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var holder = ControllerHolder()
