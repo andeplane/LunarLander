@@ -36,6 +36,11 @@ public final class TrailAutopilot {
     private var lastGoalDistance = Double.infinity
     private var pressCooldown = 0.0
     private var reverseTime = 0.0
+    private var stuckEpisodes = 0
+    /// Times the autopilot asked for the buggy to be put back on its wheels.
+    public private(set) var recoveries = 0
+    /// What the autopilot is doing, for logs.
+    public private(set) var debug = ""
 
     public init() {}
 
@@ -55,22 +60,31 @@ public final class TrailAutopilot {
         if phase.resting || phase.speedLimit == 0 { c.brake = true; return c }
         let p = rover.ground
 
-        // Act where the phase offers something
+        // Act where the phase offers something the autopilot wants (a bearing prompt it has
+        // already answered must not hold the buggy: it has to drive on to a second station)
         if let prompt = phase.prompt, pressCooldown == 0 {
-            if prompt.hasPrefix("E ") || prompt.hasPrefix("Z ") || prompt.hasPrefix("B ") {
-                guard rover.stopped else { c.brake = true; return c }
+            var press = TrailControls()
+            if prompt.hasPrefix("E ") { press.interact = true }
+            if prompt.hasPrefix("Z ") && wantsRest(phase) { press.rest = true }
+            if prompt.hasPrefix("B "), let depot = phase.huntedDepot,
+               phase.progress.bearings.allSatisfy({ $0.target != depot }) {
+                press.bearing = true
+            }
+            if press.interact || press.rest || press.bearing {
+                c.brake = true
+                guard rover.stopped else { debug = "braking for \(prompt)"; return c }
                 pressCooldown = 0.5
-                if prompt.hasPrefix("E ") { c.interact = true }
-                if prompt.hasPrefix("Z ") && wantsRest(phase) { c.rest = true }
-                if prompt.hasPrefix("B ") && phase.progress.bearings.filter({ $0.target == phase.huntedDepot }).isEmpty {
-                    c.bearing = true
-                }
-                if c.interact || c.rest || c.bearing { c.brake = true; return c }
+                c.interact = press.interact
+                c.rest = press.rest
+                c.bearing = press.bearing
+                debug = "press \(prompt)"
+                return c
             }
         }
 
         // Where to go
-        guard let goal = goal(phase: phase, rover: rover) else { c.brake = true; return c }
+        guard let goal = goal(phase: phase, rover: rover) else { c.brake = true; debug = "no goal"; return c }
+        debug = goal.label.isEmpty ? "to \(phase.objectives.first { $0.state == .active }?.id ?? "-")" : goal.label
         if goal.stop {
             if rover.stopped {
                 // At a second bearing station: take it
@@ -84,12 +98,15 @@ public final class TrailAutopilot {
                 }
             }
             c.brake = true
+            stuckTime = 0
+            lastGoalDistance = .infinity
             return c
         }
 
-        // Watchdog: no progress for a while means a rock or a hole; back off, then recover
+        // Watchdog: no progress for a while means a rock or a hole. Back off and turn first; only
+        // when that fails twice in a row put the buggy back on its wheels (it costs story time).
         let d = simd_distance(p, goal.point)
-        if d < lastGoalDistance - 0.5 { lastGoalDistance = d; stuckTime = 0 } else { stuckTime += dt }
+        if d < lastGoalDistance - 0.5 { lastGoalDistance = d; stuckTime = 0; stuckEpisodes = 0 } else { stuckTime += dt }
         if reverseTime > 0 {
             reverseTime -= dt
             c.throttle = -1
@@ -99,10 +116,18 @@ public final class TrailAutopilot {
         if stuckTime > 8 {
             stuckTime = 0
             lastGoalDistance = .infinity
+            stuckEpisodes += 1
+            if stuckEpisodes >= 3 && abs(rover.speed) < 0.2 {
+                stuckEpisodes = 0
+                recoveries += 1
+                c.recover = true
+                debug = "recover"
+                return c
+            }
             reverseTime = 2.5
+            debug = "reverse"
             return c
         }
-        if stuckTime > 6, abs(rover.speed) < 0.2 { c.recover = true }
 
         // Steer at the goal (RoverSupport.script's rule: left of the nose is (f.z, -f.x))
         let to = simd_normalize(goal.point - p)
@@ -123,7 +148,7 @@ public final class TrailAutopilot {
         return phase.isActive("rest") && phase.hours < last.set
     }
 
-    private struct Goal { var point: SIMD2<Double>; var speed: Double; var stop: Bool }
+    fileprivate struct Goal { var point: SIMD2<Double>; var speed: Double; var stop: Bool; var label = "" }
 
     private func goal(phase: TrailPhase, rover: TrailRover) -> Goal? {
         let p = rover.ground
@@ -145,15 +170,15 @@ public final class TrailAutopilot {
             return g
         }
 
-        if phase.isActive("strip") { return arrive(route.site(.plover).position, within: 34) }
+        if phase.isActive("strip") { return arrive(route.site(.plover).position, within: 34).named("to the Plover") }
         // The night at Depot Two
-        if phase.isActive("rest"), wantsRest(phase) { return Goal(point: p, speed: 0, stop: true) }
+        if phase.isActive("rest"), wantsRest(phase) { return Goal(point: p, speed: 0, stop: true, label: "rest") }
         if let depot = phase.huntedDepot {
             let stake = route.site(depot).position
             if let fix = phase.progress.fixes[depot] {
                 // Near the cross the stake itself is in sight: drive up beside it
                 let target = simd_distance(p, fix) < 25 ? stake : fix
-                return arrive(target, within: min(4, TrailPhase.reach[depot]! - 2), speed: 2.5)
+                return arrive(target, within: min(4, TrailPhase.reach[depot]! - 2), speed: 2.5).named("to the fix")
             }
             let mine = phase.progress.bearings.filter { $0.target == depot }
             if let first = mine.first {
@@ -175,16 +200,16 @@ public final class TrailAutopilot {
                 } else {
                     atStation = 0
                 }
-                return arrive(station, within: 4, speed: 3)
+                return arrive(station, within: 4, speed: 3).named("to station \(index) of \(candidates.count)")
             }
             // Stop where the clicks are first heard (the prompt then asks for a bearing)
-            if phase.hearing == depot { return Goal(point: p, speed: 0, stop: true) }
+            if phase.hearing == depot { return Goal(point: p, speed: 0, stop: true, label: "stop for the first bearing") }
             let km = depot == .depotTwo ? TrailRoute.depotTwoKm : TrailRoute.depotOneKm
             let d = km / TrailRoute.storyLength * route.worldLength
             let plan = route.point(at: d)
             // Past the plan's mark without a click: the ground hides it, so go and look
-            if route.project(p).distance > d - 15 { return arrive(stake, within: 30, speed: 3) }
-            return along(to: plan)
+            if route.project(p).distance > d - 15 { return arrive(stake, within: 30, speed: 3).named("looking for the stake") }
+            return along(to: plan).named("along the line")
         }
         let base = phase.base
         if phase.isActive("stakes") { return arrive(route.site(.stakes).position, within: 10) }
@@ -201,4 +226,8 @@ public final class TrailAutopilot {
         if phase.isActive("well") { return arrive(base.wellRim, within: 0, speed: 3) }
         return nil
     }
+}
+
+private extension TrailAutopilot.Goal {
+    func named(_ label: String) -> Self { var g = self; g.label = label; return g }
 }

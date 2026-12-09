@@ -89,8 +89,8 @@ final class TrailTests: XCTestCase {
         XCTAssertFalse(s.breathe(hours: 71))
         var b = TrailSupplies()
         b.run(hours: 2, speedShare: 1, climb: 0, sunElevationDeg: 30)
-        XCTAssertLessThan(b.battery, 75)
-        XCTAssertGreaterThan(b.battery, 55)
+        // 100 - 2 h x (16 drive + 1 idle - 4.5 sun at 30 degrees)
+        XCTAssertEqual(b.battery, 75, accuracy: 1e-9)
         let low = b.battery
         b.run(hours: 3, speedShare: 0, climb: 0, sunElevationDeg: 30)
         XCTAssertGreaterThan(b.battery, low)
@@ -170,11 +170,13 @@ final class TrailTests: XCTestCase {
                 if case .crustBroke = e { crust += 1 }
             }
             time += dt
-            if time - lastReport > 120 {
+            if time - lastReport > 60 {
                 lastReport = time
-                print(String(format: "TRAIL t=%.0f L+%.1f km=%.1f battery=%.0f air=%.1f objective=%@", time, phase.hours,
-                             phase.route.storyKm(at: SIMD2(rover.position.x, rover.position.z)), phase.progress.supplies.battery,
-                             phase.progress.supplies.airHours, phase.objectives.first { $0.state == .active }?.id ?? "-"))
+                print(String(format: "TRAIL t=%.0f L+%.1f km=%.1f x=%.0f z=%.0f v=%.1f battery=%.0f air=%.1f objective=%@ hearing=%@ bearings=%d prompt=%@ pilot=%@",
+                             time, phase.hours, phase.route.storyKm(at: SIMD2(rover.position.x, rover.position.z)),
+                             rover.position.x, rover.position.z, rover.speed, phase.progress.supplies.battery,
+                             phase.progress.supplies.airHours, phase.objectives.first { $0.state == .active }?.id ?? "-",
+                             phase.hearing?.rawValue ?? "-", phase.progress.bearings.count, phase.prompt ?? "-", pilot.debug))
             }
         }
         print(String(format: "TRAIL done t=%.0f L+%.1f battery=%.0f air=%.1f clues=%@ crust=%d recoveries=%d", time, phase.hours,
