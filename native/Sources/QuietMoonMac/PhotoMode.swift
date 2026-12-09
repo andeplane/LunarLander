@@ -390,7 +390,6 @@ extension GameController {
         writePNG(target, to: backdropURL)
         guard let backdrop = NSImage(contentsOf: backdropURL) else { return }
         try? FileManager.default.removeItem(at: backdropURL)
-        if photo.model.toast == nil { photo.showToast("Saved \(PhotoFileName.make(date: photo.now()))") }
         // Half the pixel size in points at 2x, like a Retina window
         let size = CGSize(width: target.width / 2, height: target.height / 2)
         let url = folder.appendingPathComponent("photo-ui.png")
