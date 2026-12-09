@@ -56,7 +56,7 @@ public struct ViewAdaptation {
     public static let starFloor = 0.06
     static let starWashout = 2.2
     static let starSunWeight = 4.0
-    static let starEarthWeight = 0.8
+    static let starEarthWeight = 0.35
     /// Seconds to adapt to a brighter view (the eye stops down quickly)...
     public static let lightAdaptTime = 0.3
     /// ...and back to a darker one (opening up again is slower).

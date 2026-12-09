@@ -60,7 +60,7 @@ export const STAR_FLOOR = 0.06;
 const STAR_WASHOUT = 2.2;
 /** Adaptation weight of each light level for the star field. */
 const STAR_SUN_WEIGHT = 4.0;
-const STAR_EARTH_WEIGHT = 0.8;
+const STAR_EARTH_WEIGHT = 0.35;
 /** Seconds to adapt to a brighter view (the eye stops down quickly)... */
 export const LIGHT_ADAPT_TIME = 0.3;
 /** ...and back to a darker one (opening up again is slower). */
