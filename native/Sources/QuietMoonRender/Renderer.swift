@@ -41,10 +41,14 @@ public struct SceneState {
     public var drawCockpit = false
     public var engineThrottle: Double = 0
     public var padCenter: SIMD3<Double>? = nil
+    /// Lander game: where the craft will touch down if it falls freely (amber ground reticle).
+    public var impactPoint: SIMD3<Double>? = nil
     /// The Apollo rover, when driving.
     public var rover: RoverPose? = nil
     public var padRadius: Double = 10
     public var time: Double = 0
+    /// True while the game is frozen (menu, pause): dust and tracks stop where they are.
+    public var paused = false
     /// Orbital descent: when set, only this scene is drawn (then the usual bloom and tone mapping).
     public var orbit: OrbitScene? = nil
     /// Small unlit boxes drawn over the scene (the Vision Pro hand guides).
@@ -115,6 +119,8 @@ public final class Renderer {
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
     public let terrain: TerrainStreamer
+    /// Per-pixel terrain slope and albedo around the camera (crater rims, ejecta, rays, patches).
+    public let surface: SurfaceClipmap
     public var lighting = Lighting()
     public let sampleCount = 4
     public let hdrFormat: MTLPixelFormat = .rgba16Float
@@ -122,7 +128,7 @@ public final class Renderer {
 
     private let terrainPipeline: MTLRenderPipelineState
     private let rockPipeline: MTLRenderPipelineState
-    private var rockLibrary: RockLibrary?
+    private(set) var rockLibrary: RockLibrary?
     private lazy var heroRocks = HeroRocks(device: device)
     private var landerModel: LanderModel?
     private var roverModel: RoverModel?
@@ -132,6 +138,9 @@ public final class Renderer {
     private let pebblePipeline: MTLRenderPipelineState
     /// Raised regolith pebbles near the camera.
     public var drawPebbles = true
+    /// Contact shading (ContactShading.swift): a millimetre-sharp shadow map near the camera
+    /// and dust banked against the feet of stones.
+    public var contactShading = true
     private let modelPipeline: MTLRenderPipelineState
     private var regolithDetail: MTLTexture?
     private var stoneDetail: MTLTexture?
@@ -157,6 +166,8 @@ public final class Renderer {
     private let sampler: MTLSamplerState
     private let library: MTLLibrary
     private var shadows: SunShadows!
+    /// Dust, tyre tracks and the exhaust plume.
+    public let effects: SurfaceEffects
 
     private var starsTexture: MTLTexture?
     private var earthTexture: MTLTexture?
@@ -165,6 +176,7 @@ public final class Renderer {
     private let beaconMesh: SimpleMesh
     private var padRing: SimpleMesh?
     private var padRingCenter: SIMD3<Double>?
+    private var impactRing: SimpleMesh?
 
     private var hdrMSAA: MTLTexture?
     private var hdrResolved: MTLTexture?
@@ -213,8 +225,15 @@ public final class Renderer {
         self.device = device
         commandQueue = device.makeCommandQueue()!
         terrain = TerrainStreamer(device: device, config: terrainConfig)
-        let lib = try device.makeLibrary(source: shaderSource, options: nil)
+        #if os(visionOS)
+        surface = SurfaceClipmap(device: device, terrain: terrainConfig, config: SurfaceMapConfig(resolution: 1024))
+        #else
+        surface = SurfaceClipmap(device: device, terrain: terrainConfig)
+        #endif
+        let lib = try device.makeLibrary(source: shaderSource + surfaceEffectsShaderSource, options: nil)
         library = lib
+        effects = try SurfaceEffects(device: device, library: lib, colorFormat: hdrFormat, depthFormat: depthFormat,
+                                     sampleCount: sampleCount)
 
         func pipeline(_ vs: String, _ fs: String, blend: Bool = false, depth: Bool = true) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
@@ -338,6 +357,7 @@ public final class Renderer {
         }
         rockLibrary = library
         shadows.rockLibrary = library
+        shadows.heroRocks = heroRocks
         terrain.rockPlacer = RockPlacer(terrainSeed: terrain.config.seed, librarySize: library.librarySize)
     }
 
@@ -460,7 +480,10 @@ public final class Renderer {
         let cp = scene.camera.position
         if surface, let last = lastSkyObserver { lighting.applyCurvatureStep(dx: cp.x - last.x, dz: cp.z - last.z) }
         if surface { lastSkyObserver = cp }
-        if surface { terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: lodHeight) }
+        if surface {
+            terrain.update(camera: scene.camera, groundHeight: groundHeight, screenHeight: lodHeight)
+            self.surface.update(camera: scene.camera.position, groundHeight: groundHeight)
+        }
         if surface, let rocks = rockLibrary, drawRocks {
             heroRocks.update(camera: scene.camera, viewportHeight: lodHeight, terrain: terrain, library: rocks)
         }
@@ -487,7 +510,10 @@ public final class Renderer {
             let base = simd_float4x4(translation: (rover.position - scene.camera.position).float3) * simd_float4x4(rover.orientation.floatQuat)
             landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
         }
-        let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position, groundHeight: groundHeight,
+        if surface { effects.update(scene: scene, terrain: terrain, sampler: terrainSampler, cmd: cmd) }
+        shadows.contactEnabled = contactShading
+        let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position,
+                                         cameraForward: scene.camera.orientation.act(SIMD3<Double>(0, 0, -1)), groundHeight: groundHeight,
                                          sun: lighting.sunDirection, planetRadius: lighting.planetRadius,
                                          terrain: terrain, lander: landerShadow)
 
@@ -685,7 +711,10 @@ public final class Renderer {
         enc.setFragmentBytes(&shadow, length: MemoryLayout<ShadowFrame>.stride, index: 4)
         for (i, map) in shadows.maps.enumerated() { enc.setFragmentTexture(map, index: 2 + i) }
         enc.setFragmentTexture(shadows.movingMap, index: 5)
+        enc.setFragmentTexture(shadows.contactMap, index: 10)
         enc.setFragmentSamplerState(shadows.compareSampler, index: 1)
+        let contact = contactUniforms(footing: contactShading ? 1 : 0)
+        enc.setFragmentBytes(contact, length: contact.count * MemoryLayout<SIMD4<Float>>.stride, index: 6)
         enc.setFragmentTexture(regolithDetail ?? flatDetail, index: 6)
         enc.setFragmentTexture(stoneDetail ?? flatDetail, index: 7)
         enc.setFragmentSamplerState(detailSampler, index: 2)
@@ -700,15 +729,19 @@ public final class Renderer {
         let cam = scene.camera
         let viewProj = frame.viewProj
         let cw = terrain.config.chunkWidth
+        surface.bind(enc, camera: cam.position)
         for chunk in terrain.chunks.values {
             let center = SIMD3<Double>(Double(chunk.key.x) * cw, 0, Double(chunk.key.z) * terrain.config.chunkDepth)
             let rel = (center - cam.position).float3
             if !chunkVisible(rel: rel, halfSize: Float(cw / 2), minY: chunk.minHeight, maxY: chunk.maxHeight,
                              viewProj: viewProj, planetRadius: Float(lighting.planetRadius)) { continue }
-            var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero, flags: [1, 0, 0, 0])
+            // flags.z: vertex spacing, so the shader knows where the surface map out-resolves the mesh
+            let spacing = Float(cw / Double(terrain.lodLevels[chunk.lod]))
+            var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero, flags: [1, 0, spacing, 0])
             enc.setVertexBuffer(chunk.positions, offset: 0, index: 0)
             enc.setVertexBuffer(chunk.normals, offset: 0, index: 1)
             enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+            enc.setFragmentBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: chunk.indexCount, indexType: .uint32,
                                       indexBuffer: chunk.indexBuffer, indexBufferOffset: 0)
             drawCalls += 1
@@ -717,10 +750,12 @@ public final class Renderer {
         // Far terrain out to the horizon (its own skirt walls hide the seam to the chunks)
         if let far = terrain.far, let farIndices = far.indexBuffer, far.indexCount > 0 {
             let rel = (SIMD3<Double>(far.centerX, 0, far.centerZ) - cam.position).float3
-            var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero, flags: [1, 0, 0, 0])
+            var draw = DrawUniforms(model: simd_float4x4(translation: rel), color: .zero, emissive: .zero,
+                                    flags: [1, 0, Float(terrain.farConfig.spacing), 0])
             enc.setVertexBuffer(far.positions, offset: 0, index: 0)
             enc.setVertexBuffer(far.normals, offset: 0, index: 1)
             enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+            enc.setFragmentBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: far.indexCount, indexType: .uint32,
                                       indexBuffer: farIndices, indexBufferOffset: 0)
             drawCalls += 1
@@ -844,6 +879,14 @@ public final class Renderer {
             drawCalls += 1
         }
 
+        // Tyre tracks, engine blast, exhaust plume and dust (blended, no depth write)
+        let fx = effects.draw(enc: enc, scene: scene, frame: &frame, terrain: terrain, depthReadOnly: depthReadOnly,
+                              viewportWidth: hdrResolved?.width ?? 1, viewportHeight: hdrResolved?.height ?? 1)
+        drawCalls += fx.calls
+        triangles += fx.triangles
+        enc.setCullMode(.back)
+
+        // Pad ring + beacon (transparent, no depth write)
         if let pc = scene.padCenter {
             if padRingCenter != pc {
                 padRing = SimpleMesh.groundRing(device: device, inner: Float(scene.padRadius * 0.82),
@@ -871,6 +914,24 @@ public final class Renderer {
             if beaconAlpha > 0.001 { drawMesh(enc, beaconMesh, &beacon, &frame) }
             drawCalls += 2
         }
+        // Impact reticle: a small amber ring lying on the ground (transparent, no depth write)
+        if let ip = scene.impactPoint {
+            let ring = impactRing ?? SimpleMesh.groundRing(device: device, inner: 0.55, outer: 0.75, segments: 48) { _, _ in 0.04 }
+            impactRing = ring
+            enc.setRenderPipelineState(transparentPipeline)
+            enc.setDepthStencilState(depthReadOnly)
+            enc.setCullMode(.none)
+            // Tilted to the ground's slope, so the whole ring stays on top of sloping terrain
+            let h = 0.5
+            let ts = terrainSampler
+            let normal = simd_normalize(SIMD3<Double>(ts.height(ip.x - h, ip.z) - ts.height(ip.x + h, ip.z), 2 * h,
+                                                      ts.height(ip.x, ip.z - h) - ts.height(ip.x, ip.z + h)))
+            let tilt = simd_float4x4(simd_quatf(from: [0, 1, 0], to: normal.float3))
+            var draw = DrawUniforms(model: simd_float4x4(translation: (ip - cam.position).float3) * tilt, color: [0, 0, 0, 0.9],
+                                    emissive: [1.0 * 1.3, 0.70 * 1.3, 0.28 * 1.3, 0], flags: [1, 1, 0, 0])
+            drawMesh(enc, ring, &draw, &frame)
+            drawCalls += 1
+        }
         enc.endEncoding()
         lastDrawCalls = drawCalls
         lastTriangles = triangles
@@ -890,7 +951,7 @@ public final class Renderer {
 
     private struct Part { let mesh: SimpleMesh; let model: simd_float4x4; let color: SIMD4<Float>; let emissive: SIMD4<Float> }
 
-    /// Placeholder lander built from primitives when the LM model is missing, plus the exhaust glow.
+    /// Placeholder lander built from primitives when the LM model is missing.
     private func landerParts(throttle: Double) -> [Part] {
         var parts: [Part] = []
         let gold: SIMD4<Float> = [0.55, 0.42, 0.16, 1]
@@ -915,13 +976,7 @@ public final class Renderer {
                               color: gray, emissive: .zero))
         }
         }
-        // Exhaust glow
-        if throttle > 0.01 {
-            let t = Float(throttle)
-            let length = 1.5 * t + 0.2
-            parts.append(Part(mesh: cylinder, model: simd_float4x4(translation: [0, -2.4 - length, 0]) * simd_float4x4(scale: [0.55, length, 0.55]),
-                              color: [0, 0, 0, 1], emissive: [4 * t, 3.2 * t, 2.2 * t, 0]))
-        }
+        // The exhaust itself is drawn by SurfaceEffects (plume_fragment)
         return parts
     }
 

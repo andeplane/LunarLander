@@ -32,6 +32,8 @@ struct HUDData {
     var legContacts = 0
     var terrainReady = false
     var cameraMode: LanderCameraMode = .cockpit
+    /// Drift, attitude, burn time, readiness and slope for the lander instruments.
+    var lander = LanderReadouts()
     var score: ScoreBreakdown?
     var stats = TouchdownStats()
     var crashReason: String?
@@ -57,6 +59,8 @@ struct HUDData {
     var roverBearingDeg = 0.0
     var roverCab = false
     var roverWheelsDown = 0
+    var roverStatus = ""
+    var roverMouseLook = true
     // Front end
     var hideGameHUD = false
     var showFPS = false
@@ -64,23 +68,29 @@ struct HUDData {
 
 final class HUDModel: ObservableObject {
     @Published var data = HUDData()
+    /// Lander markers that follow the camera every frame (pad designator).
+    let landerOverlay = LanderOverlayModel()
 }
 
 final class KeyState {
     private(set) var down: Set<UInt16> = []
     private var pressedThisFrame: Set<UInt16> = []
+    private var blocked: Set<UInt16> = []
     func keyDown(_ code: UInt16, isRepeat: Bool) {
+        if blocked.contains(code) { return }
         if !isRepeat { pressedThisFrame.insert(code) }
         down.insert(code)
     }
-    func keyUp(_ code: UInt16) { down.remove(code) }
+    func keyUp(_ code: UInt16) { down.remove(code); blocked.remove(code) }
     func isDown(_ code: UInt16) -> Bool { down.contains(code) }
     func consumePressed() -> Set<UInt16> {
         let p = pressedThisFrame
         pressedThisFrame.removeAll()
         return p
     }
-    func releaseAll() { down.removeAll() }
+    func releaseAll() { down.removeAll(); blocked.removeAll() }
+    /// Keys held right now count as up until they are released and pressed again (photo mode).
+    func blockHeld() { blocked.formUnion(down); down.removeAll(); pressedThisFrame.removeAll() }
 }
 
 enum Key {
@@ -102,6 +112,8 @@ final class GameController: NSObject, MTKViewDelegate {
     let keys = KeyState()
     let hud = HUDModel()
     let front = FrontEndModel()
+    let photo = PhotoMode()
+    let landerScreens = LanderScreensModel()
     /// Gives keyboard focus back to the Metal view after a menu click.
     var focusGame: () -> Void = {}
     let options: LaunchOptions
@@ -113,6 +125,16 @@ final class GameController: NSObject, MTKViewDelegate {
     private var frameTimeSum = 0.0
     private var lastHUD = 0.0
     private var lastLog = 0.0
+    /// Real time per frame since the last log line (the fps figure follows the run's clock,
+    /// which --fixed-step detaches from real time).
+    private var wallLogStart = CACurrentMediaTime()
+    private var wallLogFrames = 0
+    /// Time the GPU spent executing headless frames since the last log line
+    private var gpuLogSeconds = 0.0
+    /// --bench-effects: GPU seconds of the frames drawn with and without the effects since the last log line
+    private var benchFrame = 0
+    private var benchEffects: [Double] = []
+    private var benchPlain: [Double] = []
     private var benchmarkFrames = 0
     private var benchmarkTime = 0.0
     private var autopilot = Autopilot()
@@ -135,7 +157,8 @@ final class GameController: NSObject, MTKViewDelegate {
     // Rover (web RoverMode): V toggles driving the Apollo LRV.
     var driving = false
     private(set) var rover: RoverBody?
-    private lazy var roverGround = TerrainRoverGround(sampler: sampler)
+    private lazy var roverSupport = RoverSupport(sampler: sampler, renderer: renderer, options: options)
+    private var roverGround: RoverRockGround { roverSupport.ground }
     private var roverAccumulator = 0.0
     var roverCab = false
     /// Chase camera orbit around the rover (drag to turn it).
@@ -172,6 +195,7 @@ final class GameController: NSObject, MTKViewDelegate {
         audio = LanderAudioHost(enabled: !options.offscreen && options.benchmarkSeconds == 0 && !options.noAudio)
         renderer = try Renderer(device: device)
         renderer.terrainSampler = sampler
+        renderer.effects.enabled = !options.noEffects
         game = LanderGame(sampler: sampler)
         // Autoplay and headless runs leave the player's best scores alone
         if !options.autoplay && !options.offscreen { game.highScores = HighScoreStore() }
@@ -181,8 +205,10 @@ final class GameController: NSObject, MTKViewDelegate {
         if options.drive { toggleDriving() }
         if options.orbit { _ = startOrbit() }
         setUpFrontEnd()
+        setUpLanderScreens()
         renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
+        applySurfaceOptions()
         hud.data.autoplay = options.autoplay
     }
 
@@ -203,6 +229,10 @@ final class GameController: NSObject, MTKViewDelegate {
             }
             return LanderInput()
         case .paused, .settings:
+            if front.screen == .paused, !orbiting, pressed.contains(Key.p) { enterPhotoMode() }
+            return LanderInput()
+        case .photo:
+            photoKeys(pressed)
             return LanderInput()
         case .playing:
             if front.intro {
@@ -211,6 +241,8 @@ final class GameController: NSObject, MTKViewDelegate {
             }
         }
         if pressed.contains(Key.slash) { front.showControls.toggle() }
+        if missionPickerActive { handleMissionPickerKeys(pressed); return LanderInput() }
+        if !orbiting, pressed.contains(Key.p) { enterPhotoMode(); return LanderInput() }
 
         if orbiting {
             orbit?.handleKeys(pressed: pressed, keys: keys)
@@ -230,7 +262,10 @@ final class GameController: NSObject, MTKViewDelegate {
         if game.phase == .briefing, pressed.contains(Key.left) || pressed.contains(Key.right) {
             let unlocked = (game.highScores?.highestCompletedMission() ?? 98) + 1
             let next = game.missionIndex + (pressed.contains(Key.right) ? 1 : -1)
-            if next >= 0 && next <= unlocked { game.startMission(next) }
+            if next >= 0 && next <= unlocked {
+                game.startMission(next)
+                renderer.effects.reset()
+            }
         }
         var input = LanderInput()
         input.tiltForward = keys.isDown(Key.w)
@@ -247,6 +282,7 @@ final class GameController: NSObject, MTKViewDelegate {
         input.cameraCycle = pressed.contains(Key.c)
         input.restart = pressed.contains(Key.r)
         input.confirm = pressed.contains(Key.returnKey) || (pressed.contains(Key.space) && game.phase != .flying)
+        applyLanderScreenClicks(to: &input)
         // A single tap of up/down nudges the lever by one 5% step (holding slews it)
         if pressed.contains(Key.up) && input.throttleAbsolute == nil {
             input.throttleAbsolute = min(game.body.engine.lever + LanderConfig.throttleStep, 1)
@@ -295,6 +331,7 @@ final class GameController: NSObject, MTKViewDelegate {
             audio.synth?.silence()
             focusGame()
         }
+        front.enterPhoto = { [weak self] in self?.enterPhotoMode() }
         front.toggleMute = { [weak self] in
             guard let self else { return }
             audio.toggleMuted()
@@ -332,6 +369,8 @@ final class GameController: NSObject, MTKViewDelegate {
             exploring = false
             driving = false
             game.startMission(game.missionIndex)
+            openMissionPicker(reset: false)
+            renderer.effects.reset()
             front.intro = false
             front.queueTips(for: .lander)
         case .rover:
@@ -350,7 +389,9 @@ final class GameController: NSObject, MTKViewDelegate {
             if front.menuPage == .modes { front.hoverMode = nil; front.menuPage = .main }
         case .settings: front.screen = front.settingsReturn
         case .paused: front.resume()
+        case .photo: exitPhotoMode()
         case .playing:
+            if closeMissionPickerToMenu() { return }
             if front.intro { front.mainMenu() }
             else if front.showControls { front.showControls = false }
             else {
@@ -488,6 +529,34 @@ final class GameController: NSObject, MTKViewDelegate {
         }
     }
 
+    /// --no-surface-map and --surface-tune.
+    private func applySurfaceOptions() {
+        let surface = renderer.surface
+        surface.enabled = !options.noSurfaceMap
+        var variety = surface.variety
+        for (key, value) in options.surfaceTune {
+            switch key {
+            case "tone": surface.toneStrength = Float(value)
+            case "ejecta": surface.ejectaBrightness = Float(value)
+            case "slope": surface.slopeDarkening = Float(value)
+            case "cut": surface.craterletCut = Float(value)
+            case "young": variety.youngStart = value
+            case "full": variety.youngFull = value
+            case "large": variety.largeBonus = value
+            case "bowl": variety.floorShare = value
+            case "halo": variety.haloExtent = value
+            case "rayYouth": variety.rayYouth = value
+            case "rayShare": variety.rayShare = value
+            case "rayLength": variety.rayLength = value
+            case "dark": variety.darkPatch = value
+            case "highland": variety.highland = value
+            case "floor": variety.oldFloor = value
+            default: print("surface-tune: unknown key \(key)")
+            }
+        }
+        surface.variety = variety
+    }
+
     /// Applies saved settings to the renderer (cheap, every frame).
     private func applySettings() {
         let s = front.settings
@@ -496,6 +565,7 @@ final class GameController: NSObject, MTKViewDelegate {
         // Headless runs take the render scale from the command line only, so stills are repeatable
         renderer.renderScale = Float(options.renderScale ?? (options.offscreen ? 1 : s.renderScale))
         renderer.upscaler = options.upscaler ?? (s.metalFXOn ? .metalFX : .bilinear)
+        renderer.contactShading = !options.noContact
         if front.screen != .menu {
             renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
         }
@@ -516,6 +586,7 @@ final class GameController: NSObject, MTKViewDelegate {
             let side = SIMD3(cos(h), 0, -sin(h)) * 14
             let spot = findParking(p.x + side.x, p.z + side.z) ?? SIMD3(p.x + side.x, sampler.height(p.x + side.x, p.z + side.z) + 0.9, p.z + side.z)
             rover = RoverBody(ground: roverGround, spawn: spot, yaw: h)
+            roverSupport.placed(at: spot)
         }
     }
 
@@ -525,34 +596,25 @@ final class GameController: NSObject, MTKViewDelegate {
         roverAzimuth = 0.38
         roverElevation = 0.22
         roverTouchedOrbit = false
+        cabLookTarget = .zero
+        cabLook = .zero
     }
 
-    /// Flattest nearby patch under all four wheels (RoverMode.findParking, without boulders).
+    /// Flattest nearby patch under all four wheels that no boulder stands on (RoverMode.findParking).
     private func findParking(_ x: Double, _ z: Double) -> SIMD3<Double>? {
-        let offsets: [(Double, Double)] = [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3), (4, 4), (-4, -4), (-4, 4), (4, -4),
-                                           (12, 0), (-12, 0), (0, 12), (0, -12)]
-        var best: SIMD3<Double>?, bestScore = Double.infinity
-        for (ox, oz) in offsets {
-            let px = x + ox, pz = z + oz
-            let heights = [sampler.height(px, pz)] + RoverConfig.wheels.map { sampler.height(px + $0.x, pz + $0.z) }
-            let low = heights.min()!, high = heights.max()!
-            let score = high - low + 0.025 * (ox * ox + oz * oz).squareRoot()
-            if score < bestScore { bestScore = score; best = SIMD3(px, high + 0.67, pz) }
-        }
-        return best
+        roverSupport.findParking(x, z)
     }
 
     private func recoverRover() {
-        guard let rover else { return }
-        let p = rover.position
-        if let spot = findParking(p.x, p.z) {
-            rover.reset(spawn: spot, yaw: -rover.bearing)
-            roverCameraSnap = true
-        }
+        guard let rover, roverSupport.recover(rover) else { return }
+        roverCameraSnap = true
     }
 
     private func updateRover(dt: Double, time: Double) -> Double {
         guard let rover else { return 1 }
+        // A new rover waits for its ground to stream in, then is parked clear of the boulders
+        if roverSupport.preparing { return 1 }
+        roverGround.update(x: rover.position.x, z: rover.position.z)
         var throttle = (keys.isDown(Key.w) || keys.isDown(Key.up) ? 1.0 : 0) - (keys.isDown(Key.s) || keys.isDown(Key.down) ? 1.0 : 0)
         var steer = (keys.isDown(Key.a) || keys.isDown(Key.left) ? 1.0 : 0) - (keys.isDown(Key.d) || keys.isDown(Key.right) ? 1.0 : 0)
         var brake = keys.isDown(Key.space)
@@ -563,6 +625,8 @@ final class GameController: NSObject, MTKViewDelegate {
             steer = sin(time * 0.35) * 0.6
             brake = !ready
         }
+        if let script = roverSupport.script(rover, time: time) { (throttle, steer, brake) = (script.throttle, script.steer, script.brake) }
+        if let orbit = roverSupport.orbit(time: time) { (roverAzimuth, roverElevation, roverTouchedOrbit) = (orbit.x, orbit.y, true) }
         rover.throttle = throttle
         rover.steer = steer
         rover.brake = brake
@@ -578,8 +642,12 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func roverPose(alpha: Double) -> RoverPose? {
         guard let rover else { return nil }
+        // Parked once its ground loads, also behind the intro panel, but never while paused or in
+        // photo mode, where nothing in the game may move
+        if front.screen == .playing, roverSupport.prepare(rover) { roverCameraSnap = true }
         return RoverPose(position: rover.interpolatedPosition(alpha), orientation: rover.interpolatedOrientation(alpha),
-                         lengths: rover.lengths, angles: rover.angles, spins: rover.spins, drawCrew: !roverCab)
+                         lengths: rover.lengths, angles: rover.angles, spins: rover.spins, drawCrew: !roverCab,
+                         panel: roverSupport.panelReading(rover))
     }
 
     private static func lookRotation(_ d: SIMD3<Double>) -> simd_quatd {
@@ -613,7 +681,7 @@ final class GameController: NSObject, MTKViewDelegate {
         let target = pose.position + SIMD3(0, 0.46, 0)
         let dir = SIMD3(sin(az) * cos(roverElevation), sin(roverElevation), cos(az) * cos(roverElevation))
         var goal = target + dir * distance
-        // Shorten the boom at hills instead of putting the camera inside them
+        // Shorten the boom at hills or boulders instead of putting the camera inside them
         if let hit = roverGround.raycast(origin: target, direction: dir, maxDistance: distance) {
             goal = target + dir * max(0.35, hit.t - 0.22)
         }
@@ -785,6 +853,12 @@ final class GameController: NSObject, MTKViewDelegate {
     private var headlessTimer: Timer?
     private var pendingSnapshots: [Double] = []
     private var headlessActivity: NSObjectProtocol?
+    /// --settle: when the terrain and surface map last had work pending, and the last snapshot.
+    private var lastUnsettled = 0.0
+    private var lastSnapshotAt = -Double.infinity
+    /// --fixed-step: the run's own clock, advanced a fixed amount per frame (nil = real time).
+    private var steppedClock: Double?
+    private func clockNow() -> Double { steppedClock ?? CACurrentMediaTime() }
     private var gpuTimeSum = 0.0
     private var gpuFrames = 0
     private var lastGPULog = 0.0
@@ -802,6 +876,10 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         viewAspect = Double(options.offscreenWidth) / Double(max(options.offscreenHeight, 1))
         pendingSnapshots = options.snapshotTimes.sorted()
+        if options.fixedStepHz > 0 {
+            steppedClock = startTime
+            lastTime = startTime
+        }
         // Without a visible window macOS App Naps the process and throttles the timer to a few Hz.
         headlessActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
                                                                  reason: "Headless render")
@@ -814,11 +892,26 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func headlessFrame() {
         guard let target = offscreenTarget else { return }
-        let time = CACurrentMediaTime() - startTime
+        if let clock = steppedClock {
+            steppedClock = clock + (clock - startTime < options.fastUntil ? 0.1 : 1 / options.fixedStepHz)
+        }
+        let time = clockNow() - startTime
         tick { scene, ground in
+            if options.benchEffects {
+                // Frames alternate plain, with effects, plain, ...: each frame with the effects pairs
+                // with the plain frame drawn just before it. Only rendered frames advance the count,
+                // so a dropped frame cannot shift the pairing.
+                renderer.effects.hidden = benchFrame % 2 == 0
+            }
             guard let cmd = renderer.render(scene: scene, target: target, groundHeight: ground) else { return }
             cmd.waitUntilCompleted()
-            gpuTimeSum += cmd.gpuEndTime - cmd.gpuStartTime
+            let gpu = cmd.gpuEndTime - cmd.gpuStartTime
+            gpuLogSeconds += gpu
+            if options.benchEffects {
+                benchFrame += 1
+                if renderer.effects.hidden { benchPlain.append(gpu) } else { benchEffects.append(gpu) }
+            }
+            gpuTimeSum += gpu
             gpuFrames += 1
         }
         // GPU time per frame: unlike fps it does not depend on how busy the CPU is
@@ -829,27 +922,58 @@ final class GameController: NSObject, MTKViewDelegate {
             gpuTimeSum = 0
             gpuFrames = 0
         }
-        if let next = pendingSnapshots.first, time >= next {
+        let terrain = renderer.terrain
+        if terrain.pendingCount > 0 || terrain.farPending || renderer.surface.pendingLevels > 0 {
+            lastUnsettled = time
+        }
+        // --settle: a snapshot also waits until a second has passed since the previous one and nothing
+        // has been loading for half a second (a busy machine streams far slower than the timeline
+        // assumes). The game keeps running meanwhile, so the SNAPSHOT line gives the actual capture
+        // time; a moving camera can keep streaming forever, so the wait is capped.
+        let settleCap = 20.0
+        var settled = !options.settle || (time - lastSnapshotAt >= 1 && time - lastUnsettled >= 0.5)
+        if !settled, let next = pendingSnapshots.first, time >= next + settleCap {
+            print(String(format: "SETTLE gave up after %.0f s for snapshot %.1f (terrain=%d map=%d pending)",
+                         settleCap, next, renderer.terrain.pendingCount, renderer.surface.pendingLevels))
+            settled = true
+        }
+        if let next = pendingSnapshots.first, time >= next, settled {
             pendingSnapshots.removeFirst()
+            lastSnapshotAt = time
             let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(String(format: "qm_%03.0f.png", next))
             // The Metal target holds only the 3D view: lay the orbit instruments over it
-            let overlay = orbitHUDImage(width: target.width, height: target.height)
-            if target.pixelFormat == .rgba16Float {
-                writeHDRSnapshot(target, png: url, overlay: overlay)
-            } else {
-                writePNG(target, to: url, overlay: overlay)
-            }
+            writeFrame(target, to: url, overlay: orbitHUDImage(width: target.width, height: target.height))
+            finishSnapshot(url)
+            print("SNAPSHOT \(url.path) t=\(String(format: "%.1f", time)) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
+            fflush(stdout)
+        }
+        for url in dueLanderSnapshots() {
+            writeFrame(target, to: url)
+            finishSnapshot(url)
             print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
             fflush(stdout)
         }
         logOutputIfChanged()
-        if options.quitAfter > 0 && time > options.quitAfter {
+        if options.quitAfter > 0 && time > options.quitAfter && !(options.settle && !pendingSnapshots.isEmpty) {
             headlessTimer?.invalidate()
             NSApp.terminate(nil)
         }
     }
 
-    private func writePNG(_ texture: MTLTexture, to url: URL, overlay: CGImage? = nil) {
+    /// Writes a rendered frame: an SDR target as a PNG, an EDR (rgba16Float) target through
+    /// writeHDRSnapshot, which tone-clips it to a PNG and adds the HDR files beside it.
+    func writeFrame(_ texture: MTLTexture, to url: URL, overlay: CGImage? = nil) {
+        // --snapshot-dir may not exist yet: without this the first frames were dropped silently
+        // until something else (photo mode) happened to create the folder
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if texture.pixelFormat == .rgba16Float {
+            writeHDRSnapshot(texture, png: url, overlay: overlay)
+        } else {
+            writePNG(texture, to: url, overlay: overlay)
+        }
+    }
+
+    func writePNG(_ texture: MTLTexture, to url: URL, overlay: CGImage? = nil) {
         let w = texture.width, h = texture.height, rowBytes = w * 4
         var bytes = [UInt8](repeating: 0, count: rowBytes * h)
         texture.getBytes(&bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
@@ -943,7 +1067,7 @@ final class GameController: NSObject, MTKViewDelegate {
 
     /// Advances the game one display frame and hands the scene to `render`.
     private func tick(_ render: (SceneState, Double) -> Void) {
-        let now = CACurrentMediaTime()
+        let now = clockNow()
         let dt = min(now - lastTime, 0.1)
         lastTime = now
         let time = now - startTime
@@ -958,7 +1082,8 @@ final class GameController: NSObject, MTKViewDelegate {
             if front.hoverMode != mode { front.hoverMode = mode }
         }
         let frozen = front.blocksGame
-        front.updateTips(time: time)
+        // Tips wait while the mission picker is up (it does not block the game, but hides it)
+        if !missionPickerActive { front.updateTips(time: time) }
         let terrainReady = renderer.terrain.isReady(at: game.body.position.x, game.body.position.z)
         if options.autoplay && !driving {
             var auto = game.phase == .flying ? autopilot.input(for: game) : LanderInput()
@@ -978,10 +1103,15 @@ final class GameController: NSObject, MTKViewDelegate {
             if input.restart { autoplayLaunched = false }
             input = auto
         }
+        applyLanderStage(&input, time: time)
         if game.phase == .briefing && !terrainReady { input.confirm = false }
         let previousMission = (game.missionIndex, game.phase)
         // The lander game pauses while exploring or driving
         let alpha = exploring || driving || orbiting || frozen ? 1 : game.update(frameDt: dt, input: input)
+        // A restart or a new mission starts at the pad again: last attempt's dust, swept ground and tracks go
+        if game.phase == .briefing && (previousMission.1 != .briefing || previousMission.0 != game.missionIndex) {
+            renderer.effects.reset()
+        }
         if !exploring && !driving && !orbiting && !frozen { updateAudioAndFeel(dt: dt, previous: previousMission) }
         let roverAlpha = driving && !exploring && !frozen ? updateRover(dt: dt, time: time) : 1
 
@@ -996,6 +1126,7 @@ final class GameController: NSObject, MTKViewDelegate {
         scene.padCenter = SIMD3<Double>(game.pad.x, game.pad.y, game.pad.z)
         scene.padRadius = game.mission.padRadius
         scene.time = time
+        scene.paused = frozen
         if driving, let pose = roverPose(alpha: roverAlpha) {
             scene.rover = pose
             if options.camera == "cab", time >= options.cameraAt, !roverCab { toggleRoverCab() }
@@ -1034,6 +1165,9 @@ final class GameController: NSObject, MTKViewDelegate {
             scene.padCenter = nil
         }
 
+        scene.impactPoint = landerImpactPoint()
+        photoFrame(&scene, dt: dt, time: time)
+        updateLanderOverlay(camera: scene.camera, aspect: viewAspect)
         render(scene, sampler.height(scene.camera.position.x, scene.camera.position.z))
 
         // Stats
@@ -1058,12 +1192,36 @@ final class GameController: NSObject, MTKViewDelegate {
                 NSApp.terminate(nil)
             }
         }
+        wallLogFrames += 1
         if now - lastLog >= 2 {
             lastLog = now
-            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d phase=%@ agl=%.1f vs=%.2f",
+            let wallNow = CACurrentMediaTime()
+            let wallMs = (wallNow - wallLogStart) / Double(wallLogFrames) * 1000
+            let gpuMs = gpuLogSeconds / Double(wallLogFrames) * 1000
+            wallLogStart = wallNow
+            wallLogFrames = 0
+            gpuLogSeconds = 0
+            // GPU time is only measured in headless runs (they wait for each frame)
+            let gpuText = options.offscreen ? String(format: " gpu_ms=%.2f", gpuMs) : ""
+            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d map=%d+%d phase=%@ agl=%.1f vs=%.2f wall_ms=%.2f",
                          hud.data.fps, hud.data.frameMs, renderer.lastTriangles, renderer.lastDrawCalls,
-                         renderer.terrain.chunks.count, renderer.terrain.pendingCount, game.phase.rawValue,
-                         game.body.altitudeAGL, game.body.velocity.y))
+                         renderer.terrain.chunks.count, renderer.terrain.pendingCount,
+                         renderer.surface.loadedLevels, renderer.surface.pendingLevels, game.phase.rawValue,
+                         game.body.altitudeAGL, game.body.velocity.y, wallMs) + gpuText)
+            if options.benchEffects, !benchEffects.isEmpty, !benchPlain.isEmpty {
+                // Each frame with the effects is compared with the plain frame just before it, and
+                // the medians taken: other programs' GPU work comes and goes within a second and
+                // lands on single frames, which would swamp a difference of means
+                let median: ([Double]) -> Double = { $0.sorted()[$0.count / 2] * 1000 }
+                let extra = zip(benchEffects, benchPlain).map { $0 - $1 }
+                // As a share of the plain frame: a busy GPU stretches both frames of a pair alike
+                let share = zip(benchEffects, benchPlain).map { $0 / max($1, 1e-6) - 1 }
+                print(String(format: "BENCH gpu_plain_ms=%.2f gpu_plain_min_ms=%.2f effects_extra_ms=%.2f effects_extra_pct=%.1f pairs=%d",
+                             median(benchPlain), (benchPlain.min() ?? 0) * 1000, median(extra),
+                             median(share) / 10, extra.count))
+                benchEffects.removeFirst(extra.count)
+                benchPlain.removeFirst(extra.count)
+            }
             if let s = game.score {
                 print("SCORE grade=\(s.grade.rawValue) total=\(Int(s.total)) stars=\(s.stars) crash=\(game.crashReason ?? "-")")
             }
@@ -1171,6 +1329,7 @@ final class GameController: NSObject, MTKViewDelegate {
         d.legContacts = body.legContactCount
         d.terrainReady = terrainReady
         d.cameraMode = game.cameraMode
+        d.lander = game.readouts
         d.score = game.score
         d.stats = game.stats
         d.crashReason = game.crashReason
@@ -1190,8 +1349,10 @@ final class GameController: NSObject, MTKViewDelegate {
             d.roverWheelsDown = rover.grounded
         }
         d.roverCab = roverCab
+        d.roverStatus = driving ? roverSupport.status : ""
+        d.roverMouseLook = front.settings.cockpitLook
         d.hideGameHUD = front.screen != .playing || orbiting
-        d.showFPS = front.settings.showFPS
+        d.showFPS = front.settings.showFPS && front.screen != .photo
         hud.data = d
     }
 }

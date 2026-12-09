@@ -190,7 +190,9 @@ private final class Studio {
         }
     }
 
-    /// Renders until the terrain around the camera has streamed in, then reads the picture back.
+    /// Renders until the terrain and the surface map around the camera have loaded (the map takes
+    /// seconds per level, so without the wait the preview shows soft, even grey ground), then reads
+    /// the picture back.
     func render(_ mode: GameMode, cancelled: () -> Bool) -> CGImage? {
         var (scene, sunDeg) = showcase(mode)
         renderer.lighting.sunElevation = sunDeg * .pi / 180
@@ -200,7 +202,13 @@ private final class Studio {
             if cancelled() { return nil }
             renderer.render(scene: scene, target: target, groundHeight: groundHeight)?.waitUntilCompleted()
             let c = scene.camera.position
-            if renderer.terrain.pendingCount == 0 && renderer.terrain.isReady(at: c.x, c.z) { settled += 1 } else { settled = 0 }
+            let mapReady = !renderer.surface.enabled
+                || (renderer.surface.pendingLevels == 0 && renderer.surface.loadedLevels > 0)
+            if renderer.terrain.pendingCount == 0 && renderer.terrain.isReady(at: c.x, c.z) && mapReady {
+                settled += 1
+            } else {
+                settled = 0
+            }
             if settled >= 12 { break }
             Thread.sleep(forTimeInterval: 0.004)
         }

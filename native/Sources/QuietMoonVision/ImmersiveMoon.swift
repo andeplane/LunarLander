@@ -178,6 +178,7 @@ final class VisionMoonEngine {
         switch newMode {
         case .lander:
             game.startMission(game.missionIndex)
+            renderer.effects.reset()
         case .explore:
             placeExplorer()
         case .rover:
@@ -275,6 +276,7 @@ final class VisionMoonEngine {
 
         var scene = SceneState()
         scene.time = now - startTime
+        scene.paused = held   // dust and tracks freeze with the game
         let rig = makeRig(&scene, roverAlpha: roverAlpha, dt: held ? 0 : dt)
         // The hand guides ride the same rig as the eyes, so they sit at the player's real hands
         scene.markers = handGuides.map { shape in
@@ -346,7 +348,12 @@ final class VisionMoonEngine {
            !renderer.terrain.isReady(at: game.body.position.x, game.body.position.z) {
             input.confirm = false
         }
+        let previous = (game.missionIndex, game.phase)
         _ = game.update(frameDt: dt, input: input)
+        // A restart or a new mission starts at the pad again: last attempt's dust, swept ground and tracks go
+        if game.phase == .briefing && (previous.1 != .briefing || previous.0 != game.missionIndex) {
+            renderer.effects.reset()
+        }
         _ = game.drainEvents()   // sound and jolts arrive with the audio milestone
     }
 

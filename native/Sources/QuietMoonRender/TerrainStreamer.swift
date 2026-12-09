@@ -78,7 +78,8 @@ public final class TerrainStreamer {
     public var farConfig = FarTerrainConfig.default
     public private(set) var far: FarTerrainMesh?
     private var farTarget: (x: Double, z: Double)?
-    private var farPending = false
+    /// The far mesh is being built or rebuilt (not part of pendingCount).
+    public private(set) var farPending = false
     private var finishedFar: FarTerrainGrid?
     private var farCoverage: ChunkCoverage?
 
@@ -227,7 +228,7 @@ public final class TerrainStreamer {
                 instances.append(RockInstanceGPU(
                     model: simd_float4x4(columns: (SIMD4(m[0], m[1], m[2], m[3]), SIMD4(m[4], m[5], m[6], m[7]),
                                                    SIMD4(m[8], m[9], m[10], m[11]), SIMD4(m[12], m[13], m[14], m[15]))),
-                    color: SIMD4(r.color, 1)))
+                    color: SIMD4(r.color, r.sink)))
             }
         }
         let rockBuffer = instances.isEmpty ? nil : instances.withUnsafeBytes {

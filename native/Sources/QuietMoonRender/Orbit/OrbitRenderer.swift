@@ -115,7 +115,8 @@ extension ShadowFrame {
     /// Stand-in while the orbit scene is drawn: nothing samples the sun shadow maps.
     static var neutral: ShadowFrame {
         let i = matrix_identity_float4x4
-        return ShadowFrame(m0: i, m1: i, m2: i, m3: i, w0: .zero, w1: .zero, w2: .zero, w3: .zero, texel: .zero)
+        return ShadowFrame(m0: i, m1: i, m2: i, m3: i, m4: i, w0: .zero, w1: .zero, w2: .zero, w3: .zero, w4: .zero,
+                           texel: .zero, contact: .zero)
     }
 }
 
