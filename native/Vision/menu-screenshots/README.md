@@ -51,3 +51,16 @@ Run C (24, final build): `-mode explore -autoplay -no-tips`, launched after a ru
 | `24-relaunch-after-paused-quit.jpg` | C | No stale "Paused" panel over the running game |
 | `25-compare-sun-25-60-paused.jpg` | A, 13 vs 14 | Crop of the same paused pose at sun 25° (left) and 60° (right) |
 | `26-compare-boulders-on-off-paused.jpg` | B, 22 vs 23 | Horizon crop with boulders on (top) and off (bottom) |
+
+## After merging main with HDR/MetalFX (#103) and Orbital descent (#104)
+
+A smoke check that the Vision app still renders with the shared renderer from
+main, compared with 01, 07–10 above.
+
+| File | Launch arguments | Compare with | What it shows |
+| --- | --- | --- | --- |
+| `27-merge-menu-fresh-previews.jpg` | `-fresh-previews` (50 s) | `01-menu.jpg` | Main menu with the previews re-rendered by the merged engine: same look |
+| `28-merge-immersed-lander.jpg` | `-mode lander -autoplay -no-tips` (32 s) | `07-immersed-lander.jpg` | Same view and brightness from the cockpit |
+| `29-merge-immersed-explore.jpg` | `-mode explore -autoplay -no-tips` (32 s) | `08-immersed-explore.jpg` | Same look, a slightly different spot on the autopilot path |
+| `30-merge-immersed-rover.jpg` | `-mode rover -autoplay -no-tips` (32 s) | `09-immersed-rover.jpg` | The slalom had turned further, so the sun and Milky Way are in view |
+| `31-merge-intro-rover.jpg` | `-mode rover -tips -autoplay` (42 s) | `10-intro-rover.jpg` | The same held start pose: same objects, tone and brightness |
