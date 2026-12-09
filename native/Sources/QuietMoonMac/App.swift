@@ -17,6 +17,10 @@
 //   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
 //                       and --camera cab[@T] switches to the driver's seat
 //   --no-effects        no dust, tyre tracks or exhaust plume (for before/after renders)
+//   --fixed-step HZ     with --offscreen: every frame advances the clock by 1/HZ however long it took
+//                       to render, so snapshot times mean the same on a busy machine
+//   --fast-until T      with --fixed-step: frames before run time T advance 0.1 s each (skips ahead
+//                       to the part worth looking at; the physics step does not change)
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -42,6 +46,10 @@ struct LaunchOptions {
     var noPebbles = false
     /// --no-effects: no dust, tyre tracks or exhaust plume (for before/after renders).
     var noEffects = false
+    /// --fixed-step HZ: headless frames advance the clock by 1/HZ (0 = real time).
+    var fixedStepHz = 0.0
+    /// --fast-until T: with --fixed-step, frames before run time T advance 0.1 s each.
+    var fastUntil = 0.0
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
     var camera: String?
     var cameraAt = 0.0
@@ -85,6 +93,8 @@ struct LaunchOptions {
             case "--no-audio": o.noAudio = true
             case "--no-pebbles": o.noPebbles = true
             case "--no-effects": o.noEffects = true
+            case "--fixed-step": i += 1; o.fixedStepHz = Double(args[safe: i] ?? "") ?? 0
+            case "--fast-until": i += 1; o.fastUntil = Double(args[safe: i] ?? "") ?? 0
             case "--camera":
                 i += 1
                 let parts = (args[safe: i] ?? "").split(separator: "@")

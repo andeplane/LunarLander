@@ -698,6 +698,9 @@ final class GameController: NSObject, MTKViewDelegate {
     private var headlessTimer: Timer?
     private var pendingSnapshots: [Double] = []
     private var headlessActivity: NSObjectProtocol?
+    /// --fixed-step: the run's own clock, advanced a fixed amount per frame (nil = real time).
+    private var steppedClock: Double?
+    private func clockNow() -> Double { steppedClock ?? CACurrentMediaTime() }
 
     func startHeadless() {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: options.offscreenWidth,
@@ -707,6 +710,10 @@ final class GameController: NSObject, MTKViewDelegate {
         offscreenTarget = renderer.device.makeTexture(descriptor: d)
         viewAspect = Double(options.offscreenWidth) / Double(max(options.offscreenHeight, 1))
         pendingSnapshots = options.snapshotTimes.sorted()
+        if options.fixedStepHz > 0 {
+            steppedClock = startTime
+            lastTime = startTime
+        }
         // Without a visible window macOS App Naps the process and throttles the timer to a few Hz.
         headlessActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
                                                                  reason: "Headless render")
@@ -719,7 +726,10 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func headlessFrame() {
         guard let target = offscreenTarget else { return }
-        let time = CACurrentMediaTime() - startTime
+        if let clock = steppedClock {
+            steppedClock = clock + (clock - startTime < options.fastUntil ? 0.1 : 1 / options.fixedStepHz)
+        }
+        let time = clockNow() - startTime
         tick { scene, ground in
             renderer.render(scene: scene, target: target, groundHeight: ground)?.waitUntilCompleted()
         }
@@ -760,7 +770,7 @@ final class GameController: NSObject, MTKViewDelegate {
 
     /// Advances the game one display frame and hands the scene to `render`.
     private func tick(_ render: (SceneState, Double) -> Void) {
-        let now = CACurrentMediaTime()
+        let now = clockNow()
         let dt = min(now - lastTime, 0.1)
         lastTime = now
         let time = now - startTime
