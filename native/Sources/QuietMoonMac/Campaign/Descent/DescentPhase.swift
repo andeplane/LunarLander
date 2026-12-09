@@ -29,6 +29,10 @@ final class DescentPhase: CampaignPhaseHost {
     private var pitchedOver = false
     private var sawMirror = false
     private var lidarFailed = false
+    /// Sim time of the hook release: the mission clock runs from it.
+    private var releaseElapsed: Double?
+    /// Orbit-mode settings the campaign overrides, restored when it ends.
+    private var savedOrbitSkip: (skipTo: Double, timeScale: Double)?
 
     // Hand landing
     private var handoffPropellant = 0.0
@@ -37,6 +41,10 @@ final class DescentPhase: CampaignPhaseHost {
     private var calledDust = false
     private var warnedClimb = false
     private var touchdownHandled = false
+    private var landedSafely = false
+
+    // On the Porch: where the Plover stands (drawn and walked around)
+    private var parkedAt: SIMD2<Double>?
 
     // On foot
     private var walkLines = 0
@@ -62,7 +70,9 @@ final class DescentPhase: CampaignPhaseHost {
             ]
             card.button = "BEGIN THE DESCENT"
         case .handLanding?:
-            card.slug = "L+0:00 · 300 m · Tanks \(ClimbGauge.text(DescentPlan.tanksAtHandoff))"
+            // A retry flies with what the descent left (see beginHandLanding)
+            let tanks = state.tanks < 120 ? state.tanks : DescentPlan.tanksAtHandoff
+            card.slug = "L−0:03 · 300 m · Tanks \(ClimbGauge.text(tanks))"
             card.paragraphs = ["The landing lidar has failed over the mirror. Take the stick and land by hand."]
             card.button = "TAKE THE STICK"
         case .porch?:
@@ -118,7 +128,8 @@ final class DescentPhase: CampaignPhaseHost {
             pressed.subtract([Key.returnKey, Key.f, Key.x, Key.up, Key.down])
             return false
         case .landing:
-            if pressed.contains(Key.r) { game.campaign.restartFromCheckpoint(game: game); return true }
+            // After a good touchdown R must not throw the landing away (the Porch checkpoint is already saved)
+            if pressed.contains(Key.r), !landedSafely { game.campaign.restartFromCheckpoint(game: game); return true }
             // The lander game's Return and R would start a mission
             pressed.subtract([Key.returnKey, Key.r])
             if game.game.phase != .flying { pressed.remove(Key.space) }
@@ -161,21 +172,35 @@ final class DescentPhase: CampaignPhaseHost {
         game.stopOnFoot()
         game.orbit?.autoplay = game.options.autoplay && game.options.orbit
         game.orbit?.setWarp(1)
+        if let saved = savedOrbitSkip {
+            game.orbit?.skipTo = saved.skipTo
+            game.orbit?.timeScale = saved.timeScale
+            savedOrbitSkip = nil
+        }
         stage = .done
     }
 
     // MARK: Orbit: undock, braking burn, pitch-over, lidar failure
 
     private func beginOrbit(game: GameController, director: CampaignDirector) {
+        // Without the orbital data (no geology atlas) the story starts at the hand landing
+        guard let orbit = game.orbit else {
+            beginHandLanding(game: game, director: director, propellant: nil)
+            return
+        }
         stage = .orbit
-        guard let orbit = game.orbit else { return }
         orbit.autoplay = false
+        if savedOrbitSkip == nil { savedOrbitSkip = (orbit.skipTo, orbit.timeScale) }
         orbit.skipTo = 0
         orbit.timeScale = 1
         game.exploring = false
         game.driving = false
-        _ = game.startOrbit()
+        guard game.startOrbit() else {
+            beginHandLanding(game: game, director: director, propellant: nil)
+            return
+        }
         game.syncMode()
+        releaseElapsed = nil
         director.clockRate = 0
         director.setClock(hours: -0.2)
         director.update { $0.ploverPropellantKg = PloverSpec.fullPropellantKg; $0.ploverDryKg = PloverSpec.dryKg }
@@ -190,6 +215,7 @@ final class DescentPhase: CampaignPhaseHost {
     private func releaseHooks() {
         guard let director, !hooksReleased else { return }
         hooksReleased = true
+        releaseElapsed = game?.orbit?.state.elapsed
         director.clearCaptions()
         director.say(.kaia, "Go.")
         director.say(.narration, "A knock came through the frame. Heron backed away at a few centimetres a second.")
@@ -205,14 +231,15 @@ final class DescentPhase: CampaignPhaseHost {
     private func updateOrbit(game: GameController, director: CampaignDirector, dt: Double) {
         guard let orbit = game.orbit else { return }
         let s = orbit.state
-        // Mission clock: touchdown is about 520 s after the burn starts
-        director.setClock(hours: -0.2 + s.elapsed / 3600)
+        // Mission clock, from the hook release (touchdown, L+0:00, is stamped when she lands)
+        if let start = releaseElapsed { director.setClock(hours: -0.2 + (s.elapsed - start) / 3600) }
         director.update { $0.ploverPropellantKg = DescentPlan.ploverPropellant(orbitFuelKg: s.fuel) }
         director.showTanks()
         let clearance = orbit.flight.groundClearance(s.position)
         if !hooksReleased {
             game.campaign.prompt = "Return  release the hooks"
-            if unattended, director.state.log.count >= 2 { releaseHooks() }
+            // Unattended: release once Teo's opening lines have been shown
+            if unattended, !director.speaking { releaseHooks() }
             return
         }
         undockClock += dt
@@ -289,12 +316,14 @@ final class DescentPhase: CampaignPhaseHost {
     private func beginHandLanding(game: GameController, director: CampaignDirector, propellant: Double?) {
         guard let site else { return }
         stage = .landing
+        landedSafely = false
         game.orbiting = false
         game.orbit?.autoplay = false
         game.exploring = false
         game.driving = false
         director.clockRate = 1.0 / 3600
-        director.setClock(hours: -0.05)
+        // Coming down from orbit the clock runs on; a retry or a jump starts three minutes out
+        if propellant == nil { director.setClock(hours: -0.05) }
         // A retry starts with what the descent left at 300 m (saved at the checkpoint); a jump straight
         // to this checkpoint, with tanks still full from orbit, starts with the planned amount
         let saved = director.state.ploverPropellantKg
@@ -373,10 +402,15 @@ final class DescentPhase: CampaignPhaseHost {
         }
         let reading = Int(tanks.rounded(.down))
         let distance = simd_length(SIMD2(site.mirror.x - body.position.x, site.mirror.z - body.position.z))
+        landedSafely = true
+        // L is the landing: the mission clock reads L+0:00 at touchdown
+        director.setClock(hours: 0)
         director.update { s in
             s.places["lander"] = CampaignPlace(x: body.position.x, z: body.position.z)
             s.set("landed")
         }
+        // Save the landing at once, so quitting during the radio exchange or the cards keeps it
+        director.checkpoint(DescentPlan.Checkpoint.porch.rawValue)
         director.objectives.complete("land", activateNext: false)
         director.showTanks()
         director.clearCaptions()
@@ -419,10 +453,12 @@ final class DescentPhase: CampaignPhaseHost {
                            sampler: game.sampler)
         // The Plover parked where it came down (or on the landing ground when resuming without a place)
         let place = director.state.places["lander"] ?? CampaignPlace(x: site.landing.x, z: site.landing.z)
+        parkedAt = SIMD2(place.x, place.z)
         let ground = game.sampler.height(place.x, place.z)
         let landerPosition = SIMD3(place.x, ground + LanderConfig.gearHeight + 0.15, place.z)
+        // Same mapping as the flight that landed it (planned handoff when resuming a save)
         let fuel = DescentPlan.landerFuel(ploverPropellantKg: director.state.ploverPropellantKg,
-                                          atHandoffKg: DescentPlan.plannedHandoffKg)
+                                          atHandoffKg: handoffPropellant > 0 ? handoffPropellant : DescentPlan.plannedHandoffKg)
         game.game.startFlight(pad: site.landing, padRadius: 10, position: landerPosition, velocity: .zero,
                               yaw: atan2(site.mirror.x - place.x, site.mirror.z - place.z) + .pi,
                               fuelKg: fuel, capacityKg: DescentPlan.landingTankKg, landed: true)
@@ -493,7 +529,7 @@ final class DescentPhase: CampaignPhaseHost {
                 game.onFoot?.pitch = atan2(d.y, simd_length(SIMD2(d.x, d.z)))
             }
         }
-        let parked = director.state.places["lander"].map { SIMD2($0.x, $0.z) }
+        let parked = parkedAt
         let blocked: (Double, Double) -> Bool = { [mirror] x, z in
             // The frame, the cairn, and the Plover's legs and hull
             if let parked, simd_length(SIMD2(x, z) - parked) < 3.0 { return true }

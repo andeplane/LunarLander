@@ -95,7 +95,7 @@ public struct PorchSite: Sendable {
     public var landing: PadSite
     /// Foot of the mirror frame (its centre, on the ground).
     public var mirror: SIMD3<Double>
-    /// The cairn, 3 m north of the frame.
+    /// The cairn, about 3 m north of the frame and a little behind it.
     public var cairn: SIMD3<Double>
     /// The bootprints: where they start (in front of the mirror) and their heading on the ground.
     public var trailStart: SIMD3<Double>
@@ -149,7 +149,7 @@ public struct PorchSite: Sendable {
                          spawn: spawn, spawnVelocity: SIMD3(-14, -12, 0))
     }
 
-    /// The bootprints: one line walking west, left and right feet 0.8 m apart, slowly curving.
+    /// The bootprints: one line walking west, a 0.8 m stride with the feet 0.26 m apart, slowly curving.
     /// `count` prints from the start; each has a position on the ground and a heading.
     public func bootprints(count: Int, sampler: TerrainHeightSampler) -> [(position: SIMD3<Double>, yaw: Double, left: Bool)] {
         var out: [(position: SIMD3<Double>, yaw: Double, left: Bool)] = []
