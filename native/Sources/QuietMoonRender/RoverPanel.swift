@@ -140,7 +140,11 @@ public enum RoverPanelArt {
 
 /// The panel's texture, repainted when the reading changes.
 final class RoverPanelTexture {
-    let texture: MTLTexture
+    /// Three textures in turn: a repaint never writes the one a frame still in flight may be
+    /// sampling (repaints come at most ten times a second, frames in flight are at most three).
+    private let textures: [MTLTexture]
+    private var current = 0
+    var texture: MTLTexture { textures[current] }
     private let face: CGImage
     private let canvas: PanelCanvas
     private var shown: RoverPanelReading?
@@ -152,10 +156,11 @@ final class RoverPanelTexture {
         guard let face = RoverPanelArt.faceplate(), let canvas = PanelCanvas(width: width, height: height) else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: true)
         d.usage = [.shaderRead]
-        guard let texture = device.makeTexture(descriptor: d) else { return nil }
-        texture.label = "rover panel"
+        let textures = (0..<3).compactMap { _ in device.makeTexture(descriptor: d) }
+        guard textures.count == 3 else { return nil }
+        for (i, t) in textures.enumerated() { t.label = "rover panel \(i)" }
         canvas.useCanvasCoordinates()
-        self.texture = texture
+        self.textures = textures
         self.face = face
         self.canvas = canvas
         show(.zero)
@@ -165,6 +170,7 @@ final class RoverPanelTexture {
         if reading == shown { return }
         shown = reading
         repaints += 1
+        current = (current + 1) % textures.count
         RoverPanelArt.paint(reading, face: face, on: canvas)
         upload(canvas.context, level: 0)
         // Mip chain on the CPU (ten small levels, at most ten times a second)

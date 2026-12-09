@@ -56,6 +56,8 @@ final class RoverModel {
     let arm: [RoverPart]
     /// Live texture of the instrument panel quad (RoverPanel.swift); nil if the bake has no panel.
     let panel: RoverPanelTexture?
+    /// Index of the panel quad in `body`; its map follows the panel's current texture.
+    private let panelPart: Int?
 
     private struct File: Decodable {
         struct Mesh: Decodable { let material: Int; let matrix: [Float]; let positions, normals, uvs, indices: String }
@@ -133,8 +135,10 @@ final class RoverModel {
             bodyParts[index] = RoverPart(mesh: baked.mesh, uvs: baked.uvs, color: baked.color, map: live.texture,
                                          alphaMap: baked.alphaMap, material: baked.material)
             panel = live
+            panelPart = index
         } else {
             panel = nil
+            panelPart = nil
         }
         body = bodyParts
         crew = parts(file.crew)
@@ -149,6 +153,11 @@ final class RoverModel {
         // Repaints only when the reading has changed
         panel?.show(pose.panel)
         var out: [(RoverPart, simd_float4x4)] = body.map { ($0, matrix_identity_float4x4) }
+        // The panel paints into a new texture each time (RoverPanelTexture): draw the latest one
+        if let panel, let i = panelPart {
+            let p = body[i]
+            out[i].0 = RoverPart(mesh: p.mesh, uvs: p.uvs, color: p.color, map: panel.texture, alphaMap: p.alphaMap, material: p.material)
+        }
         if includeCrew { out += crew.map { ($0, matrix_identity_float4x4) } }
         for i in 0..<4 {
             let w = RoverConfig.wheels[i].float3
