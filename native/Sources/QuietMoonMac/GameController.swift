@@ -915,12 +915,18 @@ final class GameController: NSObject, MTKViewDelegate {
                          renderer.terrain.chunks.count, renderer.terrain.pendingCount, game.phase.rawValue,
                          game.body.altitudeAGL, game.body.velocity.y, wallMs, gpuMs))
             if options.benchEffects, !benchEffects.isEmpty, !benchPlain.isEmpty {
-                // Medians: other programs' GPU work lands on single frames and would skew a mean
+                // Each frame with the effects is compared with the plain frame right after it, and
+                // the medians taken: other programs' GPU work comes and goes within a second and
+                // lands on single frames, which would swamp a difference of means
                 let median: ([Double]) -> Double = { $0.sorted()[$0.count / 2] * 1000 }
-                print(String(format: "BENCH gpu_fx_ms=%.2f gpu_plain_ms=%.2f frames=%d",
-                             median(benchEffects), median(benchPlain), benchEffects.count + benchPlain.count))
-                benchEffects.removeAll(keepingCapacity: true)
-                benchPlain.removeAll(keepingCapacity: true)
+                let extra = zip(benchEffects, benchPlain).map { $0 - $1 }
+                // As a share of the plain frame: a busy GPU stretches both frames of a pair alike
+                let share = zip(benchEffects, benchPlain).map { $0 / max($1, 1e-6) - 1 }
+                print(String(format: "BENCH gpu_plain_ms=%.2f gpu_plain_min_ms=%.2f effects_extra_ms=%.2f effects_extra_pct=%.1f pairs=%d",
+                             median(benchPlain), (benchPlain.min() ?? 0) * 1000, median(extra),
+                             median(share) / 10, extra.count))
+                benchEffects.removeFirst(extra.count)
+                benchPlain.removeFirst(extra.count)
             }
             if let s = game.score {
                 print("SCORE grade=\(s.grade.rawValue) total=\(Int(s.total)) stars=\(s.stars) crash=\(game.crashReason ?? "-")")

@@ -18,7 +18,7 @@
 //                       and --camera cab[@T] switches to the driver's seat
 //   --no-effects        no dust, tyre tracks or exhaust plume (for before/after renders)
 //   --bench-effects     headless: draw the effects on every other frame only and log the GPU
-//                       time of frames with and without them (gpu_fx_ms, gpu_plain_ms)
+//                       time of the plain frames and what the effects add (BENCH lines)
 //   --fixed-step HZ     with --offscreen: every frame advances the clock by 1/HZ however long it took
 //                       to render, so snapshot times mean the same on a busy machine
 //   --fast-until T      with --fixed-step: frames before run time T advance 0.1 s each (skips ahead
@@ -49,7 +49,7 @@ struct LaunchOptions {
     /// --no-effects: no dust, tyre tracks or exhaust plume (for before/after renders).
     var noEffects = false
     /// --bench-effects: headless runs leave the effects out of every other frame and log the GPU
-    /// time of both kinds of frame (gpu_fx_ms, gpu_plain_ms), so the two share the same machine load.
+    /// time of the plain frames and what the effects add, so the two share the same machine load.
     var benchEffects = false
     /// --fixed-step HZ: headless frames advance the clock by 1/HZ (0 = real time).
     var fixedStepHz = 0.0
