@@ -900,7 +900,7 @@ final class GameController: NSObject, MTKViewDelegate {
             gpuFrames = 0
         }
         let terrain = renderer.terrain
-        if terrain.pendingCount > 0 || terrain.farPending || terrain.far == nil || renderer.surface.pendingLevels > 0 {
+        if terrain.pendingCount > 0 || terrain.farPending || renderer.surface.pendingLevels > 0 {
             lastUnsettled = time
         }
         // --settle: a snapshot also waits until a second has passed since the previous one and nothing
