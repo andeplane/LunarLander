@@ -193,9 +193,10 @@ private struct IntroPanel: View {
         }
     }
 
-    /// Without a controller, on a device that tracks hands, the tips teach the hand gestures.
+    /// Without a controller, on a device that tracks hands, the tips teach the hand gestures
+    /// (also on a `-fake-hands` run: the simulator can report the Mac's controller as connected).
     private var handsFirst: Bool {
-        model.controllerName == nil && model.settings.handControls && MoonHands.isSupported
+        (model.controllerName == nil || MoonHands.scripted) && model.settings.handControls && MoonHands.isSupported
     }
 
     private var tips: [String] {

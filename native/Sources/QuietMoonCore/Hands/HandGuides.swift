@@ -42,11 +42,13 @@ public struct HandGuideShape: Sendable {
 }
 
 public enum HandGuideColor {
-    public static let dim: SIMD3<Float> = [0.07, 0.19, 0.24]
-    public static let line: SIMD3<Float> = [0.22, 0.62, 0.78]
-    public static let bright: SIMD3<Float> = [0.72, 0.86, 0.95]
+    // Scene-linear, before the renderer's exposure (about 2x) and tone curve: kept low so the
+    // guides read as coloured lines, not as white blobs with bloom.
+    public static let dim: SIMD3<Float> = [0.020, 0.055, 0.070]
+    public static let line: SIMD3<Float> = [0.065, 0.20, 0.26]
+    public static let bright: SIMD3<Float> = [0.30, 0.37, 0.42]
     /// Throttle, boost and full deflection.
-    public static let hot: SIMD3<Float> = [0.95, 0.55, 0.16]
+    public static let hot: SIMD3<Float> = [0.46, 0.17, 0.03]
 }
 
 public extension HandControls {

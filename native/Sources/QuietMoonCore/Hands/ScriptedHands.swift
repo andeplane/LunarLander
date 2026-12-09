@@ -9,9 +9,10 @@ import simd
 public struct ScriptedHands: Sendable {
     public static let openPinch = 0.07
     public static let closedPinch = 0.006
-    /// Where the hands rest, from the head.
-    public static let rightRest = SIMD3<Double>(0.2, -0.32, -0.42)
-    public static let leftRest = SIMD3<Double>(-0.2, -0.32, -0.42)
+    /// Where the hands rest, from the head: held up a little, so the guides are inside the
+    /// simulator's field of view (about 29 degrees below straight ahead).
+    public static let rightRest = SIMD3<Double>(0.2, -0.24, -0.46)
+    public static let leftRest = SIMD3<Double>(-0.2, -0.24, -0.46)
 
     private var time = 0.0
     private var flyingFor = 0.0
