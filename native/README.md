@@ -30,6 +30,30 @@ Controls: W/S/A/D tilt (release to auto-level), Q/E or ←/→ yaw, ↑/↓ thro
 (cockpit, belly, chase; drag and scroll in chase), R restart, Return to launch
 or continue.
 
+## Orbital descent
+
+The port of the web game's `orbit.html`: start in an 18 km parking orbit,
+brake, and fly the lunar module down to the surface. Choose it on the mode
+menu (key 3) or start it directly:
+
+```bash
+swift run -c release QuietMoonMac --orbit              # fly it yourself
+swift run -c release QuietMoonMac --orbit --autoplay   # the guided descent flies it down
+```
+
+Controls (the same keys as the web): W/S pitch, A/D yaw, Q/E roll, T attitude
+hold (on by default: release a key and the RCS stops the turn), Z brake spin,
+↑/↓ throttle in 5 % steps, F full thrust, X cut, 1 to 9 time warp (1× to 256×,
+limited near terrain), M or C flight camera or orbit map, drag to orbit the
+camera and scroll to zoom, H hide the instruments, ? controls, R restart from
+orbit, Esc pause.
+
+Unattended checks (no window, no sound): add `--offscreen WxH --snapshot T1,T2
+--quit-after S`. Snapshots in this mode include the instruments. `--warp N`
+requests a time warp, `--camera map@T` opens the orbit map at run time T
+(`map-lm@T` also zooms in on the module), and the log prints an `ORBIT t=…
+alt=… status=…` line every two seconds.
+
 ## Keeping the two engines in step
 
 The TypeScript in `src/` stays the reference. After changing terrain, crater,

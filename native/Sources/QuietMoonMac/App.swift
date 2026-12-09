@@ -16,6 +16,10 @@
 //                       rover, none) from run time T, to check the menu backdrop
 //   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
 //                       and --camera cab[@T] switches to the driver's seat
+//   --orbit             start in Orbital descent (18 km parking orbit); with --autoplay the guided
+//                       descent flies it down, --camera map[@T] opens the orbit map (map-lm also
+//                       zooms in on the module), and offscreen snapshots include the instruments
+//   --warp N            with --orbit: requested time warp (1-256; terrain clearance limits it)
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -45,6 +49,9 @@ struct LaunchOptions {
     var poses: [CameraPose] = []
     var explore = false
     var drive = false
+    /// --orbit: start in Orbital descent; --warp N requests a time warp there.
+    var orbit = false
+    var warp = 1.0
     /// --menu [MODE@T,...]: stay on the mode menu, hovering these modes from time T (headless checks).
     var menuScript: [(String, Double)]?
 
@@ -56,6 +63,8 @@ struct LaunchOptions {
             case "--autoplay": o.autoplay = true
             case "--explore": o.explore = true
             case "--drive": o.drive = true
+            case "--orbit": o.orbit = true
+            case "--warp": i += 1; o.warp = Double(args[safe: i] ?? "") ?? 1
             case "--menu":
                 o.menuScript = []
                 if let next = args[safe: i + 1], !next.hasPrefix("--") {
@@ -161,6 +170,7 @@ struct QuietMoonApp: App {
                             .allowsHitTesting(false)
                         HelpOverlay(model: controller.front)
                             .allowsHitTesting(false)
+                        OrbitHUDView(model: controller.orbitHUD, front: controller.front)
                         FrontEndView(model: controller.front)
                     }
                 } else {
@@ -279,6 +289,11 @@ final class GameMTKView: MTKView {
         let k = CGFloat(settings.mouseSensitivity)
         let p = NSPoint(x: last.x + (raw.x - last.x) * k, y: last.y + (raw.y - last.y) * k * (settings.invertY ? -1 : 1))
         defer { lastDrag = raw }
+        if controller.orbiting {
+            // Web pointer deltas: y grows downwards
+            controller.orbit?.drag(dx: Double(p.x - last.x), dy: -Double(p.y - last.y))
+            return
+        }
         if controller.exploring {
             controller.exploreYaw -= Double(p.x - last.x) * 0.004
             controller.explorePitch = min(max(controller.explorePitch + Double(p.y - last.y) * 0.004, -1.55), 1.55)
@@ -295,6 +310,12 @@ final class GameMTKView: MTKView {
     }
     override func scrollWheel(with event: NSEvent) {
         guard let controller, !controller.front.blocksGame else { return }
+        if controller.orbiting {
+            // Web wheel deltaY: scrolling up is negative and zooms in; a notched wheel reports lines
+            let delta = Double(event.scrollingDeltaY)
+            controller.orbit?.scroll(pixels: event.hasPreciseScrollingDeltas ? -delta : -delta * 16)
+            return
+        }
         if controller.exploring {
             controller.exploreSpeed = min(max(controller.exploreSpeed * (1 + Double(event.scrollingDeltaY) * 0.02), 1), 2000)
             return
