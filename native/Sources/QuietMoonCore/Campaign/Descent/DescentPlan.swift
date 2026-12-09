@@ -19,7 +19,7 @@ public enum DescentPlan {
     /// (The book has 109; a few points less keeps even a perfect hand landing short of 100.)
     public static let tanksAtHandoff = 106.0
     /// Orbital-descent LM fuel (kg) the guided descent has left at 300 m (measured on the Mac).
-    public static let orbitFuelAtHandoff = 1_500.0
+    public static let orbitFuelAtHandoff = 1_730.0
     /// The hand landing's tank: the lander game's propellant for the last 300 m, and the CLIMB
     /// reading it is worth when it runs dry.
     public static let landingTankKg = LanderConfig.fuelMass

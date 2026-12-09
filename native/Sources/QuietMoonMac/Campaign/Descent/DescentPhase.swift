@@ -216,10 +216,12 @@ final class DescentPhase: CampaignPhaseHost {
             return
         }
         undockClock += dt
+        // A backlog of story lines holds time warp at 4x so they are read before the ground comes up
+        if orbit.autoplay, director.captionsQueued > 1, orbit.warp > 4 { orbit.setWarp(4) }
         // The flight computer takes over once the call-outs are done (warp can hurry it)
         if !orbit.autoplay, undockClock > 12 || orbit.warp > 1 || !director.speaking {
             orbit.autoplay = true
-            if unattended { orbit.setWarp(16) }
+            if unattended { orbit.setWarp(8) }
         }
         if !brakingStarted, s.throttle > 0.05 {
             brakingStarted = true
@@ -371,7 +373,6 @@ final class DescentPhase: CampaignPhaseHost {
         director.update { s in
             s.places["lander"] = CampaignPlace(x: body.position.x, z: body.position.z)
             s.set("landed")
-            s.counts["touchdownSeconds"] = Int(director.state.clockHours * 3600 + 0.05 * 3600)
         }
         director.objectives.complete("land", activateNext: false)
         director.showTanks()
