@@ -261,6 +261,49 @@ final class LanderHandTests: XCTestCase {
         XCTAssertNil(command.throttle)
     }
 
+    func testATapsWobbleLeavesTheLeverAlone() {
+        let hands = HandControls()
+        var commands = fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 0.05, throttle: 0.4)
+        // A short pinch that drifts 2 cm up: a tap (hover hold), not a throttle change
+        commands += fly(hands, left: pinched(leftRest), right: openHand(rightRest), seconds: 0.05, throttle: 0.4)
+        commands += fly(hands, left: pinched(leftRest + SIMD3(0, 0.02, 0)), right: openHand(rightRest), seconds: 0.1, throttle: 0.4)
+        commands += fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 1, throttle: 0.4)
+        XCTAssertTrue(commands.allSatisfy { $0.throttle == nil })
+        XCTAssertEqual(commands.filter(\.hoverToggle).count, 1)
+        // The same drift held on is the lever, from the moment it can no longer be a tap
+        fly(hands, left: pinched(leftRest), right: openHand(rightRest), seconds: 0.05, throttle: 0.4)
+        let held = fly(hands, left: pinched(leftRest + SIMD3(0, 0.02, 0)), right: openHand(rightRest), seconds: 1, throttle: 0.4)
+        XCTAssertNil(held[5].throttle)
+        XCTAssertEqual(held.last?.throttle ?? -1, 0.4 + 0.01 / 0.25, accuracy: 1e-3)
+    }
+
+    func testASlowPinchStillBeginsTheDescentButIsNoTapInFlight() {
+        let hands = HandControls()
+        var commands = fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 0.2, flying: false)
+        commands += fly(hands, left: openHand(leftRest), right: pinched(rightRest), seconds: 0.7, flying: false)
+        commands += fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 1, flying: false)
+        XCTAssertEqual(commands.filter(\.confirm).count, 1)
+        // In flight the same slow pinch of the lever hand is a grab, not a hover-hold tap
+        commands = fly(hands, left: pinched(leftRest), right: openHand(rightRest), seconds: 0.7)
+        commands += fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 1)
+        XCTAssertEqual(commands.filter(\.hoverToggle).count, 0)
+    }
+
+    func testAPinchHeldThroughTheTouchdownDoesNotConfirm() {
+        let hands = HandControls()
+        fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 0.05)
+        // Taken just before the touchdown, let go just after
+        fly(hands, left: pinched(leftRest), right: pinched(rightRest), seconds: 0.1)
+        var commands = fly(hands, left: pinched(leftRest), right: pinched(rightRest), seconds: 0.1, flying: false)
+        XCTAssertNil(hands.mainGrab)
+        commands += fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 1, flying: false)
+        XCTAssertEqual(commands.filter(\.confirm).count, 0)
+        // A fresh pinch then moves on
+        commands = fly(hands, left: openHand(leftRest), right: pinched(rightRest), seconds: 0.1, flying: false)
+        commands += fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 1, flying: false)
+        XCTAssertEqual(commands.filter(\.confirm).count, 1)
+    }
+
     func testTheLeverStopsAtItsEndsAndComesBackAtOnce() {
         let hands = HandControls()
         fly(hands, left: openHand(leftRest), right: openHand(rightRest), seconds: 0.05, throttle: 0.3)

@@ -67,6 +67,8 @@ public struct HandControlConfig: Sendable {
     /// A pinch this short that hardly moved is a tap.
     public var tapMaxDuration = 0.3
     public var tapMaxTravel = 0.03
+    /// While the lander waits for a pinch (briefing, after touchdown) nothing else uses one, so a slow pinch counts too.
+    public var confirmMaxDuration = 1.0
     /// Two taps of one hand this close together (release to release) are a double tap.
     public var doubleTapWindow = 0.5
     /// A hand that drops out of tracking keeps its grab this long.
@@ -136,6 +138,12 @@ struct PinchTracker {
 
     mutating func reset() {
         self = PinchTracker()
+    }
+
+    /// True while the held pinch could still end as a tap: short so far and hardly moved.
+    func mayBecomeTap(config: HandControlConfig) -> Bool {
+        guard let grab else { return false }
+        return grab.duration <= config.tapMaxDuration && maxTravel <= config.tapMaxTravel
     }
 
     /// Feeds one frame. Returns true when a tap finished this frame.
@@ -220,6 +228,8 @@ public final class HandControls {
     private var leverMoved = false
     /// The lever value the last lander command stood at (for the guide).
     private var leverNow = 0.0
+    /// Whether the last lander frame was in flight: pinches do not carry over a touchdown.
+    private var wasFlying = false
 
     // Rover
     private enum Drive {
@@ -246,6 +256,7 @@ public final class HandControls {
         pendingTap = nil
         leverAtGrab = nil
         leverMoved = false
+        wasFlying = false
         drive = .none
     }
 
@@ -255,7 +266,9 @@ public final class HandControls {
         var main = false, off = false, twice = false
     }
 
-    private func step(_ frame: HandsFrame, dt: Double) -> Taps {
+    private func step(_ frame: HandsFrame, dt: Double, slowTaps: Bool = false) -> Taps {
+        var config = config
+        if slowTaps { config.tapMaxDuration = max(config.tapMaxDuration, config.confirmMaxDuration) }
         let leftTapped = leftTracker.update(frame.left, dt: dt, config: config)
         let rightTapped = rightTracker.update(frame.right, dt: dt, config: config)
         var singles: [Side] = []
@@ -294,7 +307,14 @@ public final class HandControls {
     /// `throttle` is where the lever (or the hover hold) stands now, so a grab picks it up without a jump.
     public func lander(_ frame: HandsFrame, dt: Double, flying: Bool, throttle: Double,
                        steering: HandSteering = .tilt) -> LanderHandCommand {
-        let taps = step(frame, dt: dt)
+        if wasFlying && !flying {
+            // A pinch held through the touchdown must not read as "next mission" when it lets go
+            leftTracker.reset()
+            rightTracker.reset()
+            pendingTap = nil
+        }
+        wasFlying = flying
+        let taps = step(frame, dt: dt, slowTaps: !flying)
         var command = LanderHandCommand()
         command.pause = taps.twice
         guard flying else {
@@ -320,7 +340,10 @@ public final class HandControls {
         if let grab = offGrab {
             var base = leverAtGrab ?? min(max(throttle, 0), 1)
             let rise = grab.travel.y
-            if abs(rise) > config.throttleDeadTravel { leverMoved = true }
+            // While the pinch could still end as a tap (hover hold) the lever stays put, so a tap's wobble
+            // cannot nudge the throttle and switch the hover hold off just before the tap switches it
+            let tapping = (swapHands ? rightTracker : leftTracker).mayBecomeTap(config: config)
+            if abs(rise) > config.throttleDeadTravel && !tapping { leverMoved = true }
             let live = abs(rise) > config.throttleDeadTravel
                 ? (rise - (rise < 0 ? -1 : 1) * config.throttleDeadTravel) / config.throttleTravel : 0
             var lever = base + live
