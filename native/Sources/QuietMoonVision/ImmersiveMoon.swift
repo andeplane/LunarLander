@@ -515,12 +515,13 @@ final class VisionMoonEngine {
     }
 
     private func log(now: Double, scene: SceneState, ground: Double, tracked: Bool) {
-        guard session.autoplay, now - lastLogTime > 2 else { return }
+        guard session.autoplay || MoonHands.scripted, now - lastLogTime > 2 else { return }
         lastLogTime = now
         let c = scene.camera.position
-        NSLog("QuietMoon t=%.1f mode=%@ held=%d phase=%@ camera=(%.1f, %.1f, %.1f) agl=%.1f chunks=%d pending=%d anchor=%@",
+        NSLog("QuietMoon t=%.1f mode=%@ held=%d phase=%@ camera=(%.1f, %.1f, %.1f) agl=%.1f chunks=%d pending=%d anchor=%@ hands=%d guides=%d lever=%.2f rover=%.1fm",
               now - startTime, mode.rawValue, held ? 1 : 0, "\(game.phase)", c.x, c.y, c.z, c.y - ground,
-              renderer.terrain.chunks.count, renderer.terrain.pendingCount, tracked ? "tracked" : "none")
+              renderer.terrain.chunks.count, renderer.terrain.pendingCount, tracked ? "tracked" : "none",
+              handsOn ? 1 : 0, scene.markers.count, game.body.engine.lever, rover?.distance ?? 0)
     }
 }
 
