@@ -104,7 +104,7 @@ public enum HomeClock {
         let windowText: String
         if t < window - 0.05 && !lowRoad {
             windowText = String(format: "Window in %.0f h", (window - t).rounded(.up))
-        } else if t < lowRoad - 0.05 {
+        } else if t < Self.lowRoad - 0.05 {
             windowText = "Low road at L+110 h"
         } else {
             windowText = "Window now"
