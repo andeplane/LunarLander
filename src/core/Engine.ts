@@ -419,6 +419,15 @@ export class Engine {
   /**
    * Turn eye adaptation (exposure and star field following the view) on or off.
    */
+  /**
+   * Adapt straight to the next view instead of easing from the last one
+   * (after a camera cut such as a mode switch).
+   */
+  resetViewAdaptation(): void {
+    this.viewAdaptation.reset();
+    this.requestRender();
+  }
+
   setViewAdaptationEnabled(enabled: boolean): void {
     if (this.viewAdaptation.enabled === enabled) return;
     this.viewAdaptation.enabled = enabled;

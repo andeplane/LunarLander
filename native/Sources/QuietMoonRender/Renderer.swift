@@ -398,9 +398,14 @@ public final class Renderer {
     /// Eases the eye adaptation towards what the head camera sees (src/rendering/viewAdaptation.ts).
     private func updateViewAdaptation(scene: SceneState, aspect: Double) {
         let sun = lighting.sunDirection
-        // A clock that jumps back (a restarted run) or far ahead (a stall) just holds the state
-        let elapsed = lastAdaptationTime.map { scene.time - $0 } ?? 0
-        let dt = elapsed > 0 && elapsed < 1 ? elapsed : 0
+        // A clock that jumps back (a restarted run, the next Vision preview) or far ahead (a stall),
+        // or the first surface frame after orbit, is a cut: adapt to this view at once
+        var dt = 0.0
+        if let last = lastAdaptationTime, scene.time >= last, scene.time - last < 1 {
+            dt = scene.time - last
+        } else {
+            viewAdaptation.reset()
+        }
         lastAdaptationTime = scene.time
         viewAdaptation.update(ViewAdaptation.View(forward: scene.camera.forward, fovY: scene.camera.fovYRadians, aspect: aspect,
                                                   sunDirection: sun, sunHorizonFade: smoothstepD(-0.1, 0.1, sun.y),
