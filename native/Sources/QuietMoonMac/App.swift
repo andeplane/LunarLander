@@ -131,6 +131,8 @@ struct LaunchOptions {
     var camera: String?
     var cameraAt = 0.0
     var poses: [CameraPose] = []
+    /// --prop-demo: story props beside the pad, seen from a fixed camera (PropDemo.swift).
+    var propDemo = false
     var explore = false
     var drive = false
     var driveAtRock: RockAim?
@@ -163,6 +165,7 @@ struct LaunchOptions {
             case "--autoplay": o.autoplay = true
             case "--explore": o.explore = true
             case "--drive": o.drive = true
+            case "--prop-demo": o.propDemo = true
             case "--drive-at-rock":
                 o.drive = true
                 let next = args[safe: i + 1].flatMap { $0.hasPrefix("--") ? nil : $0 }

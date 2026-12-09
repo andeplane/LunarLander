@@ -1165,6 +1165,11 @@ final class GameController: NSObject, MTKViewDelegate {
             scene.padCenter = nil
         }
 
+        if options.propDemo {
+            scene.props = PropDemo.props(pad: game.pad, sampler: sampler, time: time)
+            scene.camera = PropDemo.camera(pad: game.pad, sampler: sampler)
+            scene.drawCockpit = false
+        }
         scene.impactPoint = landerImpactPoint()
         photoFrame(&scene, dt: dt, time: time)
         updateLanderOverlay(camera: scene.camera, aspect: viewAspect)
