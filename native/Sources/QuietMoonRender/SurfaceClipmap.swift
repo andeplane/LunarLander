@@ -29,8 +29,9 @@ public final class SurfaceClipmap {
     public var enabled = true
     /// Scales the baked tone (dark patches, highland, old crater floors).
     public var toneStrength: Float = 1
-    /// How much brighter than mature soil the freshest ejecta is (0.95 = 1.95x).
-    public var ejectaBrightness: Float = 0.95
+    /// How much brighter than mature soil the freshest ejecta is (0.7 = 1.7x; young lunar ejecta
+    /// runs about 1.3-2x its surroundings, and more read as chalky white at the default sun).
+    public var ejectaBrightness: Float = 0.7
     /// Albedo lost on steep slopes.
     public var slopeDarkening: Float = 0.16
     /// The shader's hash craterlets bigger than this many texels fade where the map supplies real ones.
