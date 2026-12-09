@@ -102,6 +102,13 @@ struct PlayerSettings: Codable, Equatable {
     var invertY = false
     var cockpitLook = true
     var showTips = true
+    // Optional so settings saved before these existed still decode
+    var hdr: Bool?
+    var hdrBrightness: Double?
+    var metalFX: Bool?
+    var hdrOn: Bool { hdr ?? true }
+    var hdrBrightnessValue: Double { hdrBrightness ?? 1.4 }
+    var metalFXOn: Bool { metalFX ?? true }
 
     private static let key = "quietmoon.settings"
     static func load() -> PlayerSettings {
@@ -132,6 +139,8 @@ final class FrontEndModel: ObservableObject {
         didSet { if settings != oldValue { settings.save() } }
     }
     @Published var muted = false
+    /// The window's display can show levels above SDR white (set by GameController).
+    @Published var hdrAvailable = false
 
     var blocksGame: Bool { screen != .playing || intro }
 
@@ -429,8 +438,22 @@ struct SettingsView: View {
         row("Pebbles", "Raised stones and chips close to the camera.") { Toggle("", isOn: $model.settings.drawPebbles).labelsHidden() }
         row("Render scale", "Lower the 3D resolution for smoother play.") {
             Picker("", selection: $model.settings.renderScale) {
-                Text("50%").tag(0.5); Text("75%").tag(0.75); Text("100%").tag(1.0)
+                Text("50%").tag(0.5); Text("67%").tag(0.67); Text("75%").tag(0.75); Text("100%").tag(1.0)
             }.labelsHidden().frame(width: 110)
+        }
+        row("MetalFX upscaling", "Sharpens the picture when the render scale is below 100%.") {
+            Toggle("", isOn: Binding(get: { model.settings.metalFXOn }, set: { model.settings.metalFX = $0 })).labelsHidden()
+        }
+        row("HDR", model.hdrAvailable ? "Sunlit ground, the Earth and engine glow brighter than white on this display."
+                                      : "This display has no HDR range, so the picture stays in SDR.") {
+            Toggle("", isOn: Binding(get: { model.settings.hdrOn }, set: { model.settings.hdr = $0 })).labelsHidden()
+                .disabled(!model.hdrAvailable)
+        }
+        if model.hdrAvailable && model.settings.hdrOn {
+            row("HDR brightness", String(format: "%.1f× exposure for the HDR picture.", model.settings.hdrBrightnessValue)) {
+                Slider(value: Binding(get: { model.settings.hdrBrightnessValue }, set: { model.settings.hdrBrightness = $0 }),
+                       in: 1...2.5).frame(width: 140)
+            }
         }
         row("Sun height", String(format: "%.0f° above the horizon. Low sun gives long Apollo-style shadows.", model.settings.sunElevationDeg)) {
             Slider(value: $model.settings.sunElevationDeg, in: 5...75).frame(width: 140)

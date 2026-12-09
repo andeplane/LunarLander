@@ -24,12 +24,20 @@
 //                       before the first frame, then run at R times real time (default 1), so
 //                       screenshots of a moment late in the descent do not depend on the clock;
 //                       --camera flight:yaw,pitch[,range] or map:yaw,pitch[,range] poses the camera
+//   --hdr [PEAK]        with --offscreen: render the HDR (EDR) image for a display PEAK times
+//                       brighter than SDR white (default 4). Snapshots then also write an HDR
+//                       .heic next to the .png (the PNG clips at SDR white)
+//   --no-hdr            keep the window in SDR even on an HDR display
+//   --hdr-brightness B  HDR exposure boost (default 1.4, the settings slider)
+//   --render-scale S    render the 3D scene at S (0.25...1) of the output size, then upscale
+//   --upscaler U        metalfx (default) or bilinear, for --render-scale below 1
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
 
 import AppKit
 import MetalKit
+import QuietMoonRender
 import SwiftUI
 
 struct LaunchOptions {
@@ -59,6 +67,12 @@ struct LaunchOptions {
     /// --orbit-skip S[@R]: start the guided descent at mission time S, then run at R times real time.
     var orbitSkip = 0.0
     var orbitRate = 1.0
+    /// --hdr [PEAK]: headless HDR output for a display this many times brighter than SDR white.
+    var hdrPeak: Double?
+    var noHDR = false
+    var hdrBrightness: Double?
+    var renderScale: Double?
+    var upscaler: Renderer.Upscaler?
     /// --menu [MODE@T,...]: stay on the mode menu, hovering these modes from time T (headless checks).
     var menuScript: [(String, Double)]?
 
@@ -102,6 +116,13 @@ struct LaunchOptions {
             case "--no-rocks": o.noRocks = true
             case "--no-audio": o.noAudio = true
             case "--no-pebbles": o.noPebbles = true
+            case "--hdr":
+                o.hdrPeak = 4
+                if let next = args[safe: i + 1], let peak = Double(next) { o.hdrPeak = max(peak, 1); i += 1 }
+            case "--no-hdr": o.noHDR = true
+            case "--hdr-brightness": i += 1; o.hdrBrightness = Double(args[safe: i] ?? "")
+            case "--render-scale": i += 1; o.renderScale = Double(args[safe: i] ?? "")
+            case "--upscaler": i += 1; o.upscaler = Renderer.Upscaler(rawValue: (args[safe: i] ?? "").lowercased())
             case "--camera":
                 i += 1
                 let parts = (args[safe: i] ?? "").split(separator: "@")
@@ -361,11 +382,12 @@ struct MetalGameView: NSViewRepresentable {
         let view = GameMTKView(frame: .zero, device: controller.renderer.device)
         view.controller = controller
         view.delegate = controller
+        // GameController.configureOutput switches this to an EDR float format on HDR displays
         view.colorPixelFormat = .bgra8Unorm_srgb
         view.depthStencilPixelFormat = .invalid
         view.framebufferOnly = true
         view.preferredFramesPerSecond = 120
-        // GameController sizes the drawable itself (render scale setting)
+        // GameController sizes the drawable itself (it follows the window's backing size)
         view.autoResizeDrawable = false
         controller.focusGame = { [weak view] in view?.window?.makeFirstResponder(view) }
         controller.setMouseCapture = { [weak view] on in view?.setCapture(on) }

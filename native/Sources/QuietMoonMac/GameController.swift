@@ -9,6 +9,7 @@ import QuietMoonCore
 import QuietMoonRender
 import QuietMoonAssets
 import ImageIO
+import CoreImage
 import simd
 
 struct HUDData {
@@ -492,6 +493,9 @@ final class GameController: NSObject, MTKViewDelegate {
         let s = front.settings
         renderer.drawRocks = !options.noRocks && s.drawRocks
         renderer.drawPebbles = !options.noPebbles && s.drawPebbles
+        // Headless runs take the render scale from the command line only, so stills are repeatable
+        renderer.renderScale = Float(options.renderScale ?? (options.offscreen ? 1 : s.renderScale))
+        renderer.upscaler = options.upscaler ?? (s.metalFXOn ? .metalFX : .bilinear)
         if front.screen != .menu {
             renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
         }
@@ -709,17 +713,70 @@ final class GameController: NSObject, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         if options.offscreen { return }
-        // Render scale setting: size the drawable ourselves
+        // The drawable follows the window's backing size; the render scale setting is applied
+        // inside the renderer, which upscales its image to the drawable (MetalFX)
         let backing = view.window?.backingScaleFactor ?? 2
-        let scale = CGFloat(front.settings.renderScale)
-        let want = CGSize(width: (view.bounds.width * backing * scale).rounded(), height: (view.bounds.height * backing * scale).rounded())
+        let want = CGSize(width: (view.bounds.width * backing).rounded(), height: (view.bounds.height * backing).rounded())
         if want.width > 0, want.height > 0, view.drawableSize != want { view.drawableSize = want }
         if view.drawableSize.height > 0 { viewAspect = Double(view.drawableSize.width / view.drawableSize.height) }
+        configureOutput(view)
         tick { scene, ground in
             if let drawable = view.currentDrawable {
                 renderer.render(scene: scene, drawable: drawable, groundHeight: ground)
             }
         }
+        logOutputIfChanged()
+    }
+
+    // MARK: HDR (EDR) output
+
+    private var hdrOutput: Bool?
+    private var loggedOutput = ""
+    /// Headroom the HDR exposure boost follows: eased, so the picture never pumps when the
+    /// system changes the headroom (HDR switching on, brightness keys, battery).
+    private var exposureHeadroom = 1.0
+    private var lastOutputTime = CACurrentMediaTime()
+    private var hdrBrightnessSetting: Double {
+        options.hdrBrightness ?? (options.offscreen ? PlayerSettings().hdrBrightnessValue : front.settings.hdrBrightnessValue)
+    }
+
+    /// Switches the view between SDR and EDR output and tracks the display's current headroom.
+    /// On an XDR display the layer takes linear float pixels where 1 is SDR white and values
+    /// up to the headroom are brighter; the tone curve fills that range.
+    private func configureOutput(_ view: MTKView) {
+        let screen = view.window?.screen
+        let potential = Double(screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1)
+        let available = potential > 1.05
+        if front.hdrAvailable != available { front.hdrAvailable = available }
+        let wantHDR = available && front.settings.hdrOn && !options.noHDR
+        if hdrOutput != wantHDR {
+            hdrOutput = wantHDR
+            view.colorPixelFormat = wantHDR ? .rgba16Float : .bgra8Unorm_srgb
+            // The scene is lit in sRGB primaries: tag it so the display's wider gamut does not oversaturate it
+            view.colorspace = CGColorSpace(name: wantHDR ? CGColorSpace.extendedLinearSRGB : CGColorSpace.sRGB)
+            (view.layer as? CAMetalLayer)?.wantsExtendedDynamicRangeContent = wantHDR
+        }
+        // The system raises the headroom over a second or so once EDR content is on screen,
+        // and changes it with the brightness setting; follow it every frame
+        let headroom = wantHDR ? max(Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1), 1) : 1
+        renderer.hdrHeadroom = Float(headroom)
+        // Highlights follow the headroom at once; the overall exposure eases after it
+        let now = CACurrentMediaTime()
+        let dt = min(now - lastOutputTime, 0.1)
+        lastOutputTime = now
+        exposureHeadroom = wantHDR ? exposureHeadroom + (headroom - exposureHeadroom) * (1 - exp(-dt / 0.8)) : 1
+        renderer.hdrExposure = Float(ToneCurve.hdrExposureBoost(brightness: hdrBrightnessSetting, peak: exposureHeadroom))
+    }
+
+    /// One log line whenever the output path changes (HDR on or off, render size, upscaler).
+    private func logOutputIfChanged() {
+        let size = renderer.lastRenderSize
+        let hdr = renderer.hdrHeadroom > 1 ? "on" : "off"
+        let line = "OUTPUT hdr=\(hdr) render=\(size.width)x\(size.height) upscaler=\(renderer.lastUpscaler)"
+        guard line != loggedOutput, size.width > 0 else { return }
+        loggedOutput = line
+        print(line + String(format: " headroom=%.2f", renderer.hdrHeadroom))
+        fflush(stdout)
     }
 
     // MARK: Headless (offscreen) runs: work with the screen locked or the display asleep.
@@ -728,13 +785,21 @@ final class GameController: NSObject, MTKViewDelegate {
     private var headlessTimer: Timer?
     private var pendingSnapshots: [Double] = []
     private var headlessActivity: NSObjectProtocol?
+    private var gpuTimeSum = 0.0
+    private var gpuFrames = 0
+    private var lastGPULog = 0.0
 
     func startHeadless() {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: options.offscreenWidth,
-                                                         height: options.offscreenHeight, mipmapped: false)
-        d.usage = [.renderTarget]
+        // --hdr: the float format an EDR layer uses, tone mapped for the given display peak
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: options.hdrPeak == nil ? .bgra8Unorm_srgb : .rgba16Float,
+                                                         width: options.offscreenWidth, height: options.offscreenHeight, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
         offscreenTarget = renderer.device.makeTexture(descriptor: d)
+        if let peak = options.hdrPeak {
+            renderer.hdrHeadroom = Float(peak)
+            renderer.hdrExposure = Float(ToneCurve.hdrExposureBoost(brightness: hdrBrightnessSetting, peak: peak))
+        }
         viewAspect = Double(options.offscreenWidth) / Double(max(options.offscreenHeight, 1))
         pendingSnapshots = options.snapshotTimes.sorted()
         // Without a visible window macOS App Naps the process and throttles the timer to a few Hz.
@@ -751,16 +816,33 @@ final class GameController: NSObject, MTKViewDelegate {
         guard let target = offscreenTarget else { return }
         let time = CACurrentMediaTime() - startTime
         tick { scene, ground in
-            renderer.render(scene: scene, target: target, groundHeight: ground)?.waitUntilCompleted()
+            guard let cmd = renderer.render(scene: scene, target: target, groundHeight: ground) else { return }
+            cmd.waitUntilCompleted()
+            gpuTimeSum += cmd.gpuEndTime - cmd.gpuStartTime
+            gpuFrames += 1
+        }
+        // GPU time per frame: unlike fps it does not depend on how busy the CPU is
+        if time - lastGPULog >= 2, gpuFrames > 0 {
+            print(String(format: "GPU gpu_ms=%.2f frames=%d", gpuTimeSum / Double(gpuFrames) * 1000, gpuFrames))
+            fflush(stdout)
+            lastGPULog = time
+            gpuTimeSum = 0
+            gpuFrames = 0
         }
         if let next = pendingSnapshots.first, time >= next {
             pendingSnapshots.removeFirst()
             let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(String(format: "qm_%03.0f.png", next))
             // The Metal target holds only the 3D view: lay the orbit instruments over it
-            writePNG(target, to: url, overlay: orbitHUDImage(width: target.width, height: target.height))
+            let overlay = orbitHUDImage(width: target.width, height: target.height)
+            if target.pixelFormat == .rgba16Float {
+                writeHDRSnapshot(target, png: url, overlay: overlay)
+            } else {
+                writePNG(target, to: url, overlay: overlay)
+            }
             print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
             fflush(stdout)
         }
+        logOutputIfChanged()
         if options.quitAfter > 0 && time > options.quitAfter {
             headlessTimer?.invalidate()
             NSApp.terminate(nil)
@@ -771,6 +853,11 @@ final class GameController: NSObject, MTKViewDelegate {
         let w = texture.width, h = texture.height, rowBytes = w * 4
         var bytes = [UInt8](repeating: 0, count: rowBytes * h)
         texture.getBytes(&bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        writePNG(bgra: bytes, width: w, height: h, to: url, overlay: overlay)
+    }
+
+    private func writePNG(bgra bytes: [UInt8], width w: Int, height h: Int, to url: URL, overlay: CGImage? = nil) {
+        let rowBytes = w * 4
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let provider = CGDataProvider(data: Data(bytes) as CFData),
@@ -788,6 +875,62 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         CGImageDestinationAddImage(dest, output, nil)
         CGImageDestinationFinalize(dest)
+    }
+
+    /// Snapshot of an EDR (rgba16Float, 1 = SDR white) frame: a PNG clipped at SDR white, a
+    /// second PNG scaled down by the display peak (so nothing clips and the highlights can be
+    /// inspected), an HDR .heic to open on an HDR display, and the levels as a log line.
+    private func writeHDRSnapshot(_ texture: MTLTexture, png url: URL, overlay: CGImage? = nil) {
+        let w = texture.width, h = texture.height
+        var halfs = [UInt16](repeating: 0, count: w * h * 4)
+        texture.getBytes(&halfs, bytesPerRow: w * 8, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        let peak = max(renderer.hdrHeadroom, 1)
+        var clipped = [UInt8](repeating: 255, count: w * h * 4)
+        var scaledDown = [UInt8](repeating: 255, count: w * h * 4)
+        var maxLevel: Float = 0
+        var above = 0, aboveDouble = 0
+        func encode(_ linear: Float) -> UInt8 {
+            let c = min(max(linear, 0), 1)
+            let e = c <= 0.0031308 ? c * 12.92 : 1.055 * powf(c, 1 / 2.4) - 0.055
+            return UInt8((e * 255).rounded())
+        }
+        for i in 0..<(w * h) {
+            let r = halfToFloat(halfs[i * 4]), g = halfToFloat(halfs[i * 4 + 1]), b = halfToFloat(halfs[i * 4 + 2])
+            let level = max(r, g, b)
+            maxLevel = max(maxLevel, level)
+            if level > 1 { above += 1 }
+            if level > 2 { aboveDouble += 1 }
+            clipped[i * 4] = encode(b); clipped[i * 4 + 1] = encode(g); clipped[i * 4 + 2] = encode(r)
+            scaledDown[i * 4] = encode(b / peak); scaledDown[i * 4 + 1] = encode(g / peak); scaledDown[i * 4 + 2] = encode(r / peak)
+        }
+        writePNG(bgra: clipped, width: w, height: h, to: url, overlay: overlay)
+        let base = url.deletingPathExtension()
+        writePNG(bgra: scaledDown, width: w, height: h, to: URL(fileURLWithPath: base.path + "_range.png"))
+        let heic = base.appendingPathExtension("heic")
+        if let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB), let pq = CGColorSpace(name: CGColorSpace.itur_2100_PQ),
+           let image = CIImage(mtlTexture: texture, options: [.colorSpace: linear]) {
+            // Core Image writes linear 1.0 as 100 nits in PQ, but PQ files are shown (and read back)
+            // with 203 nits as SDR white, so scale to keep 1.0 at SDR white
+            let k = CGFloat(203.0 / 100.0)
+            let scaled = image.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: k, w: 0)])
+            // Metal textures start at the top row, Core Image at the bottom
+            try? CIContext(mtlDevice: renderer.device).writeHEIF10Representation(of: scaled.oriented(.downMirrored), to: heic,
+                                                                                colorSpace: pq, options: [:])
+        }
+        let total = Float(w * h)
+        print(String(format: "HDR peak=%.2f max=%.3f aboveWhite=%.3f%% above2x=%.3f%% heic=%@", peak, maxLevel,
+                     Float(above) / total * 100, Float(aboveDouble) / total * 100, heic.path))
+    }
+
+    /// IEEE half float to Float (Float16 is not available on every Mac architecture).
+    private func halfToFloat(_ h: UInt16) -> Float {
+        let sign: Float = h & 0x8000 != 0 ? -1 : 1
+        let exponent = Int((h >> 10) & 0x1F), mantissa = Float(h & 0x3FF)
+        if exponent == 0 { return sign * mantissa * 0x1p-24 }
+        if exponent == 31 { return mantissa == 0 ? sign * .infinity : .nan }
+        return sign * (1 + mantissa / 1024) * Float(sign: .plus, exponent: exponent - 15, significand: 1)
     }
 
     /// The --poses entry for this run time: pose i covers the time up to snapshot i.

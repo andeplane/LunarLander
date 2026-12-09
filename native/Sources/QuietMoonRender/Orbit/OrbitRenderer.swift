@@ -158,6 +158,9 @@ public final class OrbitRenderer {
     /// Coast path brightness and width (device pixels per web CSS pixel).
     public var lineGain: Float = 1.0
     public var lineScale: Float = 2.0
+    /// Render pixels per output pixel (below 1 when the scene is rendered small and upscaled),
+    /// so the coast path keeps its width on screen. Set by the host renderer.
+    public var renderScale: Float = 1.0
 
     // MARK: Resources
 
@@ -735,7 +738,7 @@ public final class OrbitRenderer {
             enc.setRenderPipelineState(linePipeline)
             enc.setVertexBuffer(points, offset: 0, index: 0)
             func pass(_ color: SIMD3<Float>, alpha: Float, width: Float, depth: MTLDepthStencilState) {
-                var line = OrbitLineUniforms(color: SIMD4<Float>(color * lineGain, alpha), params: [width * lineScale, 0, 0, 0])
+                var line = OrbitLineUniforms(color: SIMD4<Float>(color * lineGain, alpha), params: [max(width * lineScale * renderScale, 1), 0, 0, 0])
                 enc.setDepthStencilState(depth)
                 enc.setVertexBytes(&line, length: lineSize, index: 4)
                 enc.setFragmentBytes(&line, length: lineSize, index: 4)
