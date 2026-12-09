@@ -85,7 +85,7 @@ final class TrailMode {
     }
 
     private func state(_ rover: RoverBody) -> TrailRover {
-        TrailRover(position: rover.position, velocity: rover.velocity, speed: rover.speed)
+        TrailRover(rover)
     }
 
     // MARK: Per frame

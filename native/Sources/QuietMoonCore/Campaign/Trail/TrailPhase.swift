@@ -14,10 +14,19 @@ public struct TrailRover: Sendable {
     public var velocity: SIMD3<Double>
     /// Signed forward speed, m/s.
     public var speed: Double
-    public init(position: SIMD3<Double>, velocity: SIMD3<Double> = .zero, speed: Double = 0) {
+    /// On its side or roof: no wheel on the ground and the chassis touching it.
+    public var overturned: Bool
+    public init(position: SIMD3<Double>, velocity: SIMD3<Double> = .zero, speed: Double = 0, overturned: Bool = false) {
         self.position = position
         self.velocity = velocity
         self.speed = speed
+        self.overturned = overturned
+    }
+
+    /// The phase's view of a rover body.
+    public init(_ body: RoverBody) {
+        self.init(position: body.position, velocity: body.velocity, speed: body.speed,
+                  overturned: body.grounded == 0 && body.chassisContact)
     }
     public var ground: SIMD2<Double> { SIMD2(position.x, position.z) }
     public var stopped: Bool { abs(speed) < 0.35 }

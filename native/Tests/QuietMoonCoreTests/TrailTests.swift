@@ -133,6 +133,20 @@ final class TrailTests: XCTestCase {
         XCTAssertTrue(phase.isActive("depotTwo"))
     }
 
+    /// An overturned buggy is put back on its wheels after a moment, and only once per tip-over.
+    func testAutopilotRightsAnOverturnedBuggy() {
+        let phase = TrailPhase(route: Self.route) { Self.sampler.height($0, $1) }
+        phase.dismissClue()
+        let p = phase.route.point(at: 400)
+        let rover = TrailRover(position: SIMD3(p.x, Self.sampler.height(p.x, p.y), p.y), overturned: true)
+        let pilot = TrailAutopilot()
+        var recovers = 0
+        for _ in 0..<30 {   // 3 s
+            if pilot.controls(phase: phase, rover: rover, forward: SIMD2(1, 0), dt: 0.1).recover { recovers += 1 }
+        }
+        XCTAssertEqual(recovers, 1)
+    }
+
     /// Wherever the Plover stands, the autopilot finds a second station for each depot from
     /// where its first bearing would be taken, and the two bearings make a fix near the stake.
     func testSecondBearingStationsGiveAFix() {
@@ -181,7 +195,7 @@ final class TrailTests: XCTestCase {
         var lastReport = 0.0
         while !phase.completed && phase.failure == nil && time < 3600 {
             let f = rover.forward
-            let state = TrailRover(position: rover.position, velocity: rover.velocity, speed: rover.speed)
+            let state = TrailRover(rover)
             let c = pilot.controls(phase: phase, rover: state, forward: SIMD2(f.x, f.z), dt: dt)
             if c.dismiss { phase.dismissClue() }
             if c.recover {
@@ -199,7 +213,7 @@ final class TrailTests: XCTestCase {
                 let p = rover.position
                 rover.reset(spawn: RoverParking.spot(nearX: p.x, z: p.z) { sampler.height($0, $1) }, yaw: -rover.bearing)
             }
-            let after = TrailRover(position: rover.position, velocity: rover.velocity, speed: rover.speed)
+            let after = TrailRover(rover)
             for e in phase.step(dt: dt, rover: after, input: TrailInput(interact: c.interact, bearing: c.bearing, rest: c.rest)) {
                 if case let .clue(clue) = e { clues.append(clue.id) }
                 if case .crustBroke = e { crust += 1 }

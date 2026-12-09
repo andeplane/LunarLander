@@ -37,6 +37,9 @@ public final class TrailAutopilot {
     private var pressCooldown = 0.0
     private var reverseTime = 0.0
     private var stuckEpisodes = 0
+    private var anchorDistance = Double.infinity
+    private var lastGoalPoint = SIMD2<Double>(.infinity, .infinity)
+    private var overturnedTime = 0.0
     /// The second-bearing station being driven to (this frame's goal), and the last one tried per depot.
     private var currentStation: Int?
     private var triedStation: [TrailSiteID: Int] = [:]
@@ -111,10 +114,31 @@ public final class TrailAutopilot {
             return c
         }
 
+        // Overturned: put it back on its wheels once it has settled
+        if rover.overturned {
+            overturnedTime += dt
+            if overturnedTime > 2 {
+                overturnedTime = -3   // give the reset time to land before looking again
+                recoveries += 1
+                c.recover = true
+                debug = "recover (overturned)"
+            }
+            return c
+        }
+        overturnedTime = min(overturnedTime + dt, 0)
+
         // Watchdog: no progress for a while means a rock or a hole. Back off and turn first; only
         // when that fails twice in a row put the buggy back on its wheels (it costs story time).
+        // Episodes only reset after real progress (10 m closer) or on a new goal.
         let d = simd_distance(p, goal.point)
-        if d < lastGoalDistance - 0.5 { lastGoalDistance = d; stuckTime = 0; stuckEpisodes = 0 } else { stuckTime += dt }
+        if simd_distance(goal.point, lastGoalPoint) > 20 {
+            anchorDistance = .infinity
+            lastGoalDistance = .infinity
+            stuckEpisodes = 0
+        }
+        lastGoalPoint = goal.point
+        if d < lastGoalDistance - 0.5 { lastGoalDistance = d; stuckTime = 0 } else { stuckTime += dt }
+        if d < anchorDistance - 10 { anchorDistance = d; stuckEpisodes = 0 }
         if reverseTime > 0 {
             reverseTime -= dt
             c.throttle = -1
