@@ -103,20 +103,24 @@ final class SurfaceMapTests: XCTestCase {
                      harmonics: [0.02, 0.01, 0.01, 0, 0, 0.005, 0, 0], params: CraterParams())
     }
 
-    /// Only young craters carry bright ejecta: brightest on the walls and rim, gone a few radii out
-    /// (when the crater has no rays).
+    /// Only young craters carry bright ejecta: brightest on the upper walls and rim, a floor
+    /// close to ordinary soil, and a blanket that is gone a few radii out (when there are no rays).
     func testEjectaBelongsToYoungCraters() {
         var variety = SurfaceVariety.default
         variety.rayShare = 0   // blanket only
         XCTAssertEqual(ejectaYouth(freshness: 0.5), 0)
+        XCTAssertEqual(ejectaYouth(freshness: variety.youngStart), 0)
         XCTAssertEqual(ejectaYouth(freshness: 0.99), 1)
         let old = testCrater(radius: 50, freshness: 0.5)
         XCTAssertEqual(craterEjecta(old, 0, 0, variety: variety), 0)
         XCTAssertEqual(craterEjecta(old, 60, 10, variety: variety), 0)
 
         let young = testCrater(radius: 50, freshness: 0.99)
-        XCTAssertGreaterThan(craterEjecta(young, 0, 0, variety: variety), 0.6)
-        XCTAssertGreaterThan(craterEjecta(young, 0, 47, variety: variety), 0.9)
+        let floor = craterEjecta(young, 0, 0, variety: variety)
+        let wall = craterEjecta(young, 0, 47, variety: variety)
+        XCTAssertEqual(floor, variety.floorShare, accuracy: 1e-9)
+        XCTAssertGreaterThan(wall, 0.9)
+        XCTAssertGreaterThan(wall, floor + 0.4, "shading has to shape the bowl: the floor stays darker than the walls")
         XCTAssertGreaterThan(craterEjecta(young, 56, 0, variety: variety), 0.3)
         // The blanket thins with distance and ends within a few radii
         var last = 1.0
@@ -129,6 +133,99 @@ final class SurfaceMapTests: XCTestCase {
         XCTAssertEqual(craterEjecta(young, 50 * 5, 0, variety: variety), 0)
     }
 
+    /// The blanket has a ragged, striated edge: around a ring through its outer part the
+    /// brightness swings many times, and a coarse sampling grid leaves that striation out.
+    func testBlanketEdgeIsStriated() {
+        var variety = SurfaceVariety.default
+        variety.rayShare = 0
+        let crater = testCrater(radius: 200, freshness: 0.99)
+        guard let pattern = makeEjectaPattern(crater, variety) else { XCTFail("no pattern"); return }
+        let ring = crater.radius * (1 + 0.75 * pattern.haloExtent)
+        func swings(texel: Double) -> Int {
+            var count = 0
+            var previous = 0.0, rising = false
+            for i in 0...2880 {
+                let a = 2 * Double.pi * Double(i) / 2880
+                let e = ejectaBrightness(pattern, ring * cos(a), ring * sin(a), haloWeight: 1, rayWeight: 1, texel: texel)
+                if i > 0 {
+                    let up = e > previous + 1e-6, down = e < previous - 1e-6
+                    if up && !rising { count += 1; rising = true } else if down { rising = false }
+                }
+                previous = e
+            }
+            return count
+        }
+        let fine = swings(texel: 0)
+        XCTAssertGreaterThan(fine, 12, "fine striation at full detail")
+        // At 256 m per texel a cycle of even the slowest striation is under a texel: only the
+        // blanket's broad lobes (3, 5 and 7 per turn) remain
+        let coarse = swings(texel: 256)
+        XCTAssertLessThanOrEqual(coarse, 8)
+        XCTAssertLessThan(coarse, fine)
+    }
+
+    /// Bright young craters are a small minority at every size (16% of them looked like a rash
+    /// of pale dots), and large craters keep their ejecta a little longer than small ones.
+    func testYoungCratersAreRare() {
+        let terrain = TerrainConfig.default
+        var total = 0, young = 0, bright = 0
+        for gx in -4...4 {
+            for gz in -4...4 {
+                for c in generateCratersForRegion(gridX: gx, gridZ: gz, chunkWidth: terrain.chunkWidth,
+                                                  chunkDepth: terrain.chunkDepth, params: terrain.crater) where c.radius >= 2 {
+                    let youth = ejectaYouth(freshness: c.freshness, radius: c.radius)
+                    total += 1
+                    if youth > 0 { young += 1 }
+                    if youth > 0.5 { bright += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(total, 5000)
+        let youngShare = Double(young) / Double(total), brightShare = Double(bright) / Double(total)
+        XCTAssertGreaterThan(youngShare, 0.02)
+        XCTAssertLessThan(youngShare, 0.06)
+        XCTAssertGreaterThan(brightShare, 0.01)
+        XCTAssertLessThan(brightShare, 0.04)
+
+        let variety = SurfaceVariety.default
+        let between = variety.youngStart - 0.5 * variety.largeBonus
+        XCTAssertEqual(ejectaYouth(freshness: between, radius: 20), 0)
+        XCTAssertGreaterThan(ejectaYouth(freshness: between, radius: 800), 0.3)
+        XCTAssertEqual(ejectaYouth(freshness: variety.youngStart - 1.01 * variety.largeBonus, radius: 5000), 0)
+    }
+
+    /// A level only draws ejecta on craters it also shapes: one too small for the texel grid
+    /// would be a flat pale disc with no crater under it.
+    func testUnresolvedCratersLeaveNoEjecta() {
+        let terrain = TerrainConfig.default
+        let config = smallMap(resolution: 64)
+        var target: Crater?
+        search: for gx in -6...6 {
+            for gz in -6...6 {
+                for c in generateCratersForRegion(gridX: gx, gridZ: gz, chunkWidth: terrain.chunkWidth,
+                                                  chunkDepth: terrain.chunkDepth, params: terrain.crater)
+                where c.radius >= 6 && c.radius <= 9 && ejectaYouth(freshness: c.freshness, radius: c.radius) > 0.9 {
+                    target = c
+                    break search
+                }
+            }
+        }
+        guard let crater = target else { XCTFail("no small young crater found near the origin"); return }
+        func ejectaAtCentre(level: Int) -> Double {
+            let t = config.texelSizes[level]
+            let half = Double(config.resolution) * t / 2
+            let minX = ((crater.centerX - half) / t).rounded() * t, minZ = ((crater.centerZ - half) / t).rounded() * t
+            let map = generateSurfaceMapLevel(terrain: terrain, map: config, level: level, minX: minX, minZ: minZ)
+            let col = Int((crater.centerX - minX) / t), row = Int((crater.centerZ - minZ) / t)
+            var brightest = 0.0
+            for r in (row - 1)...(row + 1) { for c in (col - 1)...(col + 1) { brightest = max(brightest, map.texel(c, r).ejecta) } }
+            return brightest
+        }
+        // 2 m texels resolve a 6-9 m crater; at 8 m per texel it is under 1.25 texels and is left out
+        XCTAssertGreaterThan(ejectaAtCentre(level: 0), 0.3)
+        XCTAssertEqual(ejectaAtCentre(level: 2), 0, accuracy: 1e-4)
+    }
+
     /// Rays are streaks: at several radii they cover part of the circle, not all of it, and they end.
     func testRaysAreStreaks() {
         var variety = SurfaceVariety.default
@@ -137,7 +234,8 @@ final class SurfaceMapTests: XCTestCase {
         for radius in [40.0, 90.0, 210.0] {
             let crater = testCrater(radius: radius, freshness: 0.995)
             guard let pattern = makeEjectaPattern(crater, variety) else { XCTFail("no pattern"); continue }
-            XCTAssertFalse(pattern.rays.isEmpty)
+            XCTAssertGreaterThanOrEqual(pattern.rays.count, 10, "many thin rays, not a few broad bands")
+            for ray in pattern.rays { XCTAssertLessThan(ray.halfWidth, 0.13 * radius) }
             XCTAssertLessThanOrEqual(pattern.reach, radius * maxEjectaReachFactor(variety) + 1e-9)
             let ring = 5.2 * radius   // beyond any blanket
             var lit = 0
@@ -147,7 +245,7 @@ final class SurfaceMapTests: XCTestCase {
                 if craterEjecta(crater, ring * cos(a), ring * sin(a), variety: variety) > 0.03 { lit += 1 }
             }
             if lit > 0 { rayed += 1 }
-            XCTAssertLessThan(lit, steps * 7 / 10, "rays should leave much of the circle dark at radius \(radius)")
+            XCTAssertLessThan(lit, steps / 2, "rays should leave most of the circle dark at radius \(radius)")
             let beyond = (variety.rayLength + 2) * radius
             for i in 0..<360 {
                 let a = 2 * Double.pi * Double(i) / 360
@@ -158,6 +256,42 @@ final class SurfaceMapTests: XCTestCase {
     }
 
     /// The generated level shows a young crater where the crater population has one.
+    func testLongRaysAreBrokenIntoStreaks() {
+        var variety = SurfaceVariety.default
+        variety.rayShare = 1.01
+        var long = 0
+        var broken = 0
+        for seed in 0..<6 {
+            let radius = 120.0 + 30 * Double(seed)
+            let crater = testCrater(radius: radius, freshness: 0.995)
+            guard let pattern = makeEjectaPattern(crater, variety) else { XCTFail("no pattern"); continue }
+            for ray in pattern.rays where ray.length > 7 * radius {
+                long += 1
+                // Walk the ray's axis past the collar; take the brightest point across its
+                // width and undo the steady fade toward the tip, so only the breaks remain
+                var lowest = Double.infinity
+                var highest = 0.0
+                var along = 3.5 * radius
+                while along < 0.8 * ray.length {
+                    var peak = 0.0
+                    let span = ray.halfWidth * 1.3 + ray.wiggle
+                    for k in -8...8 {
+                        let q = span * Double(k) / 8
+                        peak = max(peak, craterEjecta(crater, along * ray.ux + q * ray.uz, along * ray.uz - q * ray.ux, variety: variety))
+                    }
+                    let level = peak / (1 - along / ray.length)
+                    lowest = min(lowest, level)
+                    highest = max(highest, level)
+                    along += 0.1 * radius
+                }
+                XCTAssertGreaterThan(highest, 0.2, "a long ray should still be clearly visible in places")
+                if lowest < 0.4 * highest { broken += 1 }
+            }
+        }
+        XCTAssertGreaterThan(long, 5, "big young craters should throw some long rays")
+        XCTAssertGreaterThan(Double(broken), 0.6 * Double(long), "most long rays should thin out or stop for stretches, not run as ruled lines")
+    }
+
     func testLevelCarriesEjectaOfARealYoungCrater() {
         let terrain = TerrainConfig.default
         let config = smallMap()
@@ -167,7 +301,7 @@ final class SurfaceMapTests: XCTestCase {
             for gz in -6...6 {
                 for c in generateCratersForRegion(gridX: gx, gridZ: gz, chunkWidth: terrain.chunkWidth,
                                                   chunkDepth: terrain.chunkDepth, params: terrain.crater)
-                where c.radius >= 8 && c.radius <= 40 && ejectaYouth(freshness: c.freshness) > 0.8 {
+                where c.radius >= 8 && c.radius <= 40 && ejectaYouth(freshness: c.freshness, radius: c.radius) > 0.8 {
                     target = c
                     break search
                 }
@@ -178,7 +312,19 @@ final class SurfaceMapTests: XCTestCase {
         let minX = ((crater.centerX - half) / t).rounded() * t, minZ = ((crater.centerZ - half) / t).rounded() * t
         let map = generateSurfaceMapLevel(terrain: terrain, map: config, level: 0, minX: minX, minZ: minZ)
         let col = Int((crater.centerX - minX) / t), row = Int((crater.centerZ - minZ) / t)
-        XCTAssertGreaterThan(map.texel(col, row).ejecta, 0.4)
+        // Brightest on the upper walls; the floor is duller but still fresher than the plain around it
+        var wall = 0.0
+        let reach = Int((crater.radius / t).rounded(.up))
+        for r in (row - reach)...(row + reach) {
+            for c in (col - reach)...(col + reach) {
+                let dx = minX + (Double(c) + 0.5) * t - crater.centerX, dz = minZ + (Double(r) + 0.5) * t - crater.centerZ
+                let s = (dx * dx + dz * dz).squareRoot() / crater.radius
+                if s > 0.7 && s < 0.95 { wall = max(wall, map.texel(c, r).ejecta) }
+            }
+        }
+        XCTAssertGreaterThan(wall, 0.7)
+        XCTAssertGreaterThan(map.texel(col, row).ejecta, 0.2)
+        XCTAssertLessThan(map.texel(col, row).ejecta, wall - 0.2)
         // Tone and ejecta stay in range everywhere
         for r in 0..<config.resolution {
             for c in 0..<config.resolution {

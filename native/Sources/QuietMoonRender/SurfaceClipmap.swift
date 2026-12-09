@@ -29,8 +29,8 @@ public final class SurfaceClipmap {
     public var enabled = true
     /// Scales the baked tone (dark patches, highland, old crater floors).
     public var toneStrength: Float = 1
-    /// How much brighter than mature soil the freshest ejecta is (0.8 = 1.8x).
-    public var ejectaBrightness: Float = 0.8
+    /// How much brighter than mature soil the freshest ejecta is (0.95 = 1.95x).
+    public var ejectaBrightness: Float = 0.95
     /// Albedo lost on steep slopes.
     public var slopeDarkening: Float = 0.16
     /// The shader's hash craterlets bigger than this many texels fade where the map supplies real ones.
@@ -62,6 +62,8 @@ public final class SurfaceClipmap {
 
     /// Levels that hold a texture (for the frame-rate overlay and tests).
     public var loadedLevels: Int { levels.reduce(0) { $0 + ($1.texture == nil ? 0 : 1) } }
+    /// Levels being generated right now (0 = the map is up to date for the last camera it was given).
+    public var pendingLevels: Int { levels.reduce(0) { $0 + ($1.pending ? 1 : 0) } }
 
     public init(device: MTLDevice, terrain: TerrainConfig, config: SurfaceMapConfig = .default) {
         self.device = device

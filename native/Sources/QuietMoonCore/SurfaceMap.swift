@@ -49,10 +49,16 @@ public struct SurfaceMapConfig: Sendable, Equatable {
 /// Art direction of the albedo layers. Tones are fractions of the soil albedo.
 public struct SurfaceVariety: Sendable, Equatable {
     /// Crater freshness where bright ejecta starts to show, and where it is at full strength.
-    public var youngStart = 0.74
-    public var youngFull = 0.96
+    /// About 4% of small craters show any, 2.5% more than half: more than that reads as a rash of pale dots.
+    public var youngStart = 0.935
+    public var youngFull = 0.975
+    /// Large craters keep their ejecta longer: both thresholds drop by up to this much from
+    /// 50 m radius to 800 m, so a wide view has a few rayed landmarks.
+    public var largeBonus = 0.05
     /// Reach of the continuous ejecta blanket beyond the rim of the youngest craters, in crater radii.
     public var haloExtent = 1.7
+    /// Brightness of a young crater's floor as a share of its walls' (the floor fills with darker debris).
+    public var floorShare = 0.4
     /// Youth (0...1) above which a crater can throw rays, and the share of those craters that do.
     public var rayYouth = 0.35
     public var rayShare = 0.7
@@ -144,6 +150,10 @@ struct EjectaPattern {
     var h2c, h2s, h3c, h3s, h4c, h4s, h5c, h5s: Double
     var haloExtent: Double
     var l3c, l3s, l5c, l5s, l7c, l7s: Double
+    /// Fine radial striation of the blanket: three angular frequencies with their phases.
+    var striationCycles: (Double, Double, Double)
+    var striationPhase: (Double, Double, Double)
+    var floorShare: Double
     var rays: [EjectaRay]
     /// Distance from the centre beyond which the pattern is zero.
     var reach: Double
@@ -151,20 +161,25 @@ struct EjectaPattern {
 
 @inline(__always) private func clamp01(_ v: Double) -> Double { v <= 0 ? 0 : (v >= 1 ? 1 : v) }
 
-/// 0...1 brightness of a crater's ejecta from its freshness.
-public func ejectaYouth(freshness: Double, variety: SurfaceVariety = .default) -> Double {
-    smoothstep01((freshness - variety.youngStart) / (variety.youngFull - variety.youngStart))
+/// 0...1 brightness of a crater's ejecta from its freshness (and size: see `largeBonus`).
+public func ejectaYouth(freshness: Double, radius: Double = 0, variety: SurfaceVariety = .default) -> Double {
+    let bonus = radius > 50 ? variety.largeBonus * smoothstep01(log2(radius / 50) / 4) : 0
+    return smoothstep01((freshness - (variety.youngStart - bonus)) / (variety.youngFull - variety.youngStart))
 }
 
 /// Largest EjectaPattern.reach over all craters, in crater radii.
 func maxEjectaReachFactor(_ variety: SurfaceVariety) -> Double {
-max(variety.rayLength + 1, (1 + maxHarmonicReach) * (1 + 2.4 * variety.haloExtent))
+    max(variety.rayLength + 1, (1 + maxHarmonicReach) * (1 + 1.2 * haloReachFactor * variety.haloExtent))
 }
 
 private let maxHarmonicReach = 0.137
+/// How far the blanket's lobes (up to 1.5x) and ragged edge (up to 1.3x) can push it past `haloExtent`.
+private let haloReachFactor = 1.95
+private let striationReach = 0.3
+private let striationWeights = (0.45, 0.33, 0.22)
 
 func makeEjectaPattern(_ c: Crater, _ variety: SurfaceVariety) -> EjectaPattern? {
-    let youth = ejectaYouth(freshness: c.freshness, variety: variety)
+    let youth = ejectaYouth(freshness: c.freshness, radius: c.radius, variety: variety)
     if youth <= 0 { return nil }
     var rng = SplitMix64(state: (c.centerX.bitPattern &* 0x9E37_79B9_7F4A_7C15)
         ^ (c.centerZ.bitPattern &* 0xC2B2_AE3D_27D4_EB4F) ^ c.radius.bitPattern)
@@ -176,51 +191,67 @@ func makeEjectaPattern(_ c: Crater, _ variety: SurfaceVariety) -> EjectaPattern?
     }
     let l3 = lobe(0.42), l5 = lobe(0.34), l7 = lobe(0.24)
 
+    let striationCycles = (jsRound(13 + 8 * rng.next()), jsRound(27 + 12 * rng.next()), jsRound(47 + 16 * rng.next()))
+    let striationPhase = (2 * Double.pi * rng.next(), 2 * Double.pi * rng.next(), 2 * Double.pi * rng.next())
+
+    // Rays: many thin streaks in uneven clusters, most a few radii long and a few far longer
     var rays: [EjectaRay] = []
     let rayYouth = clamp01((youth - variety.rayYouth) / (1 - variety.rayYouth))
     let lottery = rng.next()
     if rayYouth > 0 && lottery < variety.rayShare {
         func ray(_ angle: Double, _ length: Double, _ halfWidth: Double, _ strength: Double) -> EjectaRay {
             EjectaRay(ux: cos(angle), uz: sin(angle), length: length, halfWidth: halfWidth, strength: strength,
-                      wiggle: c.radius * 0.3 * rng.next(), wiggleFreq: (0.5 + 0.9 * rng.next()) / c.radius,
+                      wiggle: c.radius * 0.1 * rng.next(), wiggleFreq: (0.5 + 0.9 * rng.next()) / c.radius,
                       wigglePhase: 2 * Double.pi * rng.next(),
                       beadFreq: (1.1 + 1.7 * rng.next()) / c.radius, beadPhase: 2 * Double.pi * rng.next())
         }
-        let count = 6 + Int(rng.next() * 8)
-        let spacing = 2 * Double.pi / Double(count)
-        let turn = 2 * Double.pi * rng.next()
+        let count = 10 + Int(rng.next() * 11)
+        // Uneven gaps (squared rolls: many small, a few wide) bunch the rays and leave open sectors
+        var gaps: [Double] = []
+        var gapSum = 0.0
+        for _ in 0..<count {
+            let roll = rng.next()
+            let gap = 0.25 + 2.2 * roll * roll
+            gaps.append(gap)
+            gapSum += gap
+        }
+        var angle = 2 * Double.pi * rng.next()
+        // Only sizeable craters throw the longest rays: one 14-radius streak from a 15 m pit reads as a scratch
+        let longest = 6 + (variety.rayLength - 6) * smoothstep01(log2(max(c.radius, 1) / 15) / 3)
         for i in 0..<count {
-            let keep = rng.next(), jitter = rng.next(), lengthRoll = rng.next(), widthRoll = rng.next(), strengthRoll = rng.next()
-            if keep < 0.15 { continue }
-            let angle = turn + (Double(i) + 0.8 * (jitter - 0.5)) * spacing
-            let stretch = 2.5 + (variety.rayLength - 5) * lengthRoll * lengthRoll
-            let length = c.radius * (2.5 + rayYouth * stretch)
-            let halfWidth = c.radius * (0.12 + 0.2 * widthRoll)
-            let strength = 0.5 + 0.5 * strengthRoll
+            angle += gaps[i] / gapSum * 2 * Double.pi
+            let longRoll = rng.next(), lengthRoll = rng.next(), widthRoll = rng.next(), strengthRoll = rng.next()
+            let radii = longRoll < 0.2 ? 6 + (longest - 6) * lengthRoll : 3 + 3 * lengthRoll
+            let length = c.radius * (1.5 + rayYouth * (radii - 1.5))
+            let halfWidth = c.radius * (0.04 + 0.08 * widthRoll)
+            let strength = 0.75 + 0.25 * strengthRoll
             rays.append(ray(angle, length, halfWidth, strength))
             // Feathers: shorter, thinner streaks fanned off the main ray
             let feathers = Int(rng.next() * 3)
             for _ in 0..<feathers {
                 let side = rng.next() < 0.5 ? -1.0 : 1.0
-                let offset = side * (0.05 + 0.12 * rng.next())
-                rays.append(ray(angle + offset, length * (0.35 + 0.45 * rng.next()), halfWidth * 0.55, strength * 0.65))
+                let offset = side * (0.03 + 0.09 * rng.next())
+                rays.append(ray(angle + offset, length * (0.3 + 0.45 * rng.next()), halfWidth * 0.6, strength * 0.7))
             }
         }
     }
-    var reach = c.radius * (1 + maxHarmonicReach) * (1 + haloExtent * 1.5)
+    var reach = c.radius * (1 + maxHarmonicReach) * (1 + haloExtent * haloReachFactor)
     for r in rays { reach = max(reach, r.length + r.wiggle + 2 * r.halfWidth) }
     return EjectaPattern(centerX: c.centerX, centerZ: c.centerZ, radius: c.radius, invRadius: 1 / c.radius, youth: youth,
                          h2c: c.h2c, h2s: c.h2s, h3c: c.h3c, h3s: c.h3s, h4c: c.h4c, h4s: c.h4s, h5c: c.h5c, h5s: c.h5s,
                          haloExtent: haloExtent, l3c: l3.0, l3s: l3.1, l5c: l5.0, l5s: l5.1, l7c: l7.0, l7s: l7.1,
-                         rays: rays, reach: reach)
+                         striationCycles: striationCycles, striationPhase: striationPhase,
+                         floorShare: variety.floorShare, rays: rays, reach: reach)
 }
 
 /// Brightness (0...1) of a pattern at offset (dx, dz) from the crater centre.
-/// `haloWeight` and `rayWeight` fade the two parts out as they shrink below a texel;
-/// `minHalfWidth` widens (and dims) rays thinner than the sampling grid can hold.
+/// `haloWeight` and `rayWeight` fade the two parts out as the crater shrinks below what the
+/// sampling grid resolves. `texel` is the grid spacing (0 = full detail): rays thinner than it
+/// are widened and dimmed, and striation finer than it is left out.
 @inline(__always)
 func ejectaBrightness(_ p: EjectaPattern, _ dx: Double, _ dz: Double, haloWeight: Double, rayWeight: Double,
-                      minHalfWidth: Double) -> Double {
+                      texel: Double) -> Double {
+    let minHalfWidth = 0.75 * texel
     let d2 = dx * dx + dz * dz
     if d2 >= p.reach * p.reach { return 0 }
     let d = d2.squareRoot()
@@ -239,17 +270,32 @@ func ejectaBrightness(_ p: EjectaPattern, _ dx: Double, _ dz: Double, haloWeight
 
     var halo = 0.0
     if s <= 1 {
-        // Fresh walls are brightest; the floor a little less
-        halo = 0.72 + 0.28 * smoothstep01((s - 0.2) / 0.7)
+        // Fresh upper walls are brightest; the floor is close to ordinary soil, so shading still shapes the bowl
+        halo = p.floorShare + (1 - p.floorShare) * smoothstep01((s - 0.3) / 0.6)
     } else {
         let c7 = c5 * c2 - s5 * s2, s7 = s5 * c2 + c5 * s2
         var lobes = p.l3c * c3 + p.l3s * s3
         lobes += p.l5c * c5 + p.l5s * s5
         lobes += p.l7c * c7 + p.l7s * s7
-        let u = (s - 1) / (p.haloExtent * (1 + 0.5 * lobes))
-        if u < 1 {
-            let k = 1 - u
-            halo = k * k * (0.35 + 0.65 * k)
+        let broad = p.haloExtent * (1 + 0.5 * lobes)
+        if s - 1 < broad * (1 + striationReach) {
+            // Fine radial striation: a ragged outer edge and streaks that grow outward
+            let angle = atan2(dz, dx)
+            let around = 2 * Double.pi * d
+            func band(_ cycles: Double, _ phase: Double, _ weight: Double) -> Double {
+                // Left out where the grid cannot hold it (under 2 texels per cycle, fading in to 4)
+                let resolved = texel > 0 ? smoothstep01((around / (cycles * texel) - 2) / 2) : 1
+                return resolved > 0 ? resolved * weight * cos(cycles * angle + phase) : 0
+            }
+            let striation = band(p.striationCycles.0, p.striationPhase.0, striationWeights.0)
+                + band(p.striationCycles.1, p.striationPhase.1, striationWeights.1)
+                + band(p.striationCycles.2, p.striationPhase.2, striationWeights.2)
+            let u = (s - 1) / (broad * (1 + striationReach * striation))
+            if u < 1 {
+                let k = 1 - u
+                // Brightest at the rim, falling off quickly; troughs of the striation thin it further out
+                halo = k * (0.3 + 0.7 * k) * (1 - 0.55 * smoothstep01(u / 0.6) * (0.5 - 0.5 * striation))
+            }
         }
     }
 
@@ -260,7 +306,7 @@ func ejectaBrightness(_ p: EjectaPattern, _ dx: Double, _ dz: Double, haloWeight
             let along = dx * ray.ux + dz * ray.uz
             if along <= start || along >= ray.length { continue }
             let f = along / ray.length
-            let natural = ray.halfWidth * (0.5 + f)
+            let natural = ray.halfWidth * (0.7 + 0.6 * f)
             let half = max(natural, minHalfWidth)
             let perp = dx * ray.uz - dz * ray.ux
             let bend = ray.wiggle * f
@@ -268,12 +314,17 @@ func ejectaBrightness(_ p: EjectaPattern, _ dx: Double, _ dz: Double, haloWeight
             let g = (perp + bend * sin(along * ray.wiggleFreq + ray.wigglePhase)) / half
             if g <= -1 || g >= 1 { continue }
             let bell = 1 - g * g
-            let fade = (1 - f) * (1 - f).squareRoot()
+            let fade = 1 - f
             let taper = smoothstep01((along * p.invRadius - 0.9) / 0.8) * fade
+            // Past the collar a ray is a broken string of streaks, not a ruled line: it thins out
+            // or stops for stretches a few radii long, with finer clumps on top
             let beadA = sin(along * ray.beadFreq + ray.beadPhase)
             let beadB = sin(along * ray.beadFreq * 0.37 + ray.wigglePhase)
-            let beads = 0.64 + 0.36 * beadA * beadB
-            let amount = ray.strength * (natural / half) * bell * bell
+            let broken = 0.12 + 0.88 * smoothstep01((beadA + 0.8 * beadB + 0.9) / 0.9)
+            let outside = smoothstep01((along * p.invRadius - 1.5) / 2)
+            let clumps = 0.85 + 0.15 * sin(along * ray.beadFreq * 3.1 + ray.wigglePhase)
+            let beads = (1 + outside * (broken - 1)) * clumps
+            let amount = ray.strength * (natural / half) * bell * bell.squareRoot()
             keep *= 1 - amount * taper * beads
         }
     }
@@ -285,7 +336,7 @@ func ejectaBrightness(_ p: EjectaPattern, _ dx: Double, _ dz: Double, haloWeight
 /// Ejecta brightness of a single crater at a world offset from its centre, at full detail.
 public func craterEjecta(_ crater: Crater, _ dx: Double, _ dz: Double, variety: SurfaceVariety = .default) -> Double {
     guard let pattern = makeEjectaPattern(crater, variety) else { return 0 }
-    return ejectaBrightness(pattern, dx, dz, haloWeight: 1, rayWeight: 1, minHalfWidth: 0)
+    return ejectaBrightness(pattern, dx, dz, haloWeight: 1, rayWeight: 1, texel: 0)
 }
 
 // MARK: - Crater selection
@@ -300,12 +351,6 @@ private struct SurfaceCraters {
     var floors: [OldFloor] = []
 }
 
-/// Smallest crater radius a level with this texel size carries in its albedo.
-func surfaceAlbedoMinRadius(texelSize: Double, smallBandMax: Double) -> Double {
-    // The small band has over a thousand craters per chunk: only the fine, narrow levels walk it
-    texelSize <= 8 ? 0.5 * texelSize : max(0.5 * texelSize, smallBandMax)
-}
-
 private let oldFloorMinRadius = 40.0
 
 private func gatherSurfaceCraters(terrain: TerrainConfig, variety: SurfaceVariety, texelSize t: Double,
@@ -315,9 +360,9 @@ private func gatherSurfaceCraters(terrain: TerrainConfig, variety: SurfaceVariet
     if !(params.density > 0) { return out }
     let cw = terrain.chunkWidth, cd = terrain.chunkDepth
     let bands = sizeBands(cw, cd, params)
-    let geometryMin = lodFadeStart * t
-    let albedoMin = surfaceAlbedoMinRadius(texelSize: t, smallBandMax: bands[0].2)
-    let minRadius = min(geometryMin, albedoMin)
+    // Ejecta is only drawn on craters the level also shapes: a bright patch with no crater
+    // under it reads as a flat pale disc
+    let minRadius = lodFadeStart * t
     let floorMin = max(oldFloorMinRadius, lodFadeEnd * t)
     let reachFactor = max(maxInfluenceFactor(params), maxEjectaReachFactor(variety))
     let lock = NSLock()
@@ -337,9 +382,9 @@ private func gatherSurfaceCraters(terrain: TerrainConfig, variety: SurfaceVariet
                     func touches(_ r: Double) -> Bool {
                         c.centerX + r >= minX && c.centerX - r <= maxX && c.centerZ + r >= minZ && c.centerZ - r <= maxZ
                     }
-                    if c.radius >= geometryMin && touches(c.influenceRadius) { local.craters.append(c) }
+                    if touches(c.influenceRadius) { local.craters.append(c) }
                     var youth = 0.0
-                    if c.radius >= albedoMin, let pattern = makeEjectaPattern(c, variety) {
+                    if let pattern = makeEjectaPattern(c, variety) {
                         youth = pattern.youth
                         if touches(pattern.reach) { local.patterns.append(pattern) }
                     }
@@ -385,8 +430,8 @@ func surfaceOctaveWeights(fbm: FbmNoise, texelSize: Double) -> [Double] {
     Int16(max(-32767, min(32767, (v * 32767).rounded())))
 }
 
-/// Generates one level with its min corner at (minX, minZ). Takes a few hundred
-/// milliseconds of all cores at the default size: call it off the main thread.
+/// Generates one level with its min corner at (minX, minZ). Takes 3 to 16 core-seconds
+/// at the default size (most for the coarse levels): call it off the main thread.
 public func generateSurfaceMapLevel(terrain: TerrainConfig = .default, map: SurfaceMapConfig = .default,
                                     variety: SurfaceVariety = .default, level: Int,
                                     minX: Double, minZ: Double) -> SurfaceMapLevel {
@@ -487,13 +532,13 @@ public func generateSurfaceMapLevel(terrain: TerrainConfig = .default, map: Surf
     let patterns = found.patterns
     let floors = found.floors
     let half = 0.5 * t
-    let minHalfWidth = 0.75 * t
-    let haloWeights = patterns.map { smoothstep01(($0.radius * (1 + $0.haloExtent) / t - 0.75) / 0.75) }
+    // The blanket fades with the crater's own relief; rays need a little more resolution
+    let haloWeights = patterns.map { craterLodWeight($0.radius, t) }
     let rayWeights = patterns.map { $0.rays.isEmpty ? 0 : smoothstep01(($0.radius / t - 1.5) / 1.5) }
     let patternReach: (Int) -> Double = { i in
         let p = patterns[i]
         if rayWeights[i] > 0 { return p.reach }
-        return haloWeights[i] > 0 ? p.radius * (1 + maxHarmonicReach) * (1 + p.haloExtent * 1.5) : 0
+        return haloWeights[i] > 0 ? p.radius * (1 + maxHarmonicReach) * (1 + p.haloExtent * haloReachFactor) : 0
     }
     let patternSlices = bucket(Array(patterns.indices), rows: n, sample: half, reach: patternReach,
                                centerZ: { patterns[$0].centerZ })
@@ -532,7 +577,7 @@ public func generateSurfaceMapLevel(terrain: TerrainConfig = .default, map: Surf
                             let off = (row - rowA) * n
                             for col in c0...c1 {
                                 let e = ejectaBrightness(p, Double(col) * t - cx, dz, haloWeight: haloWeights[i],
-                                                         rayWeight: rayWeights[i], minHalfWidth: minHalfWidth)
+                                                         rayWeight: rayWeights[i], texel: t)
                                 if e > 0 { keep[off + col] *= 1 - e }
                             }
                         }

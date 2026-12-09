@@ -58,9 +58,17 @@ holds:
   patches, brighter highland on the massifs and darker floors in large old
   craters. The shader adds a little darkening on steep slopes.
 
+Only the freshest craters are bright: about 3.5% of them show any ejecta
+(large ones keep theirs a little longer), each with a striated collar that is
+brightest at the rim, a darker floor, and for most a spray of thin, clustered
+rays. A level draws ejecta only on craters it also shapes, so there is always
+a crater under a bright patch.
+
 `--no-surface-map` renders the terrain without it, and `--surface-tune K=V,...`
 overrides its settings for one run (see the option list at the top of
-`Sources/QuietMoonMac/App.swift`). The look is set by `SurfaceVariety` (what is
+`Sources/QuietMoonMac/App.swift`). A level takes a few core-seconds to
+generate, at low priority; headless screenshot runs can pass `--settle` so each
+snapshot waits until the terrain and the map have finished loading. The look is set by `SurfaceVariety` (what is
 baked) and the strengths on `SurfaceClipmap` (how the shader applies it).
 
 ## Milestone 1 scope

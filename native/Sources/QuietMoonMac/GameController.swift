@@ -470,6 +470,8 @@ final class GameController: NSObject, MTKViewDelegate {
             case "cut": surface.craterletCut = Float(value)
             case "young": variety.youngStart = value
             case "full": variety.youngFull = value
+            case "large": variety.largeBonus = value
+            case "bowl": variety.floorShare = value
             case "halo": variety.haloExtent = value
             case "rayYouth": variety.rayYouth = value
             case "rayShare": variety.rayShare = value
@@ -724,6 +726,9 @@ final class GameController: NSObject, MTKViewDelegate {
     private var headlessTimer: Timer?
     private var pendingSnapshots: [Double] = []
     private var headlessActivity: NSObjectProtocol?
+    /// --settle: when the terrain and surface map last had work pending, and the last snapshot.
+    private var lastUnsettled = 0.0
+    private var lastSnapshotAt = 0.0
 
     func startHeadless() {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: options.offscreenWidth,
@@ -749,14 +754,19 @@ final class GameController: NSObject, MTKViewDelegate {
         tick { scene, ground in
             renderer.render(scene: scene, target: target, groundHeight: ground)?.waitUntilCompleted()
         }
-        if let next = pendingSnapshots.first, time >= next {
+        if renderer.terrain.pendingCount > 0 || renderer.surface.pendingLevels > 0 { lastUnsettled = time }
+        // --settle: a snapshot also waits until its pose has been held for a second and nothing
+        // has been loading for half a second (a busy machine streams far slower than the timeline assumes)
+        let settled = !options.settle || (time - lastSnapshotAt >= 1 && time - lastUnsettled >= 0.5)
+        if let next = pendingSnapshots.first, time >= next, settled {
             pendingSnapshots.removeFirst()
+            lastSnapshotAt = time
             let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(String(format: "qm_%03.0f.png", next))
             writePNG(target, to: url)
             print("SNAPSHOT \(url.path) phase=\(game.phase.rawValue) agl=\(String(format: "%.1f", game.body.altitudeAGL))")
             fflush(stdout)
         }
-        if options.quitAfter > 0 && time > options.quitAfter {
+        if options.quitAfter > 0 && time > options.quitAfter && !(options.settle && !pendingSnapshots.isEmpty) {
             headlessTimer?.invalidate()
             NSApp.terminate(nil)
         }
@@ -898,9 +908,10 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         if now - lastLog >= 2 {
             lastLog = now
-            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d phase=%@ agl=%.1f vs=%.2f",
+            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d map=%d+%d phase=%@ agl=%.1f vs=%.2f",
                          hud.data.fps, hud.data.frameMs, renderer.lastTriangles, renderer.lastDrawCalls,
-                         renderer.terrain.chunks.count, renderer.terrain.pendingCount, game.phase.rawValue,
+                         renderer.terrain.chunks.count, renderer.terrain.pendingCount,
+                         renderer.surface.loadedLevels, renderer.surface.pendingLevels, game.phase.rawValue,
                          game.body.altitudeAGL, game.body.velocity.y))
             if let s = game.score {
                 print("SCORE grade=\(s.grade.rawValue) total=\(Int(s.total)) stars=\(s.stars) crash=\(game.crashReason ?? "-")")

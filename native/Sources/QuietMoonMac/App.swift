@@ -11,6 +11,8 @@
 //   --snapshot-dir DIR  where snapshots go (default /tmp)
 //   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
 //   --quit-after S      with --offscreen: quit after S seconds
+//   --settle            with --snapshot: each snapshot also waits until the terrain and surface map
+//                       have finished loading for its view (later snapshots and the quit wait with it)
 //   --explore           start in Explore (free flight); Tab switches between it and the lander
 //   --menu [M@T,...]    stay on the mode menu (also offscreen), hovering mode M (explore, lander,
 //                       rover, none) from run time T, to check the menu backdrop
@@ -18,8 +20,8 @@
 //                       and --camera cab[@T] switches to the driver's seat
 //   --no-surface-map    turn the surface map off (terrain as it was without it: mesh normals, even grey)
 //   --surface-tune K=V,...  override surface map settings for a run: tone, ejecta, slope, cut (shader
-//                       strengths) and young, full, halo, rayYouth, rayShare, rayLength, dark, highland,
-//                       floor (SurfaceVariety)
+//                       strengths) and young, full, large, bowl, halo, rayYouth, rayShare, rayLength,
+//                       dark, highland, floor (SurfaceVariety)
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -39,6 +41,7 @@ struct LaunchOptions {
     var snapshotTimes: [Double] = []
     var snapshotDir = "/tmp"
     var quitAfter = 0.0
+    var settle = false
     var sunElevationDeg: Double?
     var noRocks = false
     var noAudio = false
@@ -84,6 +87,7 @@ struct LaunchOptions {
             case "--snapshot": i += 1; o.snapshotTimes = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
             case "--snapshot-dir": i += 1; o.snapshotDir = args[safe: i] ?? "/tmp"
             case "--sun-elevation": i += 1; o.sunElevationDeg = Double(args[safe: i] ?? "")
+            case "--settle": o.settle = true
             case "--no-rocks": o.noRocks = true
             case "--no-audio": o.noAudio = true
             case "--no-pebbles": o.noPebbles = true
