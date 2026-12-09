@@ -77,6 +77,43 @@ the camera from the starting view (x right, y up, z back), turn it and set the s
 `PHOTO exit` lines with the lander and rover state, and `PHOTO start` and `PHOTO restored`
 lines with the camera and sun before and after.
 
+## Driving the rover
+
+Pick Drive the Rover on the menu, or start with `--drive`. W/S (or ↑/↓) drive
+and reverse, A/D (or ←/→) steer, Space brakes, C swaps the chase camera for
+the driver's seat, R puts the rover back on its wheels, drag orbits the chase
+camera and the mouse looks around from the seat.
+
+- **Dynamics** (`QuietMoonCore/RoverBody.swift`): a hand port of the raycast
+  vehicle the web game drives in Rapier, on the streamed terrain.
+- **Solid boulders** (`QuietMoonCore/RoverRocks.swift`,
+  `QuietMoonRender/RoverRockSource.swift`): every rock drawn within 18 m of the
+  rover is solid, as on the web. Placements are read back from the chunk
+  instance buffers the renderer draws from, and each rock is a convex shape
+  fitted to its baked prototype mesh, so what stops the rover is what you see.
+  The tyre rides over stones on its suspension, and tyre and chassis stop
+  against boulders. Parking and R avoid boulders, and the chase camera's boom
+  shortens at them. With rocks switched off in the settings nothing is solid.
+- **Instrument panel** (`QuietMoonCore/RoverInstruments.swift`,
+  `QuietMoonRender/RoverPanel.swift`): the velocity needle and the heading and
+  distance counters in the cab follow the drive, repainted only when a reading
+  changes.
+- **HUD** (`QuietMoonMac/RoverHUD.swift`): speed, trip and heading, the keys,
+  and "Preparing rover…" while the ground under a new rover streams in.
+
+Headless checks (always with `--offscreen` and `--quit-after`):
+
+```bash
+# Park 9 m short of the nearest tall boulder (1.2-5 m across, at least 1.1 m high) and drive
+# straight at it; prints ROVER-ROCK lines with the distance to the rock and the speed
+swift run -c release QuietMoonMac --offscreen 1920x1200 --no-audio --drive-at-rock \
+  --rover-orbit 250,14 --snapshot 20,25 --snapshot-dir .build/shots --quit-after 26
+# A 0.4-0.7 m stone under the right wheels instead: --drive-at-rock 0.4-0.7@0.915
+# The driver's seat with the panel reading the slalom: --drive --autoplay --camera cab@4
+# The panel artwork and the HUD (headless runs draw only the scene) as PNGs:
+#   --drive --rover-panel panel.png --rover-hud hud.png
+```
+
 ## Keeping the two engines in step
 
 The TypeScript in `src/` stays the reference. After changing terrain, crater,

@@ -58,6 +58,8 @@ struct HUDData {
     var roverBearingDeg = 0.0
     var roverCab = false
     var roverWheelsDown = 0
+    var roverStatus = ""
+    var roverMouseLook = true
     // Front end
     var hideGameHUD = false
     var showFPS = false
@@ -141,7 +143,8 @@ final class GameController: NSObject, MTKViewDelegate {
     // Rover (web RoverMode): V toggles driving the Apollo LRV.
     var driving = false
     private(set) var rover: RoverBody?
-    private lazy var roverGround = TerrainRoverGround(sampler: sampler)
+    private lazy var roverSupport = RoverSupport(sampler: sampler, renderer: renderer, options: options)
+    private var roverGround: RoverRockGround { roverSupport.ground }
     private var roverAccumulator = 0.0
     var roverCab = false
     /// Chase camera orbit around the rover (drag to turn it).
@@ -503,6 +506,7 @@ final class GameController: NSObject, MTKViewDelegate {
             let side = SIMD3(cos(h), 0, -sin(h)) * 14
             let spot = findParking(p.x + side.x, p.z + side.z) ?? SIMD3(p.x + side.x, sampler.height(p.x + side.x, p.z + side.z) + 0.9, p.z + side.z)
             rover = RoverBody(ground: roverGround, spawn: spot, yaw: h)
+            roverSupport.placed(at: spot)
         }
     }
 
@@ -512,34 +516,25 @@ final class GameController: NSObject, MTKViewDelegate {
         roverAzimuth = 0.38
         roverElevation = 0.22
         roverTouchedOrbit = false
+        cabLookTarget = .zero
+        cabLook = .zero
     }
 
-    /// Flattest nearby patch under all four wheels (RoverMode.findParking, without boulders).
+    /// Flattest nearby patch under all four wheels that no boulder stands on (RoverMode.findParking).
     private func findParking(_ x: Double, _ z: Double) -> SIMD3<Double>? {
-        let offsets: [(Double, Double)] = [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3), (4, 4), (-4, -4), (-4, 4), (4, -4),
-                                           (12, 0), (-12, 0), (0, 12), (0, -12)]
-        var best: SIMD3<Double>?, bestScore = Double.infinity
-        for (ox, oz) in offsets {
-            let px = x + ox, pz = z + oz
-            let heights = [sampler.height(px, pz)] + RoverConfig.wheels.map { sampler.height(px + $0.x, pz + $0.z) }
-            let low = heights.min()!, high = heights.max()!
-            let score = high - low + 0.025 * (ox * ox + oz * oz).squareRoot()
-            if score < bestScore { bestScore = score; best = SIMD3(px, high + 0.67, pz) }
-        }
-        return best
+        roverSupport.findParking(x, z)
     }
 
     private func recoverRover() {
-        guard let rover else { return }
-        let p = rover.position
-        if let spot = findParking(p.x, p.z) {
-            rover.reset(spawn: spot, yaw: -rover.bearing)
-            roverCameraSnap = true
-        }
+        guard let rover, roverSupport.recover(rover) else { return }
+        roverCameraSnap = true
     }
 
     private func updateRover(dt: Double, time: Double) -> Double {
         guard let rover else { return 1 }
+        // A new rover waits for its ground to stream in, then is parked clear of the boulders
+        if roverSupport.preparing { return 1 }
+        roverGround.update(x: rover.position.x, z: rover.position.z)
         var throttle = (keys.isDown(Key.w) || keys.isDown(Key.up) ? 1.0 : 0) - (keys.isDown(Key.s) || keys.isDown(Key.down) ? 1.0 : 0)
         var steer = (keys.isDown(Key.a) || keys.isDown(Key.left) ? 1.0 : 0) - (keys.isDown(Key.d) || keys.isDown(Key.right) ? 1.0 : 0)
         var brake = keys.isDown(Key.space)
@@ -550,6 +545,8 @@ final class GameController: NSObject, MTKViewDelegate {
             steer = sin(time * 0.35) * 0.6
             brake = !ready
         }
+        if let script = roverSupport.script(rover, time: time) { (throttle, steer, brake) = (script.throttle, script.steer, script.brake) }
+        if let orbit = roverSupport.orbit(time: time) { (roverAzimuth, roverElevation, roverTouchedOrbit) = (orbit.x, orbit.y, true) }
         rover.throttle = throttle
         rover.steer = steer
         rover.brake = brake
@@ -565,8 +562,10 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func roverPose(alpha: Double) -> RoverPose? {
         guard let rover else { return nil }
+        if roverSupport.prepare(rover) { roverCameraSnap = true }
         return RoverPose(position: rover.interpolatedPosition(alpha), orientation: rover.interpolatedOrientation(alpha),
-                         lengths: rover.lengths, angles: rover.angles, spins: rover.spins, drawCrew: !roverCab)
+                         lengths: rover.lengths, angles: rover.angles, spins: rover.spins, drawCrew: !roverCab,
+                         panel: roverSupport.panelReading(rover))
     }
 
     private static func lookRotation(_ d: SIMD3<Double>) -> simd_quatd {
@@ -600,7 +599,7 @@ final class GameController: NSObject, MTKViewDelegate {
         let target = pose.position + SIMD3(0, 0.46, 0)
         let dir = SIMD3(sin(az) * cos(roverElevation), sin(roverElevation), cos(az) * cos(roverElevation))
         var goal = target + dir * distance
-        // Shorten the boom at hills instead of putting the camera inside them
+        // Shorten the boom at hills or boulders instead of putting the camera inside them
         if let hit = roverGround.raycast(origin: target, direction: dir, maxDistance: distance) {
             goal = target + dir * max(0.35, hit.t - 0.22)
         }
@@ -1035,6 +1034,8 @@ final class GameController: NSObject, MTKViewDelegate {
             d.roverWheelsDown = rover.grounded
         }
         d.roverCab = roverCab
+        d.roverStatus = driving ? roverSupport.status : ""
+        d.roverMouseLook = front.settings.cockpitLook
         d.hideGameHUD = front.screen != .playing
         d.showFPS = front.settings.showFPS && front.screen != .photo
         hud.data = d

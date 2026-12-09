@@ -101,7 +101,7 @@ public final class Renderer {
 
     private let terrainPipeline: MTLRenderPipelineState
     private let rockPipeline: MTLRenderPipelineState
-    private var rockLibrary: RockLibrary?
+    private(set) var rockLibrary: RockLibrary?
     private lazy var heroRocks = HeroRocks(device: device)
     private var landerModel: LanderModel?
     private var roverModel: RoverModel?
