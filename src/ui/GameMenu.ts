@@ -1,4 +1,5 @@
 import {
+  eyeAdaptations,
   groundTextures,
   rockBumps,
   renderScales,
@@ -157,6 +158,13 @@ export class GameMenu {
       );
       this.videoChoice(
         panel,
+        'Eye adaptation',
+        'The view darkens towards the Sun and Earth, and stars fade in daylight.',
+        'eyeAdaptation',
+        eyeAdaptations
+      );
+      this.videoChoice(
+        panel,
         'Render scale',
         'Lower the 3D resolution for smoother play.',
         'renderScale',
@@ -180,7 +188,9 @@ export class GameMenu {
     };
   }
 
-  private videoChoice<K extends 'groundTexture' | 'rockBump' | 'shadowQuality' | 'renderScale'>(
+  private videoChoice<
+    K extends 'groundTexture' | 'rockBump' | 'shadowQuality' | 'renderScale' | 'eyeAdaptation',
+  >(
     panel: HTMLElement,
     title: string,
     hint: string,

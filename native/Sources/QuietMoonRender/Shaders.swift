@@ -67,7 +67,10 @@ vertex VSOut mesh_vertex(uint vid [[vertex_id]],
     VSOut o;
     float3 rel = (d.model * float4(float3(positions[vid]), 1.0)).xyz;
     o.rel = rel;
-    o.normal = normalize((d.model * float4(float3(normals[vid]), 0.0)).xyz);
+    // Cofactor matrix = inverse transpose up to scale: normals stay right under non-uniform scale (props)
+    float3 c0 = d.model[0].xyz, c1 = d.model[1].xyz, c2 = d.model[2].xyz;
+    float3x3 cof = float3x3(cross(c1, c2), cross(c2, c0), cross(c0, c1));
+    o.normal = normalize(cof * float3(normals[vid]));
     o.position = curvedClip(f, rel, d.flags.x, o.viewRel);
     return o;
 }

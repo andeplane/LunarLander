@@ -51,6 +51,8 @@ public struct SceneState {
     public var paused = false
     /// Orbital descent: when set, only this scene is drawn (then the usual bloom and tone mapping).
     public var orbit: OrbitScene? = nil
+    /// Story props (stakes, cairns, the mirror, a shelter, another lander): see Props/PropRenderer.swift.
+    public var props: [PropInstance] = []
     public init() {}
 }
 
@@ -171,6 +173,7 @@ public final class Renderer {
     public var starVisibility: Float = 1
     private let box: SimpleMesh
     private let cylinder: SimpleMesh
+    private let propRenderer: PropRenderer
     private let beaconMesh: SimpleMesh
     private var padRing: SimpleMesh?
     private var padRingCenter: SIMD3<Double>?
@@ -218,6 +221,12 @@ public final class Renderer {
     public private(set) var orbitRenderer: OrbitRenderer?
     /// Tone mapping exposure while SceneState.orbit is set.
     public var orbitExposure: Float = 1.0
+
+    /// Eye adaptation to the view (QuietMoonCore/ViewAdaptation): darker towards the Sun and
+    /// Earth, stars washed out while the eye is light adapted. Set `viewAdaptation.enabled`
+    /// to turn it off. Eased on SceneState.time once per frame, from the head camera.
+    public var viewAdaptation = ViewAdaptation()
+    private var lastAdaptationTime: Double?
 
     public init(device: MTLDevice, terrainConfig: TerrainConfig = .default) throws {
         self.device = device
@@ -278,6 +287,7 @@ public final class Renderer {
         detailSampler = device.makeSamplerState(descriptor: sd)!
 
         box = SimpleMesh.box(device: device)
+        propRenderer = PropRenderer(device: device)
         shadows = try SunShadows(device: device, library: lib)
         func post(_ fs: String, additive: Bool) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
@@ -296,6 +306,7 @@ public final class Renderer {
         bloomUp = try post("bloom_up", additive: true)
         cylinder = SimpleMesh.cylinder(device: device)
         beaconMesh = SimpleMesh.cylinder(device: device, segments: 12, topRadius: 0.5 / 0.9)
+        shadows.props = propRenderer
     }
 
     /// Loads every game asset by file name (see QuietMoonAssets).
@@ -357,6 +368,7 @@ public final class Renderer {
     /// Loads the Apollo LM exterior (falls back to the primitive placeholder).
     public func loadLanderModel(url: URL?) {
         landerModel = url.flatMap { LanderModel(device: device, url: $0) }
+        propRenderer.landerModel = landerModel
         if landerModel == nil { print("lander: model not found, drawing the placeholder") }
     }
 
@@ -374,6 +386,7 @@ public final class Renderer {
         }
         rockLibrary = library
         shadows.rockLibrary = library
+        propRenderer.rockLibrary = library
         shadows.heroRocks = heroRocks
         terrain.rockPlacer = RockPlacer(terrainSeed: terrain.config.seed, librarySize: library.librarySize)
     }
@@ -424,13 +437,31 @@ public final class Renderer {
         return try device.makeRenderPipelineState(descriptor: d)
     }
 
+    /// Eases the eye adaptation towards what the head camera sees (src/rendering/viewAdaptation.ts).
+    private func updateViewAdaptation(scene: SceneState, aspect: Double) {
+        let sun = lighting.sunDirection
+        // A clock that jumps back (a restarted run, the next Vision preview) or far ahead (a stall),
+        // or the first surface frame after orbit, is a cut: adapt to this view at once
+        var dt = 0.0
+        if let last = lastAdaptationTime, scene.time >= last, scene.time - last < 1 {
+            dt = scene.time - last
+        } else {
+            viewAdaptation.reset()
+        }
+        lastAdaptationTime = scene.time
+        viewAdaptation.update(ViewAdaptation.View(forward: scene.camera.forward, fovY: scene.camera.fovYRadians, aspect: aspect,
+                                                  sunDirection: sun, sunHorizonFade: smoothstepD(-0.1, 0.1, sun.y),
+                                                  earthDirection: lighting.earthDirection), dt: dt)
+    }
+
     private func frameUniforms(scene: SceneState, aspect: Float) -> FrameUniforms {
         let cam = scene.camera
         let viewProj = cam.projection(aspect: aspect) * cam.viewRotation
         let sun = lighting.sunDirection
         // Sun elevation relative to the local horizon (curvature tilts the sky as you travel)
         let fade = smoothstepD(-0.1, 0.1, sun.y)
-        let exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade)
+        let adapted = viewAdaptation.output
+        let exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade) * adapted.exposureScale
         return FrameUniforms(
             viewProj: viewProj,
             invViewProj: viewProj.inverse,
@@ -438,7 +469,7 @@ public final class Renderer {
             sunDir: SIMD4<Float>(sun.float3, Float(lighting.sunIntensity * fade)),
             earthDir: SIMD4<Float>(lighting.earthDirection.float3, Float(lighting.sunIntensity * lighting.earthshineMultiplier)),
             params0: [Float(lighting.planetRadius), Float(lighting.ambientFill), Float(lighting.backscatter), Float(lighting.oppositionSurge)],
-            params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness)],
+            params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness * adapted.starVisibility)],
             skyRotation: [Float(lighting.skyRotation.imag.x), Float(lighting.skyRotation.imag.y),
                           Float(lighting.skyRotation.imag.z), Float(lighting.skyRotation.real)])
     }
@@ -504,6 +535,11 @@ public final class Renderer {
         if surface, let rocks = rockLibrary, drawRocks {
             heroRocks.update(camera: scene.camera, viewportHeight: lodHeight, terrain: terrain, library: rocks)
         }
+        if surface {
+            updateViewAdaptation(scene: scene, aspect: Double(first.color.width) / Double(max(first.color.height, 1)))
+        } else {
+            lastAdaptationTime = nil
+        }
         ensureTargets(width: width, height: height)
         if tonemapPipeline == nil || tonemapFormat != first.color.pixelFormat {
             tonemapPipeline = try? makeTonemapPipeline(format: first.color.pixelFormat)
@@ -528,6 +564,7 @@ public final class Renderer {
             landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
         }
         if surface { effects.update(scene: scene, terrain: terrain, sampler: terrainSampler, cmd: cmd) }
+        propRenderer.update(surface ? scene.props : [])
         shadows.contactEnabled = contactShading
         let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position,
                                          cameraForward: scene.camera.orientation.act(SIMD3<Double>(0, 0, -1)), groundHeight: groundHeight,
@@ -874,6 +911,11 @@ public final class Renderer {
             }
             enc.setCullMode(.back)
         }
+        // Story props
+        let propStats = propRenderer.draw(enc: enc, camera: cam.position, frame: &frame, mesh: meshPipeline,
+                                          rock: rockPipeline, model: modelPipeline)
+        drawCalls += propStats.calls
+        triangles += propStats.triangles
         enc.setRenderPipelineState(meshPipeline)
         if let lp = scene.landerPosition, scene.drawLander {
             let base = simd_float4x4(translation: (lp - cam.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)
