@@ -1,8 +1,8 @@
 // The bridge between the visionOS app's SwiftUI front end (main thread) and
 // the immersive engine's render thread: which mode to play, whether the game
 // is held behind a menu, the saved settings, and the events the engine sends
-// back (controller Menu button, A while a panel is up, a pinch in the space,
-// the space ending).
+// back (controller Menu button or two quick pinches, A while a panel is up, a
+// pinch in the space, the space ending).
 
 #if os(visionOS)
 import Foundation
@@ -10,7 +10,7 @@ import QuietMoonCore
 
 /// What the engine reports back to the front end. Delivered on the main queue.
 public enum MoonEvent: Sendable, Equatable {
-    /// The controller's Menu (or Options/View) button.
+    /// The controller's Menu (or Options/View) button, or two quick pinches while the hands fly.
     case menuButton
     /// A while the game is held behind a panel (start, resume).
     case confirm
@@ -32,6 +32,8 @@ public struct MoonStatus: Sendable, Equatable {
     /// Rover: odometer in metres.
     public var distance = 0.0
     public var controllerConnected = false
+    /// Hand gestures are flying the game (hand tracking runs and the setting is on).
+    public var handGestures = false
     public init() {}
 }
 
@@ -49,6 +51,7 @@ public final class MoonSession: @unchecked Sendable {
     private var settings: GameSettings
     private var restarts = 0
     private var status = MoonStatus()
+    private var handGestures = false
 
     /// `-autoplay`: the autopilot flies, the explorer drifts, the rover slaloms (screenshots, demos).
     public let autoplay: Bool
@@ -92,6 +95,13 @@ public final class MoonSession: @unchecked Sendable {
         return mode
     }
 
+    /// True while hand gestures fly the game: a pinch in the space is then a control, and
+    /// two quick pinches pause (the engine sends `.menuButton`).
+    public var handGesturesActive: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return handGestures
+    }
+
     public var currentStatus: MoonStatus {
         lock.lock(); defer { lock.unlock() }
         return status
@@ -102,6 +112,11 @@ public final class MoonSession: @unchecked Sendable {
     func snapshot() -> Snapshot {
         lock.lock(); defer { lock.unlock() }
         return Snapshot(mode: mode, held: held, settings: settings, restarts: restarts)
+    }
+
+    func setHandGestures(active: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        handGestures = active
     }
 
     func publish(_ status: MoonStatus) {

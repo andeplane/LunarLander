@@ -41,7 +41,25 @@ public struct SceneState {
     public var rover: RoverPose? = nil
     public var padRadius: Double = 10
     public var time: Double = 0
+    /// Small unlit boxes drawn over the scene (the Vision Pro hand guides).
+    public var markers: [SceneMarker] = []
     public init() {}
+}
+
+/// A glowing box at a world position: `size` in metres along the axes of `orientation`.
+public struct SceneMarker {
+    public var position: SIMD3<Double>
+    public var orientation: simd_quatd
+    public var size: SIMD3<Float>
+    /// Linear emissive colour.
+    public var color: SIMD3<Float>
+    public init(position: SIMD3<Double>, orientation: simd_quatd = simd_quatd(angle: 0, axis: [0, 1, 0]),
+                size: SIMD3<Float>, color: SIMD3<Float>) {
+        self.position = position
+        self.orientation = orientation
+        self.size = size
+        self.color = color
+    }
 }
 
 public struct Lighting {
@@ -641,7 +659,16 @@ public final class Renderer {
             }
         }
 
-        // Pad ring + beacon (transparent, no depth write)
+        // Markers: unlit boxes, no curvature (they sit within arm's reach of the camera)
+        if !scene.markers.isEmpty { enc.setCullMode(.none) }
+        for marker in scene.markers {
+            let model = simd_float4x4(translation: (marker.position - cam.position).float3)
+                * simd_float4x4(marker.orientation.floatQuat) * simd_float4x4(scale: marker.size)
+            var draw = DrawUniforms(model: model, color: [0, 0, 0, 1], emissive: SIMD4(marker.color, 0), flags: [0, 1, 0, 0])
+            drawMesh(enc, box, &draw, &frame)
+            drawCalls += 1
+        }
+
         if let pc = scene.padCenter {
             if padRingCenter != pc {
                 padRing = SimpleMesh.groundRing(device: device, inner: Float(scene.padRadius * 0.82),

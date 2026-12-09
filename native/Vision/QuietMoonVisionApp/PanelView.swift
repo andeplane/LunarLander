@@ -167,6 +167,8 @@ private struct PausePanel: View {
             Spacer(minLength: 16)
             Text(model.status.controllerConnected || model.controllerName != nil
                  ? "Menu on the controller resumes"
+                 : model.status.handGestures
+                 ? "Pinch twice quickly while playing to come back here"
                  : "Look anywhere on the Moon and pinch to come back here")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -191,6 +193,17 @@ private struct IntroPanel: View {
         }
     }
 
+    /// Without a controller, on a device that tracks hands, the tips teach the hand gestures.
+    private var handsFirst: Bool {
+        model.controllerName == nil && model.settings.handControls && MoonHands.isSupported
+    }
+
+    private var tips: [String] {
+        handsFirst
+            ? mode.handTips(steering: model.settings.handSteering, swapHands: model.settings.swapHands)
+            : mode.controllerTips
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Label(mode.kicker.uppercased(), systemImage: mode.symbol)
@@ -207,7 +220,7 @@ private struct IntroPanel: View {
                 .padding(.top, 10)
 
             VStack(alignment: .leading, spacing: 18) {
-                ForEach(Array(mode.controllerTips.enumerated()), id: \.offset) { index, tip in
+                ForEach(Array(tips.enumerated()), id: \.offset) { index, tip in
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
                         Image(systemName: "\(index + 1).circle.fill")
                             .font(.title3)
@@ -238,9 +251,11 @@ private struct IntroPanel: View {
                 }
                 .buttonStyle(.borderless)
                 Spacer()
-                Text("or press A")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                if !handsFirst {
+                    Text("or press A")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(.top, 14)
         }

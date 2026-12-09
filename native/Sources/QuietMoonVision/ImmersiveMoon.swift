@@ -8,8 +8,9 @@
 //            seat or a chase view.
 // The head pose from ARKit world tracking is applied on top of each mode's
 // rig (cockpit, flyer, rover seat), so looking around works everywhere.
-// Flight and driving input come from a game controller; the front end talks
-// to the engine through MoonSession. A plain build on other platforms
+// Flight and driving input come from a game controller and from the player's
+// hands (pinch gestures, QuietMoonCore/Hands), which add up; the front end
+// talks to the engine through MoonSession. A plain build on other platforms
 // compiles to nothing.
 
 #if os(visionOS)
@@ -45,9 +46,10 @@ public struct QuietMoonImmersiveContent: ImmersiveSpaceContent {
     public var body: some ImmersiveSpaceContent {
         CompositorLayer(configuration: QuietMoonLayerConfiguration()) { [session] layerRenderer in
             // A look-and-pinch anywhere in the space (not on a window) opens the pause menu,
-            // so there is always a way out without a controller.
+            // so there is always a way out without a controller. While the hands fly the game
+            // a pinch is a control instead, and two quick pinches pause.
             layerRenderer.onSpatialEvent = { events in
-                if events.contains(where: { $0.phase == .ended }) { session.send(.pinch) }
+                if events.contains(where: { $0.phase == .ended }), !session.handGesturesActive { session.send(.pinch) }
             }
             let thread = Thread {
                 do {
@@ -71,6 +73,8 @@ final class VisionMoonEngine {
     static let farZ: Float = 100_000
     /// Compositor Services rejects a near plane under 0.1 m (cp_drawable_set_depth_range aborts).
     static let nearZ: Float = 0.1
+    /// Seconds after the last controller input before hand gestures count again.
+    static let handsAfterControllerDelay = 3.0
 
     let layerRenderer: LayerRenderer
     let session: MoonSession
@@ -78,6 +82,8 @@ final class VisionMoonEngine {
     let sampler = TerrainHeightSampler()
     let game: LanderGame
     let controller = VisionControllerInput()
+    let hands = VisionHandInput()
+    let handControls = HandControls()
     let arSession = ARKitSession()
     let worldTracking = WorldTrackingProvider()
     private let autopilot = Autopilot()
@@ -97,6 +103,13 @@ final class VisionMoonEngine {
     private var settings = GameSettings()
     private var held = false
     private var controllerConnected = false
+    /// Hand gestures are flying the game this frame (tracked, switched on, not on autoplay).
+    private var handsOn = false
+    /// When the controller was last touched: the hands stand down for a moment after, so
+    /// fingers on sticks and triggers are never read as pinches.
+    private var lastControllerInput = -Double.infinity
+    /// What to draw by the hands, in the tracking space.
+    private var handGuides: [HandGuideShape] = []
 
     // Explore
     private let flight = FreeFlight(position: .zero, baseSpeed: 20)
@@ -137,6 +150,7 @@ final class VisionMoonEngine {
                 continue
             case .invalidated:
                 arSession.stop()
+                hands.stop()
                 session.send(.ended)
                 return
             default:
@@ -156,6 +170,8 @@ final class VisionMoonEngine {
     private func enter(_ newMode: GameMode, now: Double) {
         mode = newMode
         modeStartTime = now
+        handControls.reset()
+        hands.restartScript()
         switch newMode {
         case .lander:
             game.startMission(game.missionIndex)
@@ -208,13 +224,30 @@ final class VisionMoonEngine {
         controllerConnected = pad.connected
         if pad.pressed.contains(.menu) { session.send(.menuButton) }
         if held && pad.pressed.contains(.a) { session.send(.confirm) }
+        if pad.isActive { lastControllerInput = now }
+        let handsNow = settings.handControls && !session.autoplay && hands.isRunning
+            && now - lastControllerInput > Self.handsAfterControllerDelay
+        if handsNow != handsOn {
+            handsOn = handsNow
+            session.setHandGestures(active: handsNow)
+        }
+        handControls.swapHands = settings.swapHands
+        handGuides = []
+        var handsFrame: HandsFrame?
+        if handsOn && !held {
+            handsFrame = hands.read(mode: mode, dt: dt, head: seatOrigin ?? SIMD3(0, 1.2, 0),
+                                    flying: game.phase == .flying)
+        } else {
+            // Behind a panel the hands press buttons: forget the grabs, and make them open up before the next one
+            handControls.reset()
+        }
         let t = now - modeStartTime
         var roverAlpha = 1.0
         if !held {
             switch mode {
-            case .lander: updateLander(pad, dt: dt, t: t)
-            case .explore: updateExplore(pad, dt: dt, t: t)
-            case .rover: roverAlpha = updateRover(pad, dt: dt, t: t)
+            case .lander: updateLander(pad, handsFrame, dt: dt, t: t)
+            case .explore: updateExplore(pad, handsFrame, dt: dt, t: t)
+            case .rover: roverAlpha = updateRover(pad, handsFrame, dt: dt, t: t)
             }
         }
         frame.endUpdate()
@@ -240,6 +273,12 @@ final class VisionMoonEngine {
         var scene = SceneState()
         scene.time = now - startTime
         let rig = makeRig(&scene, roverAlpha: roverAlpha, dt: held ? 0 : dt)
+        // The hand guides ride the same rig as the eyes, so they sit at the player's real hands
+        scene.markers = handGuides.map { shape in
+            SceneMarker(position: rig.position + rig.orientation.act(shape.center - seat),
+                        orientation: rig.orientation * shape.orientation,
+                        size: SIMD3(Float(shape.size.x), Float(shape.size.y), Float(shape.size.z)), color: shape.color)
+        }
 
         var views: [Renderer.RenderView] = []
         for (index, view) in drawable.views.enumerated() {
@@ -277,8 +316,23 @@ final class VisionMoonEngine {
 
     // MARK: Lander
 
-    private func updateLander(_ pad: ControllerFrame, dt: Double, t: Double) {
+    private func updateLander(_ pad: ControllerFrame, _ handsFrame: HandsFrame?, dt: Double, t: Double) {
         var input = VisionControllerInput.landerInput(pad, phase: game.phase, invertTilt: settings.invertY)
+        if let handsFrame {
+            // The hands add to the controller: tilt and twist steer, the lever hand sets the throttle
+            let engine = game.body.engine
+            let command = handControls.lander(handsFrame, dt: dt, flying: game.phase == .flying,
+                                              throttle: engine.hoverHold ? game.body.lastEffectiveThrottle : engine.lever,
+                                              steering: settings.handSteering)
+            input.tiltXAxis += command.tiltX
+            input.tiltYAxis += command.tiltY
+            input.yawAxis += command.yaw
+            if let throttle = command.throttle { input.throttleAbsolute = throttle }
+            input.confirm = input.confirm || command.confirm
+            input.hoverToggle = input.hoverToggle || command.hoverToggle
+            if command.pause { session.send(.menuButton) }
+            handGuides = handControls.landerGuides(command)
+        }
         if session.autoplay {
             let restart = input.restart
             input = game.phase == .flying ? autopilot.input(for: game) : LanderInput()
@@ -308,7 +362,7 @@ final class VisionMoonEngine {
         return -x * 1.4 * dt
     }
 
-    private func updateExplore(_ pad: ControllerFrame, dt: Double, t: Double) {
+    private func updateExplore(_ pad: ControllerFrame, _ handsFrame: HandsFrame?, dt: Double, t: Double) {
         let height: (Double, Double) -> Double = { [sampler] x, z in sampler.height(x, z) }
         if session.autoplay {
             // A slow, level cruise with a gentle turn, climbing to about 30 m
@@ -318,7 +372,14 @@ final class VisionMoonEngine {
             flight.step(dt: dt, move: move, ground: height)
             return
         }
-        flight.yaw += turn(pad.rightStick.x, dt: dt)
+        var hand = ExploreHandCommand()
+        if let handsFrame {
+            hand = handControls.explore(handsFrame, dt: dt)
+            if hand.pause { session.send(.menuButton) }
+            handGuides = handControls.exploreGuides(hand)
+        }
+        let turnAxis = pad.rightStick.x + hand.turn
+        flight.yaw += turn(min(max(turnAxis, -1), 1), dt: dt)
         if pad.pressed.contains(.dpadUp) { flight.scaleSpeed(by: 1.5) }
         if pad.pressed.contains(.dpadDown) { flight.scaleSpeed(by: 1 / 1.5) }
         if pad.pressed.contains(.y) { placeExplorer() }
@@ -329,7 +390,9 @@ final class VisionMoonEngine {
         let right = SIMD3(-flat.z, 0, flat.x)
         var move = look * pad.leftStick.y + right * pad.leftStick.x
         move.y += pad.rightTrigger - pad.leftTrigger
-        flight.step(dt: dt, move: move, boost: pad.rightShoulder, ground: height)
+        // A pushed hand flies the way it was pushed, in the flyer's frame
+        move += flight.orientation.act(hand.move)
+        flight.step(dt: dt, move: move, boost: pad.rightShoulder || hand.boost, ground: height)
     }
 
     // MARK: Rover
@@ -343,12 +406,18 @@ final class VisionMoonEngine {
     }
 
     /// Steps the rover at 60 Hz; returns the interpolation alpha.
-    private func updateRover(_ pad: ControllerFrame, dt: Double, t: Double) -> Double {
+    private func updateRover(_ pad: ControllerFrame, _ handsFrame: HandsFrame?, dt: Double, t: Double) -> Double {
         guard let rover else { return 1 }
-        var throttle = pad.rightTrigger - pad.leftTrigger
-        var steer = -pad.leftStick.x
+        var hand = RoverHandCommand()
+        if let handsFrame {
+            hand = handControls.rover(handsFrame, dt: dt)
+            if hand.pause { session.send(.menuButton) }
+            handGuides = handControls.roverGuides(hand)
+        }
+        var throttle = min(max(pad.rightTrigger - pad.leftTrigger + hand.throttle, -1), 1)
+        var steer = min(max(-pad.leftStick.x + hand.steer, -1), 1)
         var brake = pad.held.contains(.buttonB)
-        if pad.pressed.contains(.x) {
+        if pad.pressed.contains(.x) || hand.toggleView {
             roverChase.toggle()
             chaseSnap = true
         }
@@ -428,6 +497,7 @@ final class VisionMoonEngine {
         var s = MoonStatus()
         s.mode = mode
         s.controllerConnected = controllerConnected
+        s.handGestures = handsOn
         s.landerPhase = game.phase
         s.missionIndex = game.missionIndex
         switch mode {

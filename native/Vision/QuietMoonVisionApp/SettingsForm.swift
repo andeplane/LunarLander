@@ -4,6 +4,7 @@
 
 import SwiftUI
 import QuietMoonCore
+import QuietMoonVision
 
 struct SettingsForm: View {
     @Environment(AppModel.self) private var model
@@ -65,6 +66,29 @@ struct SettingsForm: View {
                 Text("Comfort")
             } footer: {
                 Text("Explore starts at the flight speed; the d-pad changes it in flight. Step turns are easier on the stomach.")
+            }
+
+            Section {
+                Toggle(isOn: $model.settings.handControls) {
+                    Text("Hand controls")
+                    Text("Pinch and hold to take the controls. Works next to a game controller.")
+                }
+                Picker("Lander steering", selection: $model.settings.handSteering) {
+                    Text("Tilt your hand").tag(HandSteering.tilt)
+                    Text("Move your hand").tag(HandSteering.move)
+                }
+                .disabled(!model.settings.handControls)
+                Toggle(isOn: $model.settings.swapHands) {
+                    Text("Swap hands")
+                    Text("Steer with the left hand; throttle and turn with the right.")
+                }
+                .disabled(!model.settings.handControls)
+            } header: {
+                Text("Hands")
+            } footer: {
+                Text(MoonHands.isSupported
+                     ? "Quiet Moon asks to follow your hands the first time you play. With hand controls on, pinch twice quickly to pause."
+                     : "Hand tracking is not available on this device.")
             }
 
             Section {

@@ -11,7 +11,7 @@ for Apple Vision Pro. The plan, architecture and milestones are in the
 | `QuietMoonCore` | Platform-free game logic ported line by line from `src/`: Alea PRNG and simplex noise (bit-identical to the npm packages), terrain relief, craters, chunk meshes, height sampler, LOD selection, the lander flight model (attitude controller, engine, rigid body), missions, pad search and scoring. |
 | `QuietMoonRender` | Metal renderer: chunk streaming on background threads, camera-relative rendering with planetary curvature, regolith (Lommel-Seeliger) lighting, sky with Milky Way, sun and Earth, 4× MSAA HDR and ACES tone mapping. The scene pass renders into any target so the visionOS host can reuse it per eye. |
 | `QuietMoonMac` | macOS app: SwiftUI window, Metal view, keyboard input, HUD and mission screens. |
-| `QuietMoonVision` | visionOS engine: a Compositor Services immersive space that renders the Moon per eye with head tracking and drives all three modes (Fly the Lander, Explore, Drive the Rover) from a game controller, plus offscreen Moon previews for the menu. |
+| `QuietMoonVision` | visionOS engine: a Compositor Services immersive space that renders the Moon per eye with head tracking and drives all three modes (Fly the Lander, Explore, Drive the Rover) from a game controller or the player's hands, plus offscreen Moon previews for the menu. |
 | `Vision/` | The Vision Pro app (XcodeGen project): main menu window, settings, controls, pause and intro panels. |
 | `QuietMoonCoreTests` | Golden tests against values generated from the TypeScript engine, plus physics sanity tests. |
 
@@ -67,7 +67,40 @@ Launch arguments for headless runs and screenshots:
 | `-pause [seconds]` | open the pause panel after the given delay (default 8) |
 | `-tips`, `-no-tips` | force the intro panel on or off |
 | `-fresh-previews` | re-render the menu previews instead of using the cache |
+| `-fake-hands` | scripted hands play the pinch gestures (the simulator has no hand tracking) |
 | `-no-audio` | accepted for scripts; the app plays no audio yet |
+
+### Hand controls
+
+On the headset the game can be played with bare hands (ARKit hand tracking;
+the app asks for permission the first time). A pinch that is held grabs a
+control, letting go releases it, and small glowing guides by the hands show
+what is held. Hands and a game controller add up; the hands stand down for
+three seconds after the controller is touched.
+
+| Mode | Gesture | Effect |
+| --- | --- | --- |
+| Lander | pinch once | begin the descent, next mission |
+| | right hand: pinch, hold and tilt (or move, a setting) | tilt the lander; twist to yaw; let go to level |
+| | left hand: pinch, hold and raise or lower | throttle lever (25 cm from idle to full) |
+| | left hand: pinch once | hover hold |
+| Explore | right hand: pinch, hold and push | fly that way, further is faster, a long push boosts |
+| | left hand: pinch, hold and move sideways | turn |
+| Rover | both hands: pinch, hold and turn like a wheel | steer |
+| | both hands: push away or pull back | drive, brake and reverse |
+| | one hand: pinch, hold and move | joystick |
+| | left hand: pinch once | driver's seat or chase view |
+| All | pinch twice quickly | pause |
+
+Settings has a Hands section (on/off, tilt or move steering, swap hands).
+With hand controls off, or where hands are not tracked, a single pinch in the
+space pauses as before.
+
+The gesture logic is platform-free (`QuietMoonCore/Hands`) and covered by
+`HandControlsTests`; `QuietMoonVision/VisionHandInput.swift` feeds it from
+ARKit. The simulator has no hand tracking, so `-fake-hands` runs scripted
+hands through the same code, for example
+`-mode lander -no-tips -fake-hands`.
 
 ## Keeping the two engines in step
 

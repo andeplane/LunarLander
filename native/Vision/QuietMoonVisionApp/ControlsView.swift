@@ -1,7 +1,9 @@
-// The game controller mapping for each mode, from the shared GameMode data.
+// The game controller mapping and the hand gestures for each mode, from the
+// shared GameMode data.
 
 import SwiftUI
 import QuietMoonCore
+import QuietMoonVision
 
 struct ControlsView: View {
     @Environment(AppModel.self) private var model
@@ -41,6 +43,32 @@ struct ControlsView: View {
             } footer: {
                 Text(model.controllerName.map { "\($0) connected. PlayStation controllers: A is ✕, B is ○, X is □, Y is △." }
                      ?? "Connect an Xbox, PlayStation or MFi controller in Settings › Bluetooth.")
+            }
+            if model.settings.handControls {
+                Section {
+                    ForEach(mode.handBindings(steering: model.settings.handSteering, swapHands: model.settings.swapHands),
+                            id: \.gesture) { binding in
+                        HStack(spacing: 18) {
+                            Image(systemName: binding.symbol)
+                                .font(.title2)
+                                .symbolRenderingMode(.hierarchical)
+                                .frame(width: 44)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(binding.action)
+                                Text(binding.gesture)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } header: {
+                    Text("Hands")
+                } footer: {
+                    Text(MoonHands.isSupported
+                         ? "Let go to release a control. Hand controls wait a moment after you touch a controller."
+                         : "Hand tracking is not available on this device.")
+                }
             }
         }
         .navigationTitle("Controls")
