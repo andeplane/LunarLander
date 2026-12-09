@@ -6,7 +6,7 @@
 //   --benchmark S       run S seconds after a 3 s warm-up, print fps, quit
 //   --fullscreen        start in full screen
 //   --offscreen [WxH]   render headless into an offscreen texture (works with the
-//                       screen locked); default 2880x1800
+//                       screen locked, and never opens a window); default 2880x1800
 //   --snapshot T1,T2    with --offscreen: write PNGs at these run times (seconds)
 //   --snapshot-dir DIR  where snapshots go (default /tmp)
 //   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
@@ -167,20 +167,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
-/// Entry point. Headless (--offscreen) runs skip SwiftUI altogether and run a bare
-/// NSApplication that may not show UI, so no window can ever appear.
+/// Entry point. Headless runs (--offscreen) must never put a window on screen, so they skip
+/// SwiftUI altogether (its WindowGroup opens a placeholder window whenever the display is
+/// awake) and run a bare NSApplication that cannot activate.
 @main
 enum Main {
+    private static let headlessDelegate = AppDelegate()
+
     static func main() {
-        if CommandLine.arguments.contains("--offscreen") {
-            let app = NSApplication.shared
-            let delegate = AppDelegate()
-            app.delegate = delegate
-            app.setActivationPolicy(.prohibited)
-            withExtendedLifetime(delegate) { app.run() }
-        } else {
+        guard CommandLine.arguments.contains("--offscreen") else {
             QuietMoonApp.main()
+            return
         }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        app.delegate = headlessDelegate
+        app.run()
     }
 }
 
