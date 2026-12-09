@@ -259,7 +259,8 @@ final class LowRoadMode {
         case .impacted, .crashed: d.stage = "LOST"
         case .goneRound: d.stage = "NO FLAME"
         }
-        if let left = road.timeToImpact, ![.home, .impacted, .crashed].contains(road.phase) {
+        // Once Heron has the stack the coast arc's impact time no longer applies (it goes negative).
+        if let left = road.timeToImpact, left > 0, ![.docked, .climbing, .home, .impacted, .crashed].contains(road.phase) {
             d.arc = "GROUND IN " + Self.clock(left)
             d.arcWarning = left < 6 * 60
         } else {

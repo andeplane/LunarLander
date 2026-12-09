@@ -744,6 +744,8 @@ final class HomePhase: CampaignPhaseHost {
                 if let left = road.timeToImpact {
                     director.objectives.setProgress(GettingHomeScript.Step.hold.rawValue, "ground in " + LowRoadMode.clock(left))
                 }
+            case .docked, .climbing:
+                director.objectives.setProgress(GettingHomeScript.Step.hold.rawValue, "hard dock")
             default:
                 break
             }
