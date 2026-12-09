@@ -103,7 +103,8 @@ final class DustTests: XCTestCase {
                         speed: 3.6, wheelRadius: 0.4, dt: 1, carry: &carry, ground: level)
         XCTAssertGreaterThan(field.emitted, 300)
         for g in field.grains.prefix(field.emitted) {
-            XCTAssertGreaterThanOrEqual(g.originZ, 0)        // let go behind the contact patch
+            // let go behind the contact patch (grain origins are stored relative to the field's anchor)
+            XCTAssertGreaterThanOrEqual(Double(g.originZ) + field.anchor.z, 0)
             XCTAssertGreaterThan(g.velocityY, 0)             // thrown upward
             XCTAssertLessThan(-g.velocityZ, 3.6)             // slower than the rover: it falls behind
             XCTAssertLessThan(g.velocityY, 3.0)
