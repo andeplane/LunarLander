@@ -61,7 +61,16 @@ final class AppModel {
     private(set) var controllerName: String?
 
     @ObservationIgnored private var actions: SceneActions?
-    @ObservationIgnored var menuOpen = false
+    @ObservationIgnored var menuOpen = false {
+        didSet {
+            // A panel nobody asked for (restored at launch) goes once the menu is there
+            guard menuOpen, !oldValue, panelOpen, panel == nil, phase == .menu else { return }
+            Task { @MainActor [weak self] in
+                guard let self, panelOpen, panel == nil, phase == .menu else { return }
+                actions?.dismissWindow(id: SceneID.panel)
+            }
+        }
+    }
     @ObservationIgnored var panelOpen = false
     @ObservationIgnored private var launched = false
 
@@ -93,6 +102,7 @@ final class AppModel {
     func launchSequence() async {
         guard !launched else { return }
         launched = true
+        runScript()
         if launch.menuSettings { showSettings = true }
         if launch.menuControls { showControls = true }
         if launch.immerse {
@@ -224,18 +234,69 @@ final class AppModel {
         loadPreviews()
     }
 
-    /// The panel only belongs over the Moon: if the system brings it up on its own (say, restoring
-    /// the last session), swap it for the main menu.
+    // MARK: Headless script (-script)
+
+    /// Runs the -script steps through the calls the panel's buttons make. A task of its own, so
+    /// closing the menu window (whose task started it) does not cancel it.
+    private func runScript() {
+        guard !launch.script.isEmpty else { return }
+        let start = ContinuousClock.now
+        Task { [weak self] in
+            for step in LaunchOptions.current.script {
+                try? await Task.sleep(until: start + .seconds(step.at), clock: .continuous)
+                guard let self else { return }
+                logScript("before \(step.action)\(step.argument.map { ":" + $0 } ?? "")")
+                await perform(step)
+                logScript("after \(step.action)")
+            }
+        }
+    }
+
+    private func perform(_ step: ScriptStep) async {
+        let mode = step.argument.flatMap(GameMode.init(rawValue:))
+        switch step.action {
+        case "pause": pause()
+        case "resume": resume()
+        case "restart": restart()
+        case "change": if let mode { change(to: mode) }
+        case "leave": await leave()
+        case "play": await play(mode ?? featured)
+        case "setting":
+            // sun=60, boulders=off, pebbles=on: what the Settings form's controls write
+            let pair = (step.argument ?? "").split(separator: "=").map(String.init)
+            guard pair.count == 2 else { return }
+            switch pair[0] {
+            case "sun": if let degrees = Double(pair[1]) { settings.sunElevationDeg = degrees }
+            case "boulders": settings.drawRocks = pair[1] != "off"
+            case "pebbles": settings.drawPebbles = pair[1] != "off"
+            default: break
+            }
+        default: break
+        }
+    }
+
+    private func logScript(_ what: String) {
+        NSLog("QuietMoon script %@: phase %@, panel %@, mode %@, menu window %@, panel window %@, sun %.0f, boulders %@",
+              what, "\(phase)", panel.map { "\($0)" } ?? "none", session.currentMode.rawValue,
+              menuOpen ? "open" : "closed", panelOpen ? "open" : "closed", settings.sunElevationDeg,
+              settings.drawRocks ? "on" : "off")
+    }
+
+    /// The panel is only shown when the app asks for it: if the system brings it up on its own (say,
+    /// restoring the last session), close it, and bring the menu back if nothing else is up.
     func panelAppeared() {
         if launch.autoplay { NSLog("QuietMoon panel appeared in phase %@", "\(phase)") }
         panelOpen = true
-        guard phase == .menu else { return }
+        guard panel == nil else { return }
         // After this pass of onAppear, so the panel has handed over its scene actions
         Task { @MainActor [weak self] in
-            guard let self, phase == .menu, let actions else { return }
-            panel = nil
-            if !menuOpen { actions.openWindow(id: SceneID.menu) }
-            actions.dismissWindow(id: SceneID.panel)
+            guard let self, panel == nil, let actions else { return }
+            // The system won't close the only window: then the menu closes it once it is up
+            if phase == .menu, !menuOpen {
+                actions.openWindow(id: SceneID.menu)
+            } else {
+                actions.dismissWindow(id: SceneID.panel)
+            }
         }
     }
 
