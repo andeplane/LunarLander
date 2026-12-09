@@ -148,11 +148,13 @@ public enum LanderInstrumentMath {
 
     /// Roll (degrees, clamped) and horizon shift for the attitude ball. The horizon is
     /// counter-rotated by the roll, then moved along its own vertical by `shift`
-    /// (+ = down), reaching `maxShift` at the pitch clamp.
+    /// (+ = down), reaching `maxShift` at the pitch clamp. It moves the same way as the real
+    /// horizon in the cockpit window: nose down (P +) raises it, nose up lowers it.
+    /// The web game (LanderHUD.ts) has the pitch shift the other way round.
     public static func horizon(pitchDeg: Double, rollDeg: Double, maxShift: Double) -> (rotationDeg: Double, shift: Double) {
         let pitch = min(max(pitchDeg, -attitudeClampDeg), attitudeClampDeg)
         let roll = min(max(rollDeg, -attitudeClampDeg), attitudeClampDeg)
-        return (-roll, pitch / attitudeClampDeg * maxShift)
+        return (-roll, -pitch / attitudeClampDeg * maxShift)
     }
 
     /// "+3°", "-12°", "+0°".

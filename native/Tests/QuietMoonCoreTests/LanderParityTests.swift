@@ -384,11 +384,13 @@ final class InstrumentGeometryTests: XCTestCase {
     }
 
     func testHorizonClampsAtThirtyDegrees() {
+        // Nose down 15° (P +): the horizon rises (negative shift), as it does in the window
         var h = M.horizon(pitchDeg: 15, rollDeg: -10, maxShift: 30)
-        XCTAssertEqual(h.shift, 15, accuracy: 1e-12)
+        XCTAssertEqual(h.shift, -15, accuracy: 1e-12)
         XCTAssertEqual(h.rotationDeg, 10, accuracy: 1e-12)
+        // Nose up past the clamp: the horizon sits at the bottom stop
         h = M.horizon(pitchDeg: -80, rollDeg: 55, maxShift: 30)
-        XCTAssertEqual(h.shift, -30, accuracy: 1e-12)
+        XCTAssertEqual(h.shift, 30, accuracy: 1e-12)
         XCTAssertEqual(h.rotationDeg, -30, accuracy: 1e-12)
     }
 

@@ -30,7 +30,7 @@ Status values:
 | Arrow-key navigation of menu, pause and settings buttons | Browser focus (Tab, Enter) | None beyond the shortcuts above | **Fix now** (P3): ↑/↓ or Tab moves a highlight, Return activates, on main menu, mode page and pause |
 | Esc while playing opens Pause | Yes, in every phase | Yes (closes the controls panel first if open) | Same |
 | Pause freezes simulation, silences audio, frees the mouse | Yes | Yes | Same |
-| Pause buttons | Continue, Settings, Main menu | Continue, Controls, Settings, Main menu | Mac extra (Photo mode button is added by the photo-mode work) |
+| Pause buttons | Continue, Settings, Main menu | Continue, Controls, Photo mode, Settings, Main menu | Mac extra |
 | Pause when the window loses focus | Explore only (pointer lock drops, which pauses) | Never; a descending lander keeps flying behind other apps | **Fix now** (P1): pause on focus loss while playing (not in headless or autoplay runs) |
 | Settings tabs | General, Video, Audio | Video, Audio, Controls, General | Same |
 | Setting: Cockpit mouse look (rover seat) | Yes, default on | Yes, default on | Same |
@@ -106,7 +106,8 @@ Status values:
 | Altitude above ground | Yes | Yes | Same |
 | Vertical speed coloured green/amber/red at 2 and 3 m/s | Yes, with ▲/▼ | Yes, signed number | Same |
 | Horizontal speed | Drift scope: dot shows drift relative to the nose, 3 m/s full scale, ring at 1.5 m/s | Drift scope on the left edge (same scale and ring), with the H/S number kept | Done |
-| Attitude | Ball with horizon (roll, pitch ±30°) and "P ±n° R ±n°" | Ball with horizon and "P ±n° R ±n°" under the drift scope on the left edge (the web has it at the bottom centre), same signs as the web; TILT number kept | Done |
+| Attitude | Ball with horizon (roll, pitch ±30°) and "P ±n° R ±n°" | Ball with horizon and "P ±n° R ±n°" under the drift scope on the left edge (the web has it at the bottom centre); TILT number kept | Done |
+| Attitude ball pitch direction | Nose down moves the ball's horizon down | Nose down moves it up, like the real horizon in the cockpit window (standard artificial horizon) | Differs, kept |
 | Throttle bar with hover tick | Yes | Yes, plus lever tick | Same |
 | "HOLD" badge while hover hold is on | Yes | "HOVER HOLD" | Same |
 | "ASSIST ×0.8" tag once hover hold has been used this mission | Yes | Yes, under the fuel readout | Done |
@@ -141,10 +142,10 @@ Status values:
 | Driver-seat look follows the cursor up to ±15° | Yes | Yes | Same |
 | Scroll does nothing | Yes | Silently changes the lander's chase distance | **Fix now** (P2): ignore scroll in the rover |
 | Vehicle model (speeds, steering, suspension, roll-over) | Reference | Port with tests | Same |
-| Boulders are solid | Yes, within 18 m | No | In progress (rover polish) |
-| Parking and recover avoid boulders | Yes | No | In progress (rover polish) |
-| Chase boom shortens at boulders as well as hills | Yes | Hills only | In progress (rover polish) |
-| Dash panel in the cab: velocity needle, heading, distance | Live | Static | In progress (rover polish) |
+| Boulders are solid | Yes, within 18 m | Yes, within 18 m: convex shapes fitted to the drawn rock meshes, read from the same instance buffers the renderer draws | Done |
+| Parking and recover avoid boulders | Yes | Yes; recover falls back to the last parking spot | Done |
+| Chase boom shortens at boulders as well as hills | Yes | Yes | Done |
+| Dash panel in the cab: velocity needle, heading, distance | Live | Live, repainted when a shown value changes | Done |
 | Where the rover starts | Under the camera, wherever you last were | Beside the lander's position, which before a landing is under a mission spawn 500 m or more from the pad | **Fix now** (P1): start where the player last was (Explore position, or beside the landed lander), otherwise near the landing site |
 | Trip distance resets each time you start driving | Yes | Never resets | **Fix now** (P2): reset on entry from the menu |
 | HUD: speed, trip, heading | Bottom left | Top left, plus wheels-down warning | Same |
@@ -165,7 +166,7 @@ Status values:
 | Frame cap | 60 fps, pixel ratio ≤ 1.25 | 120 fps, full Retina | Mac extra |
 | Tips | None are first-run only | Three per mode on first run | Mac extra |
 | Tips are marked seen as soon as they are queued, so leaving mid-sequence loses the rest; paused time counts against a tip | n/a | Present | **Fix now** (P3): mark seen when shown, pause the tip clock while paused |
-| Photo mode | No | Being added | In progress (photo mode) |
+| Photo mode | No | P or the pause screen: frozen game, free camera, sun, field of view and roll sliders, Save photo to `~/Pictures/Quiet Moon` | Mac extra |
 | Touch controls | Yes | n/a | Not planned |
 | Debug overlay, shader panel, wireframe keys, console helpers (`?debug=true`) | Yes | Frame rate counter, command-line flags | Not planned |
 | `native/README.md` describes the app as it is | n/a | Stale: says audio, scores, menus and other modes are missing | **Fix now** (P1) |
