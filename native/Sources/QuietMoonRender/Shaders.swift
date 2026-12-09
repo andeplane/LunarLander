@@ -827,8 +827,10 @@ fragment float4 tonemap_fragment(FSOut in [[stage_in]], constant FrameUniforms& 
     return float4(clamp(color, 0.0, peak), 1.0);
 }
 
-/// Copies (and, when the sizes differ, bilinearly scales) a finished image into the target.
-fragment float4 copy_fragment(FSOut in [[stage_in]], texture2d<float> src [[texture(0)]], sampler s [[sampler(0)]]) {
-    return float4(src.sample(s, in.uv).rgb, 1.0);
+/// Copies (and, when the sizes differ, bilinearly scales) a finished image into the target,
+/// clamped to 0...p.x (the display peak).
+fragment float4 copy_fragment(FSOut in [[stage_in]], constant float4& p [[buffer(0)]],
+                              texture2d<float> src [[texture(0)]], sampler s [[sampler(0)]]) {
+    return float4(clamp(src.sample(s, in.uv).rgb, 0.0, p.x), 1.0);
 }
 """#

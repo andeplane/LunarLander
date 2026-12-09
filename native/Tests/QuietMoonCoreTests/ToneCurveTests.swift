@@ -24,7 +24,8 @@ final class ToneCurveTests: XCTestCase {
             var last = -1.0
             for v in inputs {
                 let y = ToneCurve.extended(v, peak: peak)
-                XCTAssertGreaterThanOrEqual(y, last, "peak \(peak) at \(v)")
+                // Once the shoulder has saturated, the blend's last bit wobbles by an ulp or two
+                XCTAssertGreaterThanOrEqual(y, last - 1e-12 * peak, "peak \(peak) at \(v)")
                 // Hill's fit itself overshoots white by 1.6 % far up the curve; the shader clamps
                 XCTAssertLessThanOrEqual(y, peak * 1.017)
                 last = y

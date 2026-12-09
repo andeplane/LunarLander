@@ -516,7 +516,10 @@ public final class Renderer {
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+        // MetalFX sharpening over- and undershoots at hard edges: keep the result inside the display's range
+        var limit = SIMD4<Float>(format == .rgba16Float ? max(hdrHeadroom, 1) : 1, 0, 0, 0)
         enc.setRenderPipelineState(pipeline)
+        enc.setFragmentBytes(&limit, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         enc.setFragmentTexture(image, index: 0)
         enc.setFragmentSamplerState(clampSampler, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -540,8 +543,9 @@ public final class Renderer {
         d.outputHeight = target.height
         d.colorTextureFormat = source.pixelFormat
         d.outputTextureFormat = target.pixelFormat
-        // Float targets hold extended-range linear light; sRGB targets read back as linear 0...1
-        d.colorProcessingMode = target.pixelFormat == .rgba16Float ? .hdr : .linear
+        // Float targets hold extended-range linear light. MetalFX takes sRGB formats only in
+        // its perceptual mode, where it works on the encoded values
+        d.colorProcessingMode = target.pixelFormat == .rgba16Float ? .hdr : .perceptual
         guard let scaler = d.makeSpatialScaler(device: device) else { return nil }
         let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: target.pixelFormat, width: target.width,
                                                           height: target.height, mipmapped: false)
