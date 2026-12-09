@@ -55,6 +55,9 @@ struct OrbitFrame {
     float4 craftUp;      // xyz = local vertical at the craft, w = moonshine reaching it from below
     float4 params;       // x = simulation seconds, y = star brightness, z = craft ambient, w = sunlight on the craft (0..1)
     float4 viewport;     // xy = target size in pixels
+    float4x4 shadow;     // eye-relative inertial -> craft shadow map clip space
+    float4 shadowInfo;   // x = 1 when the craft shadow map is valid, y = texel size in uv, z = metres per uv unit
+    float4 ground;       // rgb = radiance of the sunlit ground below the craft
 };
 
 struct OrbitTerrain {
@@ -69,13 +72,18 @@ struct OrbitTerrain {
     float4 phase;        // xyz = eye position modulo 64 m
     float4 craft;        // xyz = craft in the patch frame (raised 1.8 m), w = 1 when it casts its shadow
     float4 tune;         // x = ambient, y = albedo gain, z = backscatter, w = opposition surge
-    float4 tune2;        // x = has albedo map, y = grain strength
+    float4 tune2;        // x = has albedo map, y = grain strength, z = craft shadow map valid, w = Seeliger cap
+    float4x4 craftShadow; // patch frame (eye-relative) -> craft shadow map clip space
+    float4 shadowInfo;   // y = texel size in uv, z = metres per uv unit
+    float4 glow;         // xyz = engine light in the patch frame, w = its strength
+    float4 blast;        // xyz = point on the ground under the engine (patch frame), w = dust blast strength
+    float4 time;         // x = seconds
 };
 
 struct OrbitDraw {
     float4x4 model;      // local -> inertial relative to the eye
     float4 color;
-    float4 params;       // model: x = has texture. jet: x = gain
+    float4 params;       // model: x = has texture, y = metalness, z = roughness, w = foil crinkle. jet: x = gain
 };
 
 struct OrbitPlume {
@@ -84,7 +92,7 @@ struct OrbitPlume {
     float4 up;
     float4 eye;
     float4 params;       // x = nozzle radius, y = reach, z = power, w = flow
-    float4 tune;         // x = gain
+    float4 tune;         // x = haze gain, y = core gain, z = number of slices
 };
 
 struct OrbitLine {
@@ -311,10 +319,10 @@ vertex OrbitTerrainVSOut orbit_terrain_vertex(uint vid [[vertex_id]],
 }
 
 // Lommel-Seeliger style response of regolith (Shaders.swift regolithResponse).
-static float orbitRegolithResponse(float3 n, float3 v, float3 l, float backscatter, float surgeAmount) {
+static float orbitRegolithResponse(float3 n, float3 v, float3 l, float backscatter, float surgeAmount, float cap) {
     float nl = max(dot(n, l), 0.0);
     float nv = max(dot(n, v), 0.0);
-    float seeliger = min(2.0 / (nl + nv + 0.04), 3.0);
+    float seeliger = min(2.0 / (nl + nv + 0.04), cap);
     float phaseAngle = acos(clamp(dot(v, l), -1.0, 1.0));
     float surge = 1.0 + surgeAmount * exp(-phaseAngle / 0.3);
     float phase = 1.0 - 0.3 * backscatter * smoothstep(0.6, 2.6, phaseAngle);
@@ -325,11 +333,40 @@ static float regolithGrain(texture2d<float> regolith, sampler s, float3 coords, 
     return dot(weights, float3(regolith.sample(s, coords.yz).r, regolith.sample(s, coords.zx).r, regolith.sample(s, coords.xy).r));
 }
 
+// Sixteen points on a disc (golden-angle spiral) for the soft shadow of the craft.
+static float2 orbitDiscTap(int i, float turn) {
+    float r = sqrt((float(i) + 0.5) / 16.0);
+    float a = float(i) * 2.39996323 + turn;
+    return r * float2(cos(a), sin(a));
+}
+
+static float orbitScreenNoise(float2 pixel) {
+    return fract(52.9829189 * fract(dot(pixel, float2(0.06711056, 0.00583715))));
+}
+
+// How much of the sun the craft hides from a point of the ground: the shadow map is an
+// orthographic view along the sunlight, so it reaches any distance below the craft, and
+// the penumbra widens with that distance like the real one (the sun is half a degree wide).
+static float orbitCraftShadow(depth2d<float> map, sampler s, float3 clip, float alongSun, float2 info, float2 pixel) {
+    float2 uv = float2(0.5 + 0.5 * clip.x, 0.5 - 0.5 * clip.y);
+    float radius = (0.02 + 0.0047 * alongSun) / info.y;
+    if (any(uv < float2(-radius)) || any(uv > float2(1.0 + radius))) return 0.0;
+    float turn = ORBIT_TAU * orbitScreenNoise(pixel);
+    float hidden = 0.0;
+    for (int i = 0; i < 16; i++) {
+        float2 at = uv + orbitDiscTap(i, turn) * max(radius, 0.75 * info.x);
+        float d = map.sample(s, at);
+        hidden += (d < 0.9999 && d < clip.z - 0.004) ? 1.0 : 0.0;
+    }
+    return hidden / 16.0;
+}
+
 fragment float4 orbit_terrain_fragment(OrbitTerrainVSOut in [[stage_in]], constant OrbitTerrain& u [[buffer(1)]],
                                        texture2d<float> atlas [[texture(0)]], texture2d<float> albedoMap [[texture(1)]],
                                        texture2d<float> regolith [[texture(2)]],
+                                       depth2d<float> craftShadowMap [[texture(3)]],
                                        sampler gs [[sampler(0)]], sampler globeSampler [[sampler(1)]],
-                                       sampler grainSampler [[sampler(2)]]) {
+                                       sampler grainSampler [[sampler(2)]], sampler shadowSampler [[sampler(3)]]) {
     float3x3 patchToWorld = float3x3(u.axisRight.xyz, u.axisUp.xyz, u.axisForward.xyz);
     float3 n = normalize(in.patchRadial);
     float3 worldNormal = patchToWorld * n;
@@ -365,20 +402,53 @@ fragment float4 orbit_terrain_fragment(OrbitTerrainVSOut in [[stage_in]], consta
     float3 v = normalize(-surface);
     float3 l = u.sun.xyz;
     float3 e = u.earth.xyz;
-    float backscatter = u.tune.z, surge = u.tune.w;
-    float sunLight = u.sun.w * max(dot(normal, l), 0.0) * orbitRegolithResponse(normal, v, l, backscatter, surge);
-    // Project the vehicle's contact shadow along sunlight onto the actual relief.
+    float backscatter = u.tune.z, surge = u.tune.w, cap = u.tune2.w;
+    float sunLight = u.sun.w * max(dot(normal, l), 0.0) * orbitRegolithResponse(normal, v, l, backscatter, surge, cap);
+    // The vehicle's shadow, cast along the sunlight onto the actual relief.
     float3 toCraft = u.craft.xyz - surface;
     float alongSun = dot(toCraft, l);
-    if (u.craft.w > 0.5 && alongSun > 0.0 && alongSun < 70.0) {
-        float separation = length(toCraft - l * alongSun);
-        float shadow = (1.0 - smoothstep(1.6, 2.5 + alongSun * 0.018, separation)) * (1.0 - smoothstep(28.0, 70.0, alongSun));
-        sunLight *= 1.0 - 0.64 * shadow;
+    if (u.craft.w > 0.5 && alongSun > 0.0) {
+        if (u.tune2.z > 0.5) {
+            if (alongSun < 420.0) {
+                float3 clip = (u.craftShadow * float4(surface, 1.0)).xyz;
+                float hidden = orbitCraftShadow(craftShadowMap, shadowSampler, clip, alongSun, u.shadowInfo.yz, in.position.xy);
+                sunLight *= 1.0 - 0.94 * hidden * (1.0 - smoothstep(160.0, 420.0, alongSun));
+            }
+        } else if (alongSun < 70.0) {
+            // No shadow map (the model is missing): the web's soft disc
+            float separation = length(toCraft - l * alongSun);
+            float shadow = (1.0 - smoothstep(1.6, 2.5 + alongSun * 0.018, separation)) * (1.0 - smoothstep(28.0, 70.0, alongSun));
+            sunLight *= 1.0 - 0.64 * shadow;
+        }
     }
     float3 earthLight = float3(0.667, 0.733, 0.8)
-        * (u.earth.w * max(dot(normal, e), 0.0) * orbitRegolithResponse(normal, v, e, backscatter, surge));
+        * (u.earth.w * max(dot(normal, e), 0.0) * orbitRegolithResponse(normal, v, e, backscatter, surge, cap));
     float3 ambient = float3(1.0, 0.96, 0.9) * u.tune.x;
-    float3 color = rock * (u.tune.y / ORBIT_PI) * (float3(sunLight) + earthLight + ambient);
+    float3 light = float3(sunLight) + earthLight + ambient;
+    // The descent engine lights the ground under it during the last metres
+    if (u.glow.w > 0.0) {
+        float3 toGlow = u.glow.xyz - surface;
+        float d2 = dot(toGlow, toGlow);
+        if (d2 < 3600.0) {
+            float facing = max(dot(normal, toGlow * rsqrt(max(d2, 1e-4))), 0.0);
+            light += float3(1.0, 0.62, 0.36) * (u.glow.w * facing / (d2 + 6.0)) * (1.0 - smoothstep(1600.0, 3600.0, d2));
+        }
+    }
+    float3 color = rock * (u.tune.y / ORBIT_PI) * light;
+    // Dust driven out along the ground by the exhaust: thin fast streaks radiating from under the bell
+    if (u.blast.w > 0.0) {
+        float3 fromBlast = surface - u.blast.xyz;
+        float range = length(fromBlast);
+        if (range < 60.0) {
+            float bearing = atan2(fromBlast.z, fromBlast.x) / ORBIT_TAU;
+            float flow = u.time.x * 1.9;
+            float streaks = regolith.sample(grainSampler, float2(bearing * 9.0, range * 0.035 - flow)).r
+                          * regolith.sample(grainSampler, float2(bearing * 23.0 + 0.37, range * 0.011 - flow * 0.6)).r;
+            float sheet = u.blast.w * exp(-range / 11.0) * smoothstep(0.4, 2.2, range) * (0.25 + 3.2 * streaks);
+            float3 dust = float3(0.36, 0.34, 0.31) * (u.tune.y / ORBIT_PI) * (u.sun.w * max(dot(n, l), 0.0) * 1.35 + u.tune.x);
+            color = mix(color, dust, clamp(sheet, 0.0, 0.85));
+        }
+    }
     return float4(color, 1.0);
 }
 
@@ -387,8 +457,47 @@ struct OrbitModelVSOut {
     float4 position [[position]];
     float3 rel;
     float3 normal;
+    float3 local;
     float2 uv;
 };
+
+// Depth-only view of the craft from the sun (its own shadow map).
+vertex float4 orbit_shadow_vertex(uint vid [[vertex_id]],
+                                  const device packed_float3* positions [[buffer(0)]],
+                                  constant OrbitDraw& d [[buffer(4)]]) {
+    return d.model * float4(float3(positions[vid]), 1.0);
+}
+
+static float3 orbitHash33(float3 p) {
+    p = fract(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+// Crinkled foil: flat facets a few centimetres across, each tilted its own way.
+static float3 orbitFoilTilt(float3 p) {
+    float3 cell = floor(p), fr = p - cell;
+    float best = 8.0;
+    float3 tilt = float3(0.0);
+    for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        float3 o = float3(x, y, z);
+        float3 h = orbitHash33(cell + o);
+        float3 d = o + h - fr;
+        float dist = dot(d, d);
+        if (dist < best) { best = dist; tilt = orbitHash33(cell + o + 17.0) * 2.0 - 1.0; }
+    }
+    return tilt;
+}
+
+static float orbitCraftSun(depth2d<float> map, sampler cmp, float3 clip, float texel) {
+    float2 uv = float2(0.5 + 0.5 * clip.x, 0.5 - 0.5 * clip.y);
+    if (any(uv < float2(0.0)) || any(uv > float2(1.0))) return 1.0;
+    float lit = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        lit += map.sample_compare(cmp, uv + float2(x, y) * texel * 1.25, clip.z);
+    }
+    return lit / 9.0;
+}
 
 vertex OrbitModelVSOut orbit_model_vertex(uint vid [[vertex_id]],
                                           const device packed_float3* positions [[buffer(0)]],
@@ -399,6 +508,7 @@ vertex OrbitModelVSOut orbit_model_vertex(uint vid [[vertex_id]],
     OrbitModelVSOut o;
     float3 rel = (d.model * float4(float3(positions[vid]), 1.0)).xyz;
     o.rel = rel;
+    o.local = float3(positions[vid]);
     float3 c0 = d.model[0].xyz, c1 = d.model[1].xyz, c2 = d.model[2].xyz;
     o.normal = normalize(float3x3(cross(c1, c2), cross(c2, c0), cross(c0, c1)) * float3(normals[vid]));
     o.uv = float2(uvs[vid]);
@@ -408,21 +518,60 @@ vertex OrbitModelVSOut orbit_model_vertex(uint vid [[vertex_id]],
 
 fragment float4 orbit_model_fragment(OrbitModelVSOut in [[stage_in]], bool front [[front_facing]],
                                      constant OrbitFrame& f [[buffer(3)]], constant OrbitDraw& d [[buffer(4)]],
-                                     texture2d<float> albedoMap [[texture(0)]], sampler s [[sampler(0)]]) {
-    float3 n = normalize(in.normal) * (front ? 1.0 : -1.0);   // double-sided panels
+                                     texture2d<float> albedoMap [[texture(0)]], depth2d<float> shadowMap [[texture(1)]],
+                                     sampler s [[sampler(0)]], sampler shadowCompare [[sampler(1)]]) {
+    float3 meshNormal = normalize(in.normal) * (front ? 1.0 : -1.0);   // double-sided panels
+    float3 n = meshNormal;
     float3 albedo = d.color.rgb;
     if (d.params.x > 0.5) albedo *= albedoMap.sample(s, in.uv).rgb;
+    float metal = d.params.y, rough = clamp(d.params.z, 0.08, 1.0), crinkle = d.params.w;
+    if (crinkle > 0.0) {
+        // Thermal blanket: crumpled facets, larger folds under them
+        float3 tilt = orbitFoilTilt(in.local * 21.0) * 0.5 + orbitFoilTilt(in.local * 6.5 + 5.3) * 0.5;
+        float3x3 toWorld = float3x3(d.model[0].xyz, d.model[1].xyz, d.model[2].xyz);
+        float3 bend = normalize(toWorld * tilt);
+        n = normalize(n + crinkle * (bend - n * dot(bend, n)) * length(tilt));
+    }
     float3 v = normalize(-in.rel);
     float3 l = f.sunDir.xyz;
+    float nl = max(dot(n, l), 0.0);
+    float nv = max(dot(n, v), 1e-3);
+
+    // Sunlight, unless another part of the craft (or the Moon) is in the way
+    float sunVis = f.params.w;
+    if (f.shadowInfo.x > 0.5 && dot(meshNormal, l) > 0.0) {
+        float3 clip = (f.shadow * float4(in.rel + meshNormal * 0.03, 1.0)).xyz;
+        clip.z -= 0.0025;
+        sunVis *= orbitCraftSun(shadowMap, shadowCompare, clip, f.shadowInfo.y);
+    } else if (dot(meshNormal, l) <= 0.0) {
+        sunVis = 0.0;
+    }
+
+    float3 diffuse = albedo * (1.0 - metal);
+    float3 f0 = mix(float3(0.04), albedo, metal);
+    float a = rough * rough, a2 = a * a;
     float3 h = normalize(l + v);
-    float sun = f.sunDir.w * f.params.w * max(dot(n, l), 0.0);
-    float sheen = 0.04 * pow(max(dot(n, h), 0.0), 8.0);
-    // Sunlit ground below fills the shaded underside; earthshine and a little fill do the rest
-    float below = 0.5 - 0.5 * dot(n, f.craftUp.xyz);
-    float3 fill = float3(0.667, 0.733, 0.8) * (f.earthDir.w * max(dot(n, f.earthDir.xyz), 0.0))
-                + float3(1.0, 0.97, 0.92) * (f.craftUp.w * below)
-                + float3(f.params.z);
-    float3 lit = (albedo / ORBIT_PI + sheen) * sun + albedo / ORBIT_PI * fill;
+    float nh = max(dot(n, h), 0.0);
+    float dd = nh * nh * (a2 - 1.0) + 1.0;
+    float D = a2 / (ORBIT_PI * dd * dd);
+    float k = a * 0.5;
+    float G = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    float3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    float3 spec = min(D * G * F / max(4.0 * nv * nl, 1e-3), float3(24.0));
+    float3 lit = (diffuse / ORBIT_PI + spec) * (f.sunDir.w * sunVis * nl);
+
+    // The sunlit Moon below is the only other big light: it fills surfaces that face down
+    // and shows as a grey horizon in anything shiny. The sky above is black.
+    float3 up = f.craftUp.xyz;
+    float3 ground = f.ground.rgb;
+    lit += diffuse * ground * (0.5 - 0.5 * dot(n, up));
+    float3 r = reflect(-v, n);
+    float3 fr = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+    float below = smoothstep(0.08 + 0.5 * rough, -0.12 - 0.6 * rough, dot(r, up));
+    lit += fr * ground * below;
+    // Earthshine and a trace of fill
+    lit += (diffuse + 0.5 * f0 * metal) / ORBIT_PI
+         * (float3(0.667, 0.733, 0.8) * (f.earthDir.w * max(dot(n, f.earthDir.xyz), 0.0)) + float3(f.params.z));
     return float4(lit, 1.0);
 }
 
@@ -448,7 +597,7 @@ vertex OrbitPlumeVSOut orbit_plume_vertex(uint vid [[vertex_id]],
         + right * (dot(abs(right), halfBox) * position.x)
         + up * (dot(abs(up), halfBox) * position.y)
         + eye * (depth * position.z);
-    o.stepLength = 2.0 * depth / 32.0;
+    o.stepLength = 2.0 * depth / p.tune.z;
     float4 rel = p.model * float4(o.gas * p.params.x, 1.0);
     o.position = f.viewProj * float4(rel.xyz, 1.0);
     return o;
@@ -474,7 +623,14 @@ fragment float4 orbit_plume_fragment(OrbitPlumeVSOut in [[stage_in]], constant O
         * (1.0 - smoothstep(0.52, 1.0, progress));
     float opacity = density * in.stepLength * (0.19 + 0.08 * power) * sqrt(max(power, 0.0)) / (1.0 + 0.10 * aft);
     float3 tint = mix(float3(0.70, 0.47, 0.35), float3(0.40, 0.40, 0.53), smoothstep(0.0, 0.39, progress));
-    return float4(tint * (opacity * p.tune.x), 0.0);
+    float3 glow = tint * (opacity * p.tune.x);
+    // Hot gas leaving the bell: a narrow bright core that cools from amber to violet within a few radii
+    float coreWidth = 0.42 + 0.16 * aft;
+    float core = exp(-radiusSquared / (coreWidth * coreWidth)) * exp(-0.55 * aft) / (coreWidth * coreWidth)
+        * (0.85 + 0.15 * sin(aft * 3.1 - flow * 2.3));
+    float3 coreTint = mix(float3(1.0, 0.66, 0.34), float3(0.50, 0.46, 0.95), smoothstep(0.0, 4.5, aft));
+    glow += coreTint * (core * in.stepLength * p.tune.y * power * (0.35 + 0.65 * power));
+    return float4(glow, 0.0);
 }
 
 // --- RCS jets (RCSJets.ts): a cone along +Y, mouth at the origin ---

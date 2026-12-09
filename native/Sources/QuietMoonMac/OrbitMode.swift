@@ -198,6 +198,22 @@ final class OrbitMode {
         refreshIn = 0
     }
 
+    /// Scripted camera (--camera flight:yaw,pitch,range or map:yaw,pitch,range): angles in radians;
+    /// the flight range is in metres, the map range relative to the whole-Moon view.
+    func setCamera(_ mode: OrbitCameraRig.Mode, yaw: Double, pitch: Double, range: Double?) {
+        chooseView(mode)
+        switch mode {
+        case .flight:
+            rig.flightYaw = yaw
+            rig.flightPitch = pitch
+            if let range { rig.flightRange = range }
+        case .map:
+            rig.mapYaw = yaw
+            rig.mapPitch = pitch
+            if let range { rig.mapRange = range }
+        }
+    }
+
     func focusVessel() { rig.focusVessel(aspect: lastAspect) }
     func focusMoon() { rig.focusMoon() }
 
@@ -352,6 +368,7 @@ final class OrbitMode {
         scene.rcsFiring = flying ? s.rcsFiring : []
         scene.elapsed = s.elapsed
         scene.eyeClearance = max(0, flight.groundClearance(view.eye))
+        scene.craftClearance = max(0, flight.groundClearance(s.position))
         return scene
     }
 
@@ -559,11 +576,18 @@ extension GameController {
     /// One frame of the mode: keys were already handled in gatherInput.
     func orbitFrame(_ scene: inout SceneState, dt: Double, time: Double, frozen: Bool, aspect: Double) {
         guard let orbit else { return }
-        if let name = options.camera, time >= options.cameraAt, !orbitCameraScripted, name.hasPrefix("map") {
-            // --camera map[@T] opens the orbit map; map-lm also zooms in on the module
+        if let name = options.camera, time >= options.cameraAt, !orbitCameraScripted {
             orbitCameraScripted = true
-            orbit.chooseView(.map)
-            if name == "map-lm" { orbit.focusVessel() }
+            let parts = name.split(separator: ":")
+            let numbers = parts.count > 1 ? parts[1].split(separator: ",").compactMap { Double($0) } : []
+            if numbers.count >= 2, let mode = OrbitCameraRig.Mode(rawValue: String(parts[0])) {
+                // --camera flight:yaw,pitch[,range] or map:yaw,pitch[,range] poses the camera for a screenshot
+                orbit.setCamera(mode, yaw: numbers[0], pitch: numbers[1], range: numbers.count > 2 ? numbers[2] : nil)
+            } else if name.hasPrefix("map") {
+                // --camera map[@T] opens the orbit map; map-lm also zooms in on the module
+                orbit.chooseView(.map)
+                if name == "map-lm" { orbit.focusVessel() }
+            }
         }
         orbit.update(dt: dt, keys: keys, frozen: frozen)
         if frozen { audio.synth?.silence() } else { audio.synth?.update(throttle: orbit.engineSound, rcs: orbit.rcsSound) }

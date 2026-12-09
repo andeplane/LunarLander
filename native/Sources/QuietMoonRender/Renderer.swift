@@ -437,6 +437,7 @@ public final class Renderer {
                                          sun: lighting.sunDirection, planetRadius: lighting.planetRadius,
                                          terrain: terrain, lander: landerShadow)
 
+        if let orbit = scene.orbit { orbitRenderer?.prepare(cmd: cmd, scene: orbit, lander: landerModel) }
         for view in views {
             var eyeScene = scene
             eyeScene.camera = view.camera

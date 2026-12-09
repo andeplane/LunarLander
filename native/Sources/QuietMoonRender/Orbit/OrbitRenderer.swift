@@ -35,6 +35,8 @@ public struct OrbitScene {
     public var sunDirection: SIMD3<Double>
     /// max(0, flight.groundClearance(view.eye)).
     public var eyeClearance = 0.0
+    /// Height of the landing feet above the ground under them (engine light and dust on the ground).
+    public var craftClearance = 1e9
     /// Map view coast path (inertial metres); empty hides it.
     public var trajectory: [SIMD3<Double>] = []
     public var trajectoryOpacity = 1.0
@@ -60,6 +62,9 @@ struct OrbitFrameUniforms {
     var craftUp: SIMD4<Float>
     var params: SIMD4<Float>
     var viewport: SIMD4<Float>
+    var shadow: simd_float4x4
+    var shadowInfo: SIMD4<Float>
+    var ground: SIMD4<Float>
 }
 
 struct OrbitTerrainUniforms {
@@ -75,6 +80,11 @@ struct OrbitTerrainUniforms {
     var craft: SIMD4<Float>
     var tune: SIMD4<Float>
     var tune2: SIMD4<Float>
+    var craftShadow: simd_float4x4
+    var shadowInfo: SIMD4<Float>
+    var glow: SIMD4<Float>
+    var blast: SIMD4<Float>
+    var time: SIMD4<Float>
 }
 
 struct OrbitDrawUniforms {
@@ -123,16 +133,26 @@ public final class OrbitRenderer {
     /// Lommel-Seeliger weight (0 = Lambert) and opposition surge of the regolith.
     public var backscatter: Float = 0.6
     public var oppositionSurge: Float = 0.35
+    /// Ceiling of the Seeliger term: how much brighter ground seen edge-on (the limb) may get.
+    public var seeligerCap: Float = 2.2
     /// Regolith grain and its bump close to the eye (0 turns it off).
     public var grainStrength: Float = 1.0
     public var starBrightness: Float = 0.9
     /// Direction to the Earth, inertial. Low over the horizon ahead of the opening camera.
     public var earthDirection: SIMD3<Double> = simd_normalize(SIMD3<Double>(0.122, 0.591, 0.798))
-    /// Flat fill on the craft, and the light bounced up at it from sunlit ground.
-    public var craftAmbient: Float = 0.12
-    public var moonshine: Float = 0.36
+    /// Flat fill on the craft, and the radiance of the sunlit ground below it (it lights the
+    /// underside and shows in the foil).
+    public var craftAmbient: Float = 0.05
+    public var moonshine: Float = 0.3
+    /// Descent plume: the faint wide haze of the web game and the bright core at the bell.
     public var plumeGain: Float = 1.6
+    public var plumeCoreGain: Float = 0.9
     public var rcsGain: Float = 1.2
+    /// Light the engine throws on the ground near touchdown, and the dust it drives along the surface.
+    public var engineGlow: Float = 70
+    public var dustBlast: Float = 1.0
+    /// Crinkle of the thermal blankets (0 = smooth panels).
+    public var foilCrinkle: Float = 1.0
     /// Coast path brightness and width (device pixels per web CSS pixel).
     public var lineGain: Float = 1.0
     public var lineScale: Float = 2.0
@@ -142,7 +162,10 @@ public final class OrbitRenderer {
     private static let sectors = 160
     private static let rings = 128
     private static let indicesPerSector = 3 + 6 * (rings - 1)
-    private static let plumeSlices = 32
+    private static let plumeSlices = 64
+    /// Half the side of the craft's own shadow map, in metres, and its resolution.
+    private static let shadowExtent = 6.8
+    private static let shadowSize = 2048
     /// Inner lip of the descent engine bell in LM model space, and its radius (LanderVisuals.ts).
     private static let descentExitY: Float = 0.407138
     private static let descentNozzleRadius: Float = 0.454
@@ -161,6 +184,13 @@ public final class OrbitRenderer {
     private let plumePipeline: MTLRenderPipelineState
     private let jetPipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState
+    private let shadowPipeline: MTLRenderPipelineState
+    private let shadowDepth: MTLDepthStencilState
+    private let shadowMap: MTLTexture
+    private let shadowCompare: MTLSamplerState
+    private let shadowPoint: MTLSamplerState
+    /// Craft-relative inertial metres -> shadow clip space, when this frame's map was drawn.
+    private var shadowFromCraft: simd_float4x4?
     private let depthWrite: MTLDepthStencilState
     private let depthRead: MTLDepthStencilState
     private let depthOff: MTLDepthStencilState
@@ -229,6 +259,34 @@ public final class OrbitRenderer {
         plumePipeline = try pipeline("orbit_plume_vertex", "orbit_plume_fragment", .additive)
         jetPipeline = try pipeline("orbit_jet_vertex", "orbit_jet_fragment", .additive)
         linePipeline = try pipeline("orbit_line_vertex", "orbit_line_fragment", .alpha)
+
+        // The craft's own shadow map: depth only, seen from the sun
+        guard let shadowVertex = lib.makeFunction(name: "orbit_shadow_vertex") else {
+            throw OrbitRendererError(description: "orbit shader function missing: orbit_shadow_vertex")
+        }
+        let spd = MTLRenderPipelineDescriptor()
+        spd.vertexFunction = shadowVertex
+        spd.depthAttachmentPixelFormat = .depth32Float
+        shadowPipeline = try device.makeRenderPipelineState(descriptor: spd)
+        let std = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: Self.shadowSize,
+                                                           height: Self.shadowSize, mipmapped: false)
+        std.usage = [.renderTarget, .shaderRead]
+        std.storageMode = .private
+        guard let shadowTexture = device.makeTexture(descriptor: std) else {
+            throw OrbitRendererError(description: "could not create the orbit shadow map")
+        }
+        shadowMap = shadowTexture
+        let sdd = MTLDepthStencilDescriptor()
+        sdd.depthCompareFunction = .less
+        sdd.isDepthWriteEnabled = true
+        shadowDepth = device.makeDepthStencilState(descriptor: sdd)!
+        let ssd = MTLSamplerDescriptor()
+        ssd.minFilter = .nearest; ssd.magFilter = .nearest
+        ssd.sAddressMode = .clampToEdge; ssd.tAddressMode = .clampToEdge
+        shadowPoint = device.makeSamplerState(descriptor: ssd)!
+        ssd.minFilter = .linear; ssd.magFilter = .linear
+        ssd.compareFunction = .lessEqual
+        shadowCompare = device.makeSamplerState(descriptor: ssd)!
 
         let dd = MTLDepthStencilDescriptor()
         dd.depthCompareFunction = .greater   // reversed Z
@@ -357,6 +415,64 @@ public final class OrbitRenderer {
 
     // MARK: Drawing
 
+    /// Where the body centre sits: gearHeight above the feet along the local vertical (web: vehicle.position.y).
+    private static func bodyCentre(_ scene: OrbitScene) -> SIMD3<Double> {
+        let radial = scene.craftPosition / max(simd_length(scene.craftPosition), 1)
+        return scene.craftPosition + radial * LanderConfig.gearHeight
+    }
+
+    /// Draws the craft's shadow map for this frame. Call before the scene pass, once per frame.
+    func prepare(cmd: MTLCommandBuffer, scene: OrbitScene, lander: LanderModel?) {
+        shadowFromCraft = nil
+        guard scene.drawCraft, let lander else { return }
+        let sun = simd_normalize(scene.sunDirection)
+        let radial = scene.craftPosition / max(simd_length(scene.craftPosition), 1)
+        var x = simd_cross(sun, radial)
+        if simd_length_squared(x) < 1e-6 { x = simd_cross(sun, abs(sun.x) < 0.9 ? SIMD3<Double>(1, 0, 0) : SIMD3<Double>(0, 1, 0)) }
+        x = simd_normalize(x)
+        let y = simd_cross(sun, x)
+        let extent = Self.shadowExtent
+        // The box is centred a little above the body centre so the legs and the antennas both fit
+        let lift = (radial * 0.6).float3
+        let fx = (x / extent).float3, fy = (y / extent).float3, fz = (sun / (-2 * extent)).float3
+        let rotation = simd_float4x4(columns: (SIMD4<Float>(fx.x, fy.x, fz.x, 0), SIMD4<Float>(fx.y, fy.y, fz.y, 0),
+                                               SIMD4<Float>(fx.z, fy.z, fz.z, 0), SIMD4<Float>(0, 0, 0.5, 1)))
+        let fromCraft = rotation * simd_float4x4(translation: -lift)
+
+        let pass = MTLRenderPassDescriptor()
+        pass.depthAttachment.texture = shadowMap
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1
+        pass.depthAttachment.storeAction = .store
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+        enc.setRenderPipelineState(shadowPipeline)
+        enc.setDepthStencilState(shadowDepth)
+        enc.setCullMode(.none)
+        enc.setDepthBias(1, slopeScale: 1.5, clamp: 0.002)
+        var draw = OrbitDrawUniforms(model: fromCraft * simd_float4x4(scene.craftOrientation.floatQuat) * lander.mount,
+                                     color: .zero, params: .zero)
+        enc.setVertexBytes(&draw, length: MemoryLayout<OrbitDrawUniforms>.stride, index: 4)
+        for part in lander.parts {
+            enc.setVertexBuffer(part.mesh.positions, offset: 0, index: 0)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: part.mesh.indexCount, indexType: .uint32,
+                                      indexBuffer: part.mesh.indices, indexBufferOffset: 0)
+        }
+        enc.endEncoding()
+        shadowFromCraft = fromCraft
+    }
+
+    /// Surface finish of an LM part, guessed from its colour (the model only carries flat colours):
+    /// amber and gold are thermal foil, the dark parts black blankets, the rest painted aluminium.
+    private func finish(of part: LanderModelPart) -> (metal: Float, rough: Float, crinkle: Float) {
+        if part.texture != nil { return (0, 0.6, 0) }
+        let c = part.color
+        let high = max(c.x, c.y, c.z), low = min(c.x, c.y, c.z)
+        if high > 0.05, (high - low) / high > 0.35 { return (0.42, 0.38, 0.5 * foilCrinkle) }
+        if high < 0.06 { return (0.1, 0.42, 0.22 * foilCrinkle) }
+        if high < 0.25 { return (0.25, 0.5, 0.1 * foilCrinkle) }
+        return (0.3, 0.5, 0.05 * foilCrinkle)
+    }
+
     /// Draws the whole orbit scene into an open scene pass (rgba16Float, depth32Float reversed Z, MSAA).
     func draw(_ enc: MTLRenderCommandEncoder, scene: OrbitScene, width: Int, height: Int,
               lander: LanderModel?, stars: MTLTexture?, earth: MTLTexture?) -> (calls: Int, triangles: Int) {
@@ -381,6 +497,9 @@ public final class OrbitRenderer {
         let offAxis = simd_length(scene.craftPosition - sun * alongSun)
         let craftSun = alongSun >= 0 ? 1.0 : smoothstepD(moonRadius - 500, moonRadius + 500, offAxis)
         let groundGlow = Double(moonshine) * max(simd_dot(craftRadial, sun), 0) * pow(moonRadius / craftRadius, 2)
+        let centre = Self.bodyCentre(scene)
+        let shadowTexel = 1 / Float(Self.shadowSize), shadowMetres = Float(2 * Self.shadowExtent)
+        let shadowFromEye = shadowFromCraft.map { $0 * simd_float4x4(translation: (eye - centre).float3) }
 
         var frame = OrbitFrameUniforms(
             viewProj: viewProj,
@@ -391,7 +510,10 @@ public final class OrbitRenderer {
             earthDir: SIMD4<Float>(earthDir.float3, earthshine),
             craftUp: SIMD4<Float>(craftRadial.float3, Float(groundGlow)),
             params: [Float(scene.elapsed.truncatingRemainder(dividingBy: 1000)), starBrightness, craftAmbient, Float(craftSun)],
-            viewport: [Float(width), Float(height), 0, 0])
+            viewport: [Float(width), Float(height), 0, 0],
+            shadow: shadowFromEye ?? matrix_identity_float4x4,
+            shadowInfo: [shadowFromEye == nil ? 0 : 1, shadowTexel, shadowMetres, 0],
+            ground: SIMD4<Float>(SIMD3<Float>(1.0, 0.97, 0.92) * Float(groundGlow), 0))
         let frameSize = MemoryLayout<OrbitFrameUniforms>.stride
 
         // Backdrop: stars, sun and Earth
@@ -453,6 +575,12 @@ public final class OrbitRenderer {
         }
         var craftInPatch = inPatch(scene.craftPosition - eye)
         craftInPatch.y += 1.8
+        // Engine light and dust on the ground during the last metres of a powered descent
+        let power = scene.drawCraft ? min(max(scene.throttle, 0), 1) : 0
+        let bodyUp = scene.craftOrientation.act(SIMD3<Double>(0, 1, 0))
+        let glowAt = inPatch(scene.craftPosition - bodyUp * 0.6 - eye)
+        let nearGround = 1 - smoothstepD(6, 34, scene.craftClearance)
+        let groundBelow = inPatch(scene.craftPosition - craftRadial * max(scene.craftClearance, 0) - eye)
         var terrain = OrbitTerrainUniforms(
             patchToClip: viewProj * patch,
             axisRight: SIMD4<Float>(right.float3, 0),
@@ -466,7 +594,12 @@ public final class OrbitRenderer {
                     Float(eye.z.truncatingRemainder(dividingBy: 64)), 0],
             craft: SIMD4<Float>(craftInPatch, scene.drawCraft ? 1 : 0),
             tune: [ambient, albedoGain, backscatter, oppositionSurge],
-            tune2: [albedo == nil ? 0 : 1, grainStrength, 0, 0])
+            tune2: [albedo == nil ? 0 : 1, grainStrength, shadowFromEye == nil ? 0 : 1, seeligerCap],
+            craftShadow: (shadowFromEye ?? matrix_identity_float4x4) * patch,
+            shadowInfo: [0, shadowTexel, shadowMetres, 0],
+            glow: SIMD4<Float>(glowAt, engineGlow * Float(power * (1 - smoothstepD(30, 120, scene.craftClearance)))),
+            blast: SIMD4<Float>(groundBelow, dustBlast * Float(power.squareRoot() * nearGround)),
+            time: [Float(scene.elapsed.truncatingRemainder(dividingBy: 1000)), 0, 0, 0])
         let terrainSize = MemoryLayout<OrbitTerrainUniforms>.stride
         enc.setRenderPipelineState(terrainPipeline)
         enc.setDepthStencilState(depthWrite)
@@ -480,9 +613,11 @@ public final class OrbitRenderer {
         enc.setFragmentTexture(atlas, index: 0)
         enc.setFragmentTexture(albedo ?? grey, index: 1)
         enc.setFragmentTexture(regolith ?? grey, index: 2)
+        enc.setFragmentTexture(shadowMap, index: 3)
         enc.setFragmentSamplerState(geoSampler, index: 0)
         enc.setFragmentSamplerState(globeSampler, index: 1)
         enc.setFragmentSamplerState(repeatSampler, index: 2)
+        enc.setFragmentSamplerState(shadowPoint, index: 3)
         let terrainIndices = sectorCount * Self.indicesPerSector
         enc.drawIndexedPrimitives(type: .triangle, indexCount: terrainIndices, indexType: .uint32,
                                   indexBuffer: gridIndices, indexBufferOffset: 0)
@@ -497,8 +632,6 @@ public final class OrbitRenderer {
 
         updatePlume(throttle: scene.drawCraft ? scene.throttle : 0, elapsed: scene.elapsed)
         if scene.drawCraft {
-            // Body centre sits gearHeight above the feet along the local vertical (web: vehicle.position.y)
-            let centre = scene.craftPosition + craftRadial * LanderConfig.gearHeight
             let body = simd_float4x4(translation: (centre - eye).float3) * simd_float4x4(scene.craftOrientation.floatQuat)
             let mount = lander?.mount ?? Self.fallbackMount
 
@@ -506,9 +639,12 @@ public final class OrbitRenderer {
                 enc.setRenderPipelineState(modelPipeline)
                 enc.setDepthStencilState(depthWrite)
                 enc.setFragmentSamplerState(repeatSampler, index: 0)
+                enc.setFragmentTexture(shadowMap, index: 1)
+                enc.setFragmentSamplerState(shadowCompare, index: 1)
                 for part in lander.parts {
+                    let finish = finish(of: part)
                     var draw = OrbitDrawUniforms(model: body * mount, color: part.color,
-                                                 params: [part.texture == nil ? 0 : 1, 0, 0, 0])
+                                                 params: [part.texture == nil ? 0 : 1, finish.metal, finish.rough, finish.crinkle])
                     enc.setVertexBuffer(part.mesh.positions, offset: 0, index: 0)
                     enc.setVertexBuffer(part.mesh.normals, offset: 0, index: 1)
                     enc.setVertexBuffer(part.uvs, offset: 0, index: 2)
@@ -531,7 +667,7 @@ public final class OrbitRenderer {
                     model: nozzle, right: local(camRight), up: local(camUp), eye: local(camBack),
                     params: [Self.descentNozzleRadius, Float(13 * plumePower.squareRoot()), Float(plumePower),
                              Float(plumeFlow.truncatingRemainder(dividingBy: 2000 * Double.pi))],
-                    tune: [plumeGain, 0, 0, 0])
+                    tune: [plumeGain, plumeCoreGain, Float(Self.plumeSlices), 0])
                 let plumeSize = MemoryLayout<OrbitPlumeUniforms>.stride
                 enc.setRenderPipelineState(plumePipeline)
                 enc.setDepthStencilState(depthRead)
