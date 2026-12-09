@@ -71,11 +71,12 @@ struct TrailHUDView: View {
                     VStack(alignment: .trailing, spacing: 6) {
                         Spacer()
                         waypoint
-                        TrailMapView(d: d).frame(width: 230, height: 230).modifier(Plate())
+                        TrailMapView(d: d).frame(width: 210, height: 210).modifier(Plate())
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.trailing, edge)
-                    .padding(.bottom, max(220, geo.size.height * 0.26))
+                    // Under the campaign gauges, above the rover's key strip
+                    .padding(.bottom, 84)
                     if d.showNotes { fender.padding(edge) }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)

@@ -107,9 +107,12 @@ final class TrailPhaseHost: CampaignPhaseHost {
         case let .checkpoint(id):
             sync(director, game: game)
             director.checkpoint(id)
-        case .tanks:
-            // Stripping the ship: the same propellant lifts less mass
-            director.update { $0.ploverDryKg = PloverSpec.strippedDryKg }
+        case let .tanks(value):
+            // Stripping the ship: the same propellant lifts less mass (the book's gauge reads 84)
+            director.update {
+                $0.ploverDryKg = PloverSpec.strippedDryKg
+                if $0.tanks < Double(value) { $0.setTanks(Double(value)) }
+            }
         case .completed:
             ended = true
             finish(mode, director: director, game: game)
