@@ -31,6 +31,13 @@
 //   --hdr-brightness B  HDR exposure boost (default 1.4, the settings slider)
 //   --render-scale S    render the 3D scene at S (0.25...1) of the output size, then upscale
 //   --upscaler U        metalfx (default) or bilinear, for --render-scale below 1
+//   --no-effects        no dust, tyre tracks or exhaust plume (for before/after renders)
+//   --bench-effects     headless: draw the effects on every other frame only and log the GPU
+//                       time of the plain frames and what the effects add (BENCH lines)
+//   --fixed-step HZ     with --offscreen: every frame advances the clock by 1/HZ however long it took
+//                       to render, so snapshot times mean the same on a busy machine
+//   --fast-until T      with --fixed-step: frames before run time T advance 0.1 s each (skips ahead
+//                       to the part worth looking at; the physics step does not change)
 //   --no-contact        leave out contact shading (fine near shadow map and dust at the foot
 //                       of stones), for before/after shots
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
@@ -57,6 +64,15 @@ struct LaunchOptions {
     var noRocks = false
     var noAudio = false
     var noPebbles = false
+    /// --no-effects: no dust, tyre tracks or exhaust plume (for before/after renders).
+    var noEffects = false
+    /// --bench-effects: headless runs leave the effects out of every other frame and log the GPU
+    /// time of the plain frames and what the effects add, so the two share the same machine load.
+    var benchEffects = false
+    /// --fixed-step HZ: headless frames advance the clock by 1/HZ (0 = real time).
+    var fixedStepHz = 0.0
+    /// --fast-until T: with --fixed-step, frames before run time T advance 0.1 s each.
+    var fastUntil = 0.0
     /// --no-contact: the frame without contact shading (before/after comparisons).
     var noContact = false
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
@@ -127,6 +143,10 @@ struct LaunchOptions {
             case "--hdr-brightness": i += 1; o.hdrBrightness = Double(args[safe: i] ?? "")
             case "--render-scale": i += 1; o.renderScale = Double(args[safe: i] ?? "")
             case "--upscaler": i += 1; o.upscaler = Renderer.Upscaler(rawValue: (args[safe: i] ?? "").lowercased())
+            case "--no-effects": o.noEffects = true
+            case "--bench-effects": o.benchEffects = true
+            case "--fixed-step": i += 1; o.fixedStepHz = Double(args[safe: i] ?? "") ?? 0
+            case "--fast-until": i += 1; o.fastUntil = Double(args[safe: i] ?? "") ?? 0
             case "--no-contact": o.noContact = true
             case "--camera":
                 i += 1

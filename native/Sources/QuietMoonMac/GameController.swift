@@ -113,6 +113,16 @@ final class GameController: NSObject, MTKViewDelegate {
     private var frameTimeSum = 0.0
     private var lastHUD = 0.0
     private var lastLog = 0.0
+    /// Real time per frame since the last log line (the fps figure follows the run's clock,
+    /// which --fixed-step detaches from real time).
+    private var wallLogStart = CACurrentMediaTime()
+    private var wallLogFrames = 0
+    /// Time the GPU spent executing headless frames since the last log line
+    private var gpuLogSeconds = 0.0
+    /// --bench-effects: GPU seconds of the frames drawn with and without the effects since the last log line
+    private var benchFrame = 0
+    private var benchEffects: [Double] = []
+    private var benchPlain: [Double] = []
     private var benchmarkFrames = 0
     private var benchmarkTime = 0.0
     private var autopilot = Autopilot()
@@ -172,6 +182,7 @@ final class GameController: NSObject, MTKViewDelegate {
         audio = LanderAudioHost(enabled: !options.offscreen && options.benchmarkSeconds == 0 && !options.noAudio)
         renderer = try Renderer(device: device)
         renderer.terrainSampler = sampler
+        renderer.effects.enabled = !options.noEffects
         game = LanderGame(sampler: sampler)
         // Autoplay and headless runs leave the player's best scores alone
         if !options.autoplay && !options.offscreen { game.highScores = HighScoreStore() }
@@ -786,6 +797,9 @@ final class GameController: NSObject, MTKViewDelegate {
     private var headlessTimer: Timer?
     private var pendingSnapshots: [Double] = []
     private var headlessActivity: NSObjectProtocol?
+    /// --fixed-step: the run's own clock, advanced a fixed amount per frame (nil = real time).
+    private var steppedClock: Double?
+    private func clockNow() -> Double { steppedClock ?? CACurrentMediaTime() }
     private var gpuTimeSum = 0.0
     private var gpuFrames = 0
     private var lastGPULog = 0.0
@@ -803,6 +817,10 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         viewAspect = Double(options.offscreenWidth) / Double(max(options.offscreenHeight, 1))
         pendingSnapshots = options.snapshotTimes.sorted()
+        if options.fixedStepHz > 0 {
+            steppedClock = startTime
+            lastTime = startTime
+        }
         // Without a visible window macOS App Naps the process and throttles the timer to a few Hz.
         headlessActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
                                                                  reason: "Headless render")
@@ -815,11 +833,23 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func headlessFrame() {
         guard let target = offscreenTarget else { return }
-        let time = CACurrentMediaTime() - startTime
+        if let clock = steppedClock {
+            steppedClock = clock + (clock - startTime < options.fastUntil ? 0.1 : 1 / options.fixedStepHz)
+        }
+        let time = clockNow() - startTime
         tick { scene, ground in
+            if options.benchEffects {
+                benchFrame += 1
+                renderer.effects.hidden = benchFrame % 2 == 1
+            }
             guard let cmd = renderer.render(scene: scene, target: target, groundHeight: ground) else { return }
             cmd.waitUntilCompleted()
-            gpuTimeSum += cmd.gpuEndTime - cmd.gpuStartTime
+            let gpu = cmd.gpuEndTime - cmd.gpuStartTime
+            gpuLogSeconds += gpu
+            if options.benchEffects {
+                if renderer.effects.hidden { benchPlain.append(gpu) } else { benchEffects.append(gpu) }
+            }
+            gpuTimeSum += gpu
             gpuFrames += 1
         }
         // GPU time per frame: unlike fps it does not depend on how busy the CPU is
@@ -944,7 +974,7 @@ final class GameController: NSObject, MTKViewDelegate {
 
     /// Advances the game one display frame and hands the scene to `render`.
     private func tick(_ render: (SceneState, Double) -> Void) {
-        let now = CACurrentMediaTime()
+        let now = clockNow()
         let dt = min(now - lastTime, 0.1)
         lastTime = now
         let time = now - startTime
@@ -997,6 +1027,7 @@ final class GameController: NSObject, MTKViewDelegate {
         scene.padCenter = SIMD3<Double>(game.pad.x, game.pad.y, game.pad.z)
         scene.padRadius = game.mission.padRadius
         scene.time = time
+        scene.paused = frozen
         if driving, let pose = roverPose(alpha: roverAlpha) {
             scene.rover = pose
             if options.camera == "cab", time >= options.cameraAt, !roverCab { toggleRoverCab() }
@@ -1059,12 +1090,33 @@ final class GameController: NSObject, MTKViewDelegate {
                 NSApp.terminate(nil)
             }
         }
+        wallLogFrames += 1
         if now - lastLog >= 2 {
             lastLog = now
-            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d phase=%@ agl=%.1f vs=%.2f",
+            let wallNow = CACurrentMediaTime()
+            let wallMs = (wallNow - wallLogStart) / Double(wallLogFrames) * 1000
+            let gpuMs = gpuLogSeconds / Double(wallLogFrames) * 1000
+            wallLogStart = wallNow
+            wallLogFrames = 0
+            gpuLogSeconds = 0
+            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d phase=%@ agl=%.1f vs=%.2f wall_ms=%.2f gpu_ms=%.2f",
                          hud.data.fps, hud.data.frameMs, renderer.lastTriangles, renderer.lastDrawCalls,
                          renderer.terrain.chunks.count, renderer.terrain.pendingCount, game.phase.rawValue,
-                         game.body.altitudeAGL, game.body.velocity.y))
+                         game.body.altitudeAGL, game.body.velocity.y, wallMs, gpuMs))
+            if options.benchEffects, !benchEffects.isEmpty, !benchPlain.isEmpty {
+                // Each frame with the effects is compared with the plain frame right after it, and
+                // the medians taken: other programs' GPU work comes and goes within a second and
+                // lands on single frames, which would swamp a difference of means
+                let median: ([Double]) -> Double = { $0.sorted()[$0.count / 2] * 1000 }
+                let extra = zip(benchEffects, benchPlain).map { $0 - $1 }
+                // As a share of the plain frame: a busy GPU stretches both frames of a pair alike
+                let share = zip(benchEffects, benchPlain).map { $0 / max($1, 1e-6) - 1 }
+                print(String(format: "BENCH gpu_plain_ms=%.2f gpu_plain_min_ms=%.2f effects_extra_ms=%.2f effects_extra_pct=%.1f pairs=%d",
+                             median(benchPlain), (benchPlain.min() ?? 0) * 1000, median(extra),
+                             median(share) / 10, extra.count))
+                benchEffects.removeFirst(extra.count)
+                benchPlain.removeFirst(extra.count)
+            }
             if let s = game.score {
                 print("SCORE grade=\(s.grade.rawValue) total=\(Int(s.total)) stars=\(s.stars) crash=\(game.crashReason ?? "-")")
             }

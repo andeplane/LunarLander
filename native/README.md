@@ -33,6 +33,25 @@ Controls: W/S/A/D tilt (release to auto-level), Q/E or ←/→ yaw, ↑/↓ thro
 (cockpit, belly, chase; drag and scroll in chase), R restart, Return to launch
 or continue.
 
+## Dust and tracks
+
+`SurfaceEffects` (in `QuietMoonRender`) draws what the vehicles do to the
+regolith, from the lander and rover poses the host already puts in the scene:
+
+- Below about 30 m the descent engine scours a ring of ground under it. The
+  dust leaves as a low, fast, radial sheet of streaks (the terrain under the
+  lander drawn again with `blast_fragment`) plus ballistic grains, and the
+  swept ground stays paler after shutdown. The exhaust itself is a port of
+  `src/orbit/DescentPlume.ts`.
+- Footpads kick up a puff on touchdown.
+- The rover leaves chevron tyre tracks (ribbons laid on the displayed mesh)
+  and throws rooster tails that fall back on parabolas: there is no air, so
+  nothing billows or hangs.
+
+The logic that does not need Metal (`Effects/Dust.swift`,
+`Effects/WheelTracks.swift`) lives in `QuietMoonCore` and is unit tested.
+`--no-effects` turns it all off for before/after renders.
+
 ## Vision Pro app
 
 ```bash

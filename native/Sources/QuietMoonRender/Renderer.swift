@@ -45,6 +45,8 @@ public struct SceneState {
     public var rover: RoverPose? = nil
     public var padRadius: Double = 10
     public var time: Double = 0
+    /// True while the game is frozen (menu, pause): dust and tracks stop where they are.
+    public var paused = false
     /// Orbital descent: when set, only this scene is drawn (then the usual bloom and tone mapping).
     public var orbit: OrbitScene? = nil
     public init() {}
@@ -142,6 +144,8 @@ public final class Renderer {
     private let sampler: MTLSamplerState
     private let library: MTLLibrary
     private var shadows: SunShadows!
+    /// Dust, tyre tracks and the exhaust plume.
+    public let effects: SurfaceEffects
 
     private var starsTexture: MTLTexture?
     private var earthTexture: MTLTexture?
@@ -198,8 +202,10 @@ public final class Renderer {
         self.device = device
         commandQueue = device.makeCommandQueue()!
         terrain = TerrainStreamer(device: device, config: terrainConfig)
-        let lib = try device.makeLibrary(source: shaderSource, options: nil)
+        let lib = try device.makeLibrary(source: shaderSource + surfaceEffectsShaderSource, options: nil)
         library = lib
+        effects = try SurfaceEffects(device: device, library: lib, colorFormat: hdrFormat, depthFormat: depthFormat,
+                                     sampleCount: sampleCount)
 
         func pipeline(_ vs: String, _ fs: String, blend: Bool = false, depth: Bool = true) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
@@ -473,6 +479,7 @@ public final class Renderer {
             let base = simd_float4x4(translation: (rover.position - scene.camera.position).float3) * simd_float4x4(rover.orientation.floatQuat)
             landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
         }
+        if surface { effects.update(scene: scene, terrain: terrain, sampler: terrainSampler) }
         shadows.contactEnabled = contactShading
         let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position,
                                          cameraForward: scene.camera.orientation.act(SIMD3<Double>(0, 0, -1)), groundHeight: groundHeight,
@@ -825,6 +832,13 @@ public final class Renderer {
             }
         }
 
+        // Tyre tracks, engine blast, exhaust plume and dust (blended, no depth write)
+        let fx = effects.draw(enc: enc, scene: scene, frame: &frame, terrain: terrain, depthReadOnly: depthReadOnly,
+                              viewportWidth: hdrResolved?.width ?? 1, viewportHeight: hdrResolved?.height ?? 1)
+        drawCalls += fx.calls
+        triangles += fx.triangles
+        enc.setCullMode(.back)
+
         // Pad ring + beacon (transparent, no depth write)
         if let pc = scene.padCenter {
             if padRingCenter != pc {
@@ -872,7 +886,7 @@ public final class Renderer {
 
     private struct Part { let mesh: SimpleMesh; let model: simd_float4x4; let color: SIMD4<Float>; let emissive: SIMD4<Float> }
 
-    /// Placeholder lander built from primitives when the LM model is missing, plus the exhaust glow.
+    /// Placeholder lander built from primitives when the LM model is missing.
     private func landerParts(throttle: Double) -> [Part] {
         var parts: [Part] = []
         let gold: SIMD4<Float> = [0.55, 0.42, 0.16, 1]
@@ -897,13 +911,7 @@ public final class Renderer {
                               color: gray, emissive: .zero))
         }
         }
-        // Exhaust glow
-        if throttle > 0.01 {
-            let t = Float(throttle)
-            let length = 1.5 * t + 0.2
-            parts.append(Part(mesh: cylinder, model: simd_float4x4(translation: [0, -2.4 - length, 0]) * simd_float4x4(scale: [0.55, length, 0.55]),
-                              color: [0, 0, 0, 1], emissive: [4 * t, 3.2 * t, 2.2 * t, 0]))
-        }
+        // The exhaust itself is drawn by SurfaceEffects (plume_fragment)
         return parts
     }
 
