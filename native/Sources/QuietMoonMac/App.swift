@@ -19,6 +19,17 @@
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
+//   --photo SCRIPT      photo mode on a timeline (headless checks). SCRIPT is
+//                       T,dx,dy,dz,yawDeg,pitchDeg,sunDeg[,key=value...]: enter photo mode at run
+//                       time T, move the camera from the view it started at (x right, y up, z back,
+//                       along that view kept level), turn it (left and up positive) and set the sun
+//                       elevation. Trailing numbers may be left out. Keys: fov=DEG, roll=DEG,
+//                       az=DEG (sun direction), aim=1 (point at the starting place, the ship, before
+//                       the turn), save=T (Save photo at run time T), ui=T (write photo-ui.png: the
+//                       panel over the view), exit=T (leave photo mode). Prints PHOTO lines with the
+//                       lander and rover state on entry and exit and the view before and after
+//   --photo-dir DIR     where Save photo writes (default ~/Pictures/Quiet Moon; with --offscreen
+//                       the snapshot folder)
 
 import AppKit
 import MetalKit
@@ -47,6 +58,9 @@ struct LaunchOptions {
     var drive = false
     /// --menu [MODE@T,...]: stay on the mode menu, hovering these modes from time T (headless checks).
     var menuScript: [(String, Double)]?
+    /// --photo SCRIPT (parsed by PhotoMode) and --photo-dir DIR.
+    var photoScript: String?
+    var photoDir: String?
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -89,6 +103,8 @@ struct LaunchOptions {
             case "--poses":
                 i += 1
                 o.poses = (args[safe: i] ?? "").split(separator: ";").compactMap { CameraPose(String($0)) }
+            case "--photo": i += 1; o.photoScript = args[safe: i]
+            case "--photo-dir": i += 1; o.photoDir = args[safe: i]
             case "--quit-after": i += 1; o.quitAfter = Double(args[safe: i] ?? "") ?? 0
             default: break
             }
@@ -178,6 +194,7 @@ struct QuietMoonApp: App {
                         HelpOverlay(model: controller.front)
                             .allowsHitTesting(false)
                         FrontEndView(model: controller.front)
+                        PhotoOverlay(controller: controller)
                     }
                 } else {
                     Text(holder.error ?? "Starting…").foregroundColor(.white)
@@ -239,6 +256,9 @@ final class GameMTKView: MTKView {
         // Shift arrives as a modifier change, not a key press
         if event.modifierFlags.contains(.shift) { controller?.keys.keyDown(Key.shift, isRepeat: true) }
         else { controller?.keys.keyUp(Key.shift); controller?.keys.keyUp(Key.rightShift) }
+        // Option slows the photo camera
+        if event.modifierFlags.contains(.option) { controller?.keys.keyDown(Key.option, isRepeat: true) }
+        else { controller?.keys.keyUp(Key.option) }
     }
     override func resignFirstResponder() -> Bool { controller?.keys.releaseAll(); setCapture(false); return true }
     override func mouseDown(with event: NSEvent) {
@@ -286,6 +306,7 @@ final class GameMTKView: MTKView {
         controller?.cabLookTarget = .zero
     }
     override func mouseDragged(with event: NSEvent) {
+        if let controller, controller.photoActive { controller.photoLook(dx: Double(event.deltaX), dy: Double(event.deltaY)); return }
         guard let controller, !controller.front.blocksGame else { return }
         if captured { mouseMoved(with: event); return }
         guard let last = lastDrag else { return }
@@ -310,6 +331,7 @@ final class GameMTKView: MTKView {
         controller.orbitPitch = min(max(controller.orbitPitch - Double(p.y - last.y) * 0.005, -0.2), 1.4)
     }
     override func scrollWheel(with event: NSEvent) {
+        if let controller, controller.photoActive { controller.photoScroll(Double(event.scrollingDeltaY)); return }
         guard let controller, !controller.front.blocksGame else { return }
         if controller.exploring {
             controller.exploreSpeed = min(max(controller.exploreSpeed * (1 + Double(event.scrollingDeltaY) * 0.02), 1), 2000)
@@ -334,6 +356,7 @@ struct MetalGameView: NSViewRepresentable {
         view.autoResizeDrawable = false
         controller.focusGame = { [weak view] in view?.window?.makeFirstResponder(view) }
         controller.setMouseCapture = { [weak view] on in view?.setCapture(on) }
+        controller.photo.viewSize = { [weak view] in view.map { (Int($0.drawableSize.width), Int($0.drawableSize.height)) } }
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         return view
     }
