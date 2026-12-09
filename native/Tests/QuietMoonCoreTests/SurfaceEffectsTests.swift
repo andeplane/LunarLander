@@ -210,6 +210,23 @@ final class WheelTracksTests: XCTestCase {
         XCTAssertEqual(tracks.liveCount, laid.count)
     }
 
+    func testARearWheelRunningInsideTheFrontOneLeavesOnePrint() {
+        let tracks = WheelTracks(capacity: 1024)
+        roll(tracks, wheel: 0, from: [0, 0, 0], to: [0, 0, -4])
+        // In a turn the rear wheel runs 15 cm inside the front one: the prints would half overlap
+        roll(tracks, wheel: 2, from: [0.15, 0, 2.3], to: [0.15, 0, -1.7])
+        XCTAssertFalse(live(tracks).contains { $0.wheel == 0 && $0.middle.z > -1.3 })
+    }
+
+    func testACrossingPrintCutsOnlyItsOwnWidthFromAnOlderOne() {
+        let tracks = WheelTracks(capacity: 1024)
+        roll(tracks, wheel: 0, from: [0, 0, 0], to: [0, 0, -4])
+        roll(tracks, wheel: 1, from: [-2, 0, -2], to: [2, 0, -2])
+        let cut = live(tracks).filter { $0.wheel == 0 && abs($0.middle.z + 2) < 0.4 }
+        // The crossing track is 25 cm wide: the older one keeps its prints from 15 cm either side
+        XCTAssertTrue(cut.contains { abs($0.middle.z + 2) < 0.25 && abs($0.middle.z + 2) > 0.12 })
+    }
+
     func testTheRingForgetsTheOldestTracksAndReportsChanges() {
         let tracks = WheelTracks(capacity: 16)
         roll(tracks, wheel: 0, from: [0, 0, 0], to: [0, 0, -1])

@@ -34,6 +34,10 @@ public final class WheelTracks {
     public static let maxStep = 1.2
     /// A new segment replaces older ones whose middle lies this close to its centre line.
     static let overlapRadius = 0.1
+    /// ...or this close when the older print runs the same way: in a turn the rear wheel runs a
+    /// little inside the front one, and two half-overlapping prints would show doubled chevrons.
+    /// Prints that cross keep the narrower radius, so the older one is not cut wider than the new one.
+    static let alongsideRadius = 0.2
     private static let cellSize = 0.3
 
     public let capacity: Int
@@ -143,6 +147,13 @@ public final class WheelTracks {
         return SIMD2(-direction.z / length, direction.x / length)
     }
 
+    /// Unit horizontal direction of a segment (x, z).
+    private static func heading(_ s: TrackSegment) -> SIMD2<Double> {
+        let d = SIMD2(s.end.x - s.start.x, s.end.z - s.start.z)
+        let length = simd_length(d)
+        return length > 1e-9 ? d / length : .zero
+    }
+
     /// Horizontal distance from `p` to the piece of line between `a` and `b`.
     private static func distance(from p: SIMD3<Double>, toLineFrom a: SIMD3<Double>, to b: SIMD3<Double>) -> Double {
         let ab = SIMD2(b.x - a.x, b.z - a.z), ap = SIMD2(p.x - a.x, p.z - a.z)
@@ -172,13 +183,16 @@ public final class WheelTracks {
         // The newest print wins: clear older segments under this one
         let middle = segment.middle
         let home = Self.cell(middle)
+        let heading = Self.heading(segment)
         for dz in -1...1 {
             for dx in -1...1 {
                 let key = SIMD2(home.x &+ Int32(dx), home.y &+ Int32(dz))
                 guard let list = cells[key] else { continue }
                 for other in list where !neighbours.contains(Int(other)) {
                     guard let old = segments[Int(other)] else { continue }
-                    if Self.distance(from: old.middle, toLineFrom: segment.start, to: segment.end) < Self.overlapRadius {
+                    let alongside = abs(simd_dot(Self.heading(old), heading)) > 0.8
+                    let radius = alongside ? Self.alongsideRadius : Self.overlapRadius
+                    if Self.distance(from: old.middle, toLineFrom: segment.start, to: segment.end) < radius {
                         remove(slot: Int(other))
                     }
                 }
