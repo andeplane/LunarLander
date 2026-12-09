@@ -805,8 +805,75 @@ static float3 srgbToLinear(float3 c) {
     return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
 }
 
+// --- Earth and Sun as seen from the Moon (kept in step with src/shaders/EarthMaterial.ts and SunMaterial.ts) ---
+constant float SUN_ANGULAR_RADIUS = 0.00465;    // true size: 0.53 degree disc
+constant float EARTH_ANGULAR_RADIUS = 0.0375;   // web: 1500 m sphere 40 km out
+constant float EARTH_SUN_RADIANCE = 3.2;        // white surface under the full Sun
+constant float EARTH_HALO_HEIGHT = 0.035;       // halo of lit air, in Earth radii
+// Optical depth of the air per unit air mass, by RGB: light grazing the atmosphere turns orange-red
+constant float3 AIR_EXTINCTION = float3(0.022, 0.05, 0.13);
+constant float3 AIR_COLOR = float3(0.26, 0.5, 1.0);   // Rayleigh-scattered sunlight
+
+static float3 sunTransmittance(float mu0) {
+    float airMass = 1.0 / (max(mu0, 0.0) + 0.05);
+    return exp(-AIR_EXTINCTION * airMass);
+}
+
+/// Radiance of Earth's surface at normal n, seen along view vector v (towards the eye), sun direction l.
+static float3 earthSurface(float3 n, float3 v, float3 l, float2 uv, texture2d<float> dayTex, texture2d<float> nightTex,
+                           texture2d<float> cloudTex, texture2d<float> waterTex, sampler s) {
+    float mu0 = dot(n, l);
+    float mu = max(dot(n, v), 0.0);
+    float3 day = srgbToLinear(dayTex.sample(s, uv).rgb);
+    float3 cityLights = srgbToLinear(nightTex.sample(s, uv).rgb);
+    float cloud = cloudTex.sample(s, uv).r;
+    float water = waterTex.sample(s, uv).r;
+
+    float3 albedo = mix(day, float3(0.82), cloud);
+    float3 sunlight = sunTransmittance(mu0) * EARTH_SUN_RADIANCE;
+    float3 color = albedo * max(mu0, 0.0) * sunlight;
+
+    // Sun glint on open water
+    float nh = max(dot(n, normalize(l + v)), 0.0);
+    float glint = pow(nh, 180.0) * 2.5 + pow(nh, 24.0) * 0.06;
+    color += sunlight * glint * water * (1.0 - cloud) * smoothstep(0.0, 0.1, mu0);
+
+    // Blue air over the lit side, thicker towards the limb; lit a little past the terminator
+    float airDepth = 1.0 - exp(-0.09 / max(mu, 0.035));
+    float airLit = smoothstep(-0.1, 0.2, mu0);
+    color = color * (1.0 - 0.45 * airDepth)
+          + AIR_COLOR * sunTransmittance(mu0 + 0.08) * airDepth * airLit * EARTH_SUN_RADIANCE * 0.16;
+
+    // Night side: faint city lights under the clouds
+    float night = 1.0 - smoothstep(-0.1, 0.03, mu0);
+    color += cityLights * (1.0 - 0.8 * cloud) * night * 0.12;
+    return color;
+}
+
+/// Thin halo of lit air just outside the disc; height above the surface in Earth radii, up = local vertical.
+static float3 earthHalo(float height, float3 up, float3 l) {
+    float mu0 = dot(up, l);
+    float density = exp(-height / 0.006) * (1.0 - smoothstep(EARTH_HALO_HEIGHT * 0.7, EARTH_HALO_HEIGHT, height));
+    float lit = smoothstep(-0.18, 0.15, mu0);
+    return AIR_COLOR * sunTransmittance(mu0 + 0.1) * lit * density * EARTH_SUN_RADIANCE * 0.4;
+}
+
+/// The Sun without air: a hard white disc with limb darkening and a short glare. sunAngle in radians.
+static float3 sunRadiance(float sunAngle) {
+    float r = sunAngle / SUN_ANGULAR_RADIUS;   // in sun radii
+    float3 white = float3(1.0, 0.98, 0.94);
+    if (r < 1.0) {
+        float mu = sqrt(max(1.0 - r * r, 0.0));
+        return white * (30.0 * (1.0 - 0.55 * (1.0 - mu)) + 0.38);
+    }
+    float glare = 0.35 * exp(-(r - 1.0) * 2.5) + 0.03 * exp(-(r - 1.0) * 0.5);
+    return white * glare * (1.0 - smoothstep(8.4, 14.0, r));
+}
+
 fragment float4 sky_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]],
-                             texture2d<float> stars [[texture(0)]], texture2d<float> earthTex [[texture(1)]],
+                             texture2d<float> glowTex [[texture(0)]], texture2d<float> earthTex [[texture(1)]],
+                             texture2d<float> earthNight [[texture(2)]], texture2d<float> earthClouds [[texture(3)]],
+                             texture2d<float> earthWater [[texture(4)]],
                              sampler s [[sampler(0)]]) {
     float4 h = f.invViewProj * float4(in.ndc, 1.0, 1.0);
     float3 dir = normalize(h.xyz / h.w);
@@ -825,35 +892,38 @@ fragment float4 sky_fragment(FSOut in [[stage_in]], constant FrameUniforms& f [[
     float2 dx = dfdx(float2(u, v)), dy = dfdy(float2(u, v));
     dx.x -= floor(dx.x + 0.5);
     dy.x -= floor(dy.x + 0.5);
-    float3 color = srgbToLinear(stars.sample(s, float2(u, v), gradient2d(dx, dy)).rgb) * f.params1.w;
+    // The Milky Way glow (its stars are drawn as points by StarField)
+    float3 color = srgbToLinear(glowTex.sample(s, float2(u, v), gradient2d(dx, dy)).rgb) * f.params1.w;
 
-    // Sun disc and halo
+    // Sun disc and glare
     float3 l = f.sunDir.xyz;
-    float cosSun = dot(dir, l);
-    float sunAngle = acos(clamp(cosSun, -1.0, 1.0));
-    float sunRadius = 0.01;
-    float fade = f.params1.z;
-    color += float3(1.0, 0.97, 0.9) * 60.0 * fade * (1.0 - smoothstep(sunRadius * 0.9, sunRadius * 1.05, sunAngle));
-    color += float3(1.0, 0.95, 0.85) * fade * (0.6 * exp(-sunAngle / 0.02) + 0.05 * exp(-sunAngle / 0.12));
+    float sunAngle = acos(clamp(dot(dir, l), -1.0, 1.0));
+    color += sunRadiance(sunAngle) * f.params1.z;
 
-    // Earth: lit sphere, day texture
+    // Earth: lit sphere with clouds, air, glint and city lights; a thin halo of air around it
     float3 e = f.earthDir.xyz;
-    float earthRadius = 0.0375;
     float earthAngle = acos(clamp(dot(dir, e), -1.0, 1.0));
-    if (earthAngle < earthRadius) {
+    if (earthAngle < EARTH_ANGULAR_RADIUS * (1.0 + EARTH_HALO_HEIGHT)) {
         float3 up = abs(e.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
         float3 right = normalize(cross(up, e));
         float3 eup = cross(e, right);
-        float2 q = float2(dot(dir - e, right), dot(dir - e, eup)) / earthRadius;
-        float z = sqrt(max(1.0 - dot(q, q), 0.0));
-        float3 sn = normalize(q.x * right + q.y * eup - z * e);   // sphere normal facing viewer
-        float lon = atan2(q.x, z) / (2.0 * PI_F) + 0.5;
-        float lat = 0.5 - asin(clamp(q.y, -1.0, 1.0)) / PI_F;
-        float3 albedo = srgbToLinear(earthTex.sample(s, float2(fract(lon + 0.3 * f.params1.y / 600.0), lat)).rgb);
-        float diffuse = max(dot(sn, l), 0.0);
-        float edge = 1.0 - smoothstep(earthRadius * 0.97, earthRadius, earthAngle);
-        float3 earthColor = albedo * diffuse * 3.0 + float3(0.02, 0.04, 0.08) * diffuse;
-        color = mix(color, earthColor, edge);
+        float2 p = float2(dot(dir - e, right), dot(dir - e, eup)) / EARTH_ANGULAR_RADIUS;
+        float rr = length(p);
+        if (rr < 1.0) {
+            float z = sqrt(max(1.0 - rr * rr, 0.0));
+            float3 sn = normalize(p.x * right + p.y * eup - z * e);   // sphere normal facing the viewer
+            float lon = atan2(p.x, z) / (2.0 * PI_F) + 0.5;
+            float lat = 0.5 - asin(clamp(p.y, -1.0, 1.0)) / PI_F;
+            float2 euv = float2(fract(lon + 0.3 * f.params1.y / 600.0), lat);
+            float3 earthColor = earthSurface(sn, -dir, l, euv, earthTex, earthNight, earthClouds, earthWater, s);
+            // Anti-aliased edge over the halo
+            float3 halo = earthHalo(0.0, normalize(p.x * right + p.y * eup), l);
+            float px = length(fwidth(p));
+            float cover = 1.0 - smoothstep(1.0 - px, 1.0, rr);
+            color = mix(color + halo, earthColor, cover);
+        } else {
+            color += earthHalo(rr - 1.0, normalize(p.x * right + p.y * eup), l);
+        }
     }
     return float4(color, 1.0);
 }
