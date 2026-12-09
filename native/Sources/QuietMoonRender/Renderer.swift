@@ -482,7 +482,7 @@ public final class Renderer {
             let base = simd_float4x4(translation: (rover.position - scene.camera.position).float3) * simd_float4x4(rover.orientation.floatQuat)
             landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
         }
-        if surface { effects.update(scene: scene, terrain: terrain, sampler: terrainSampler) }
+        if surface { effects.update(scene: scene, terrain: terrain, sampler: terrainSampler, cmd: cmd) }
         shadows.contactEnabled = contactShading
         let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position,
                                          cameraForward: scene.camera.orientation.act(SIMD3<Double>(0, 0, -1)), groundHeight: groundHeight,

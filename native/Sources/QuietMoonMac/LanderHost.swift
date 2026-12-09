@@ -36,7 +36,10 @@ extension GameController {
         screens.selectMission = { [weak self] index in
             guard let self, let card = screens.cards[safe: index], !card.locked else { return }
             // The picker already holds a fresh briefing of the current mission: skip the second pad search
-            if index != game.missionIndex || game.phase != .briefing { game.startMission(index) }
+            if index != game.missionIndex || game.phase != .briefing {
+                game.startMission(index)
+                renderer.effects.reset()
+            }
             screens.pickerOpen = false
             focusGame()
         }
@@ -63,7 +66,10 @@ extension GameController {
     /// it: the game goes back to a fresh, silent briefing state in the cockpit (`reset` is off
     /// only when the caller has just started the mission itself).
     func openMissionPicker(preferred: Int? = nil, reset: Bool = true) {
-        if reset { game.startMission(game.missionIndex) }
+        if reset {
+            game.startMission(game.missionIndex)
+            renderer.effects.reset()
+        }
         let cards = MissionSelect.cards(scores: game.highScores)
         landerScreens.cards = cards
         landerScreens.highlight = MissionSelect.initialHighlight(cards: cards, preferred: preferred)
