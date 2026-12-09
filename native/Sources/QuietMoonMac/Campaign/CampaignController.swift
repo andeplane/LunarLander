@@ -172,16 +172,19 @@ final class CampaignController {
 
     /// The phase has finished: the next one starts after its card.
     func advanceToNextPhase(game: GameController) {
-        let state = director.state
+        let ended = phase?.id ?? director.state.phase
         phase?.end(game: game)
         phase = nil
-        // completePhase moves the state on; after the last phase it stays put
-        if state.completed.contains(state.phase) {
+        // After the last phase the story is over
+        guard ended.next != nil else {
             game.front.mainMenu()
             return
         }
-        beginPhase(state.phase, checkpoint: nil, game: game)
+        beginPhase(director.state.phase, checkpoint: nil, game: game)
     }
+
+    /// A saved campaign the menu can continue (not one already finished).
+    var resumable: Bool { saved.map { !$0.finished } ?? false }
 
     // MARK: Cards
 
@@ -242,7 +245,11 @@ final class CampaignController {
         d.captionLift = game.orbiting ? 260 : 0
         if d != hud.data { hud.data = d }
         let up = active && hud.data.card != nil
-        if game.front.storyCard != up { game.front.storyCard = up }
+        if game.front.storyCard != up {
+            game.front.storyCard = up
+            // Give the pointer back so the card's buttons can be clicked
+            if up { game.setMouseCapture(false) }
+        }
     }
 
     // MARK: Lighting

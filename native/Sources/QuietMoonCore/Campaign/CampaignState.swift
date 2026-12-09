@@ -86,6 +86,9 @@ public struct CampaignState: Codable, Equatable, Sendable {
         ploverPropellantKg = ClimbGauge.propellantKg(forTanks: value, dryKg: ploverDryKg)
     }
 
+    /// The whole story has been played (the menu offers only a new game).
+    public var finished: Bool { completed.contains(.home) }
+
     public func has(_ flag: String) -> Bool { flags.contains(flag) }
     public mutating func set(_ flag: String) { flags.insert(flag) }
 

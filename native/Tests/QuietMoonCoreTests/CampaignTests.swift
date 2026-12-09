@@ -109,6 +109,14 @@ final class CampaignTests: XCTestCase {
         XCTAssertEqual(next.phase, .trail)
         XCTAssertNil(next.checkpoint)
         XCTAssertEqual(next.completed, [.descent])
+        // The last phase leaves the state on it, finished and without a checkpoint
+        director.update { $0.phase = .home; $0.checkpoint = "launch" }
+        director.begin(.home)
+        director.completePhase()
+        let end = try XCTUnwrap(store.load())
+        XCTAssertEqual(end.phase, .home)
+        XCTAssertNil(end.checkpoint)
+        XCTAssertTrue(end.finished)
         director.reset()
         XCTAssertNil(store.load())
     }

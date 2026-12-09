@@ -186,8 +186,8 @@ final class GameController: NSObject, MTKViewDelegate {
     private(set) lazy var orbit: OrbitMode? = makeOrbit()
     var orbitCameraScripted = false
 
-    // The story campaign (Campaign/CampaignController.swift). Headless and autoplay runs never
-    // touch the player's saved campaign.
+    // The story campaign (Campaign/CampaignController.swift). Scripted runs (headless, autoplay,
+    // --campaign) never read or write the player's saved campaign, for the whole run.
     private(set) lazy var campaign = CampaignController(
         store: CampaignStore(defaults: options.offscreen || options.autoplay || options.campaign != nil ? nil : .standard))
     /// Kaia on foot (campaign phases): the walker and its camera replace the mode's camera.
@@ -216,16 +216,17 @@ final class GameController: NSObject, MTKViewDelegate {
         if options.drive { toggleDriving() }
         if options.orbit { _ = startOrbit() }
         setUpFrontEnd()
-        if let how = options.campaign {
-            campaign.autoCards = options.autoplay ? 1.5 : nil
-            campaign.start(game: self, newGame: how != "continue", phase: options.campaignPhase, checkpoint: options.campaignCheckpoint)
-            syncMode()
-        }
         setUpLanderScreens()
         renderer.loadStandardAssets(QuietMoonAssets.url, rocks: !options.noRocks, pebbles: !options.noPebbles)
         if let deg = options.sunElevationDeg { renderer.lighting.sunElevation = deg * .pi / 180 }
         applySurfaceOptions()
         hud.data.autoplay = options.autoplay
+        // After the renderer and the Sun options, so the lighting it restores later is the run's own
+        if options.campaign != nil {
+            campaign.autoCards = options.autoplay ? 1.5 : nil
+            campaign.start(game: self, newGame: true, phase: options.campaignPhase, checkpoint: options.campaignCheckpoint)
+            syncMode()
+        }
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -272,7 +273,7 @@ final class GameController: NSObject, MTKViewDelegate {
             if pressed.contains(Key.r) { recoverRover() }
             return LanderInput()
         }
-        if exploring { return LanderInput() }
+        if exploring || onFoot != nil { return LanderInput() }
         // V: glance down at the instruments (hold), eased like LanderMode
         let glanceTarget = keys.isDown(Key.v) ? 1.0 : 0.0
         glance += max(-glanceRate, min(glanceRate, glanceTarget - glance))
@@ -350,10 +351,10 @@ final class GameController: NSObject, MTKViewDelegate {
             driving = false
             orbiting = false
             audio.synth?.silence()
-            front.hasSavedCampaign = campaign.saved != nil
+            front.hasSavedCampaign = campaign.resumable
             focusGame()
         }
-        front.hasSavedCampaign = campaign.saved != nil
+        front.hasSavedCampaign = campaign.resumable
         front.startCampaign = { [weak self] newGame in
             guard let self else { return }
             setMouseCapture(false)
@@ -1133,7 +1134,7 @@ final class GameController: NSObject, MTKViewDelegate {
         // Tips wait while the mission picker is up (it does not block the game, but hides it)
         if !missionPickerActive { front.updateTips(time: time) }
         let terrainReady = renderer.terrain.isReady(at: game.body.position.x, game.body.position.z)
-        if options.autoplay && !driving {
+        if options.autoplay && !driving && onFoot == nil {
             var auto = game.phase == .flying ? autopilot.input(for: game) : LanderInput()
             if game.phase == .briefing && terrainReady && time > 2 && !autoplayLaunched {
                 auto.confirm = true
@@ -1155,12 +1156,13 @@ final class GameController: NSObject, MTKViewDelegate {
         if game.phase == .briefing && !terrainReady { input.confirm = false }
         let previousMission = (game.missionIndex, game.phase)
         // The lander game pauses while exploring or driving
-        let alpha = exploring || driving || orbiting || frozen ? 1 : game.update(frameDt: dt, input: input)
+        let walking = onFoot != nil
+        let alpha = exploring || driving || orbiting || walking || frozen ? 1 : game.update(frameDt: dt, input: input)
         // A restart or a new mission starts at the pad again: last attempt's dust, swept ground and tracks go
         if game.phase == .briefing && (previousMission.1 != .briefing || previousMission.0 != game.missionIndex) {
             renderer.effects.reset()
         }
-        if !exploring && !driving && !orbiting && !frozen { updateAudioAndFeel(dt: dt, previous: previousMission) }
+        if !exploring && !driving && !orbiting && !walking && !frozen { updateAudioAndFeel(dt: dt, previous: previousMission) }
         let roverAlpha = driving && !exploring && !frozen ? updateRover(dt: dt, time: time) : 1
 
         let (pos, rot) = game.body.interpolated(alpha: alpha)

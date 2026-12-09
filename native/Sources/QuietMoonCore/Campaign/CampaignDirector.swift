@@ -70,10 +70,9 @@ public final class CampaignDirector {
         guard !phaseComplete else { return }
         phaseComplete = true
         if !state.completed.contains(state.phase) { state.completed.append(state.phase) }
-        if let next = state.phase.next {
-            state.phase = next
-            state.checkpoint = nil
-        }
+        // After the last phase the state stays on it, finished (CampaignState.finished)
+        if let next = state.phase.next { state.phase = next }
+        state.checkpoint = nil
         checkpointState = state
         store.save(state)
     }
