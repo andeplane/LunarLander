@@ -241,7 +241,10 @@ final class GameController: NSObject, MTKViewDelegate {
         if game.phase == .briefing, pressed.contains(Key.left) || pressed.contains(Key.right) {
             let unlocked = (game.highScores?.highestCompletedMission() ?? 98) + 1
             let next = game.missionIndex + (pressed.contains(Key.right) ? 1 : -1)
-            if next >= 0 && next <= unlocked { game.startMission(next) }
+            if next >= 0 && next <= unlocked {
+                game.startMission(next)
+                renderer.effects.reset()
+            }
         }
         var input = LanderInput()
         input.tiltForward = keys.isDown(Key.w)
@@ -343,6 +346,7 @@ final class GameController: NSObject, MTKViewDelegate {
             exploring = false
             driving = false
             game.startMission(game.missionIndex)
+            renderer.effects.reset()
             front.intro = false
             front.queueTips(for: .lander)
         case .rover:
@@ -839,14 +843,17 @@ final class GameController: NSObject, MTKViewDelegate {
         let time = clockNow() - startTime
         tick { scene, ground in
             if options.benchEffects {
-                benchFrame += 1
-                renderer.effects.hidden = benchFrame % 2 == 1
+                // Frames alternate plain, with effects, plain, ...: each frame with the effects pairs
+                // with the plain frame drawn just before it. Only rendered frames advance the count,
+                // so a dropped frame cannot shift the pairing.
+                renderer.effects.hidden = benchFrame % 2 == 0
             }
             guard let cmd = renderer.render(scene: scene, target: target, groundHeight: ground) else { return }
             cmd.waitUntilCompleted()
             let gpu = cmd.gpuEndTime - cmd.gpuStartTime
             gpuLogSeconds += gpu
             if options.benchEffects {
+                benchFrame += 1
                 if renderer.effects.hidden { benchPlain.append(gpu) } else { benchEffects.append(gpu) }
             }
             gpuTimeSum += gpu
@@ -1013,6 +1020,10 @@ final class GameController: NSObject, MTKViewDelegate {
         let previousMission = (game.missionIndex, game.phase)
         // The lander game pauses while exploring or driving
         let alpha = exploring || driving || orbiting || frozen ? 1 : game.update(frameDt: dt, input: input)
+        // A restart or a new mission starts at the pad again: last attempt's dust, swept ground and tracks go
+        if game.phase == .briefing && (previousMission.1 != .briefing || previousMission.0 != game.missionIndex) {
+            renderer.effects.reset()
+        }
         if !exploring && !driving && !orbiting && !frozen { updateAudioAndFeel(dt: dt, previous: previousMission) }
         let roverAlpha = driving && !exploring && !frozen ? updateRover(dt: dt, time: time) : 1
 
@@ -1099,12 +1110,14 @@ final class GameController: NSObject, MTKViewDelegate {
             wallLogStart = wallNow
             wallLogFrames = 0
             gpuLogSeconds = 0
-            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d phase=%@ agl=%.1f vs=%.2f wall_ms=%.2f gpu_ms=%.2f",
+            // GPU time is only measured in headless runs (they wait for each frame)
+            let gpuText = options.offscreen ? String(format: " gpu_ms=%.2f", gpuMs) : ""
+            print(String(format: "fps=%.1f frame_ms=%.2f tris=%d draws=%d chunks=%d pending=%d phase=%@ agl=%.1f vs=%.2f wall_ms=%.2f",
                          hud.data.fps, hud.data.frameMs, renderer.lastTriangles, renderer.lastDrawCalls,
                          renderer.terrain.chunks.count, renderer.terrain.pendingCount, game.phase.rawValue,
-                         game.body.altitudeAGL, game.body.velocity.y, wallMs, gpuMs))
+                         game.body.altitudeAGL, game.body.velocity.y, wallMs) + gpuText)
             if options.benchEffects, !benchEffects.isEmpty, !benchPlain.isEmpty {
-                // Each frame with the effects is compared with the plain frame right after it, and
+                // Each frame with the effects is compared with the plain frame just before it, and
                 // the medians taken: other programs' GPU work comes and goes within a second and
                 // lands on single frames, which would swamp a difference of means
                 let median: ([Double]) -> Double = { $0.sorted()[$0.count / 2] * 1000 }

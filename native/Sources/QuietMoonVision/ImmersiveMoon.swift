@@ -159,6 +159,7 @@ final class VisionMoonEngine {
         switch newMode {
         case .lander:
             game.startMission(game.missionIndex)
+            renderer.effects.reset()
         case .explore:
             placeExplorer()
         case .rover:
@@ -290,7 +291,12 @@ final class VisionMoonEngine {
            !renderer.terrain.isReady(at: game.body.position.x, game.body.position.z) {
             input.confirm = false
         }
+        let previous = (game.missionIndex, game.phase)
         _ = game.update(frameDt: dt, input: input)
+        // A restart or a new mission starts at the pad again: last attempt's dust, swept ground and tracks go
+        if game.phase == .briefing && (previous.1 != .briefing || previous.0 != game.missionIndex) {
+            renderer.effects.reset()
+        }
         _ = game.drainEvents()   // sound and jolts arrive with the audio milestone
     }
 
