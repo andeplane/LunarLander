@@ -84,11 +84,32 @@ struct MirrorRig {
                         let tilt = simd_quatd(angle: panelTilt + (rng.next() - 0.5) * 0.09, axis: right)
                             * simd_quatd(angle: (rng.next() - 0.5) * 0.09, axis: up)
                         let q = tilt * lean
-                        let shade = Float(0.9 + rng.next() * 0.2) * (Self.wiped(u: u, v: v) ? 1.0 : 0.72)
+                        let shade = Float(0.9 + rng.next() * 0.2) * (Self.wiped(u: u, v: v) ? 0.9 : 0.72)
                         panels.append((pieces.count, centre + offset, q.act(SIMD3(0, 0, 1))))
                         pieces.append(PropInstance(.box, at: centre + offset, orientation: q,
                                                    scale: [size * 0.985, size * 0.985, 0.01], color: Self.foil * shade))
                     }
+                }
+            }
+        }
+        // The wipe strokes themselves: bright bands of clean foil, a hand's width, on the dust
+        let shoulders: [(Double, Double)] = [(-1.3, 2.3), (0.2, 2.4), (1.5, 2.2), (-0.6, 1.0), (1.0, 0.9)]
+        for (sx, sy) in shoulders {
+            for radius in [1.05, 1.55] {
+                let segment = 0.1
+                var angle = -Double.pi * 0.95
+                while angle < -Double.pi * 0.05 {
+                    let u = sx + cos(angle) * radius, v = sy + sin(angle) * radius
+                    angle += segment / radius
+                    guard abs(u) < 1.95, abs(v) < 1.45 else { continue }
+                    let tangent = right * -sin(angle) + up * cos(angle)
+                    let along = simd_normalize(tangent)
+                    let across = simd_cross(front, along)
+                    let q = simd_quatd(simd_double3x3(columns: (along, across, front)))
+                    let width = 0.07 + rng.next() * 0.03
+                    pieces.append(PropInstance(.box, at: centre + right * u + up * v + front * 0.022, orientation: q,
+                                               scale: [segment * 1.15, width, 0.003],
+                                               color: Self.foil * Float(1.22 + rng.next() * 0.1)))
                 }
             }
         }
@@ -198,8 +219,9 @@ struct MirrorRig {
             guard simd_dot(n, sun) > 0, simd_dot(n, toEye) > 0 else { continue }
             let reflected = 2 * simd_dot(n, sun) * n - sun
             let alignment = max(0, simd_dot(reflected, toEye))
-            // A hard specular lobe (about 1.5°) and a soft sheen around it
-            let flare = pow(alignment, 3000) * 40 + pow(alignment, 80) * 0.5
+            // A hard specular lobe (about 1.5°), a soft sheen around it, and a broad one that makes
+            // each crease catch the light differently as you walk past
+            let flare = pow(alignment, 3000) * 40 + pow(alignment, 80) * 0.5 + pow(alignment, 12) * 0.12
             if flare > 0.001 { all[panel.index].emissive = SIMD3<Float>(1, 0.97, 0.9) * Float(flare) }
         }
         all += cairnPieces

@@ -231,5 +231,11 @@ final class DescentPlanTests: XCTestCase {
         XCTAssertEqual(prints.count, 50)
         XCTAssertLessThan(prints.last!.position.x, prints.first!.position.x - 30)   // walking west
         XCTAssertEqual(a.distanceAlongTrail(prints[25].position), 20, accuracy: 1)
+        // The trail is found anywhere beside the prints, not only at their first one
+        for print in prints { XCTAssertTrue(a.isOnTrail(print.position)) }
+        let dir = a.trailDirection, side = SIMD3(-dir.z, 0, dir.x)
+        XCTAssertTrue(a.isOnTrail(a.trailStart + dir * 2 + side * 2.5))
+        XCTAssertFalse(a.isOnTrail(a.trailStart + dir * 2 + side * 4))
+        XCTAssertFalse(a.isOnTrail(a.trailStart - dir * 3))
     }
 }

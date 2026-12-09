@@ -567,8 +567,7 @@ final class DescentPhase: CampaignPhaseHost {
             director.objectives.setProgress("cairn", "\(Int(d.rounded())) m")
             if d < 2.6 { game.campaign.prompt = "E  take down the cairn" }
         case "trail"?:
-            let d = simd_length(SIMD2(site.trailStart.x - p.x, site.trailStart.z - p.z))
-            if !onTrail, d < 3.5 {
+            if !onTrail, site.isOnTrail(p) {
                 onTrail = true
                 director.update { $0.set("foundTrail") }
                 director.say(.narration, "One line of prints. They began at the front of the mirror and went west, over the lip and down the slope that faces the Earth. One pair of boots, an even, unhurried stride.")
@@ -635,9 +634,16 @@ private struct AutoWalk {
             if p.y < mirror.y - 5.5, p.x > mirror.x - 1 { return go(to: mirror + SIMD2(-8, -6.5), from: p, lope: false) }
         case "cairn"?:
             // In front of the cairn, with the foil face at an angle beyond it
-            target = SIMD2(site.cairn.x, site.cairn.z) + SIMD2(-1.8, 0.4)
+            // A little back, so the cairn and the foil face are both in view
+            target = SIMD2(site.cairn.x, site.cairn.z) + SIMD2(-2.0, 0.6)
             interact = simd_length(SIMD2(site.cairn.x, site.cairn.z) - p) < 2.4
-        case "trail"?: target = SIMD2(site.trailStart.x, site.trailStart.z) + SIMD2(site.trailDirection.x, site.trailDirection.z) * 44
+        case "trail"?:
+            // Step onto the prints first, then follow them down
+            let start = SIMD2(site.trailStart.x, site.trailStart.z)
+            let dir = SIMD2(site.trailDirection.x, site.trailDirection.z)
+            let rel = p - start
+            let along = simd_dot(rel, dir), across = abs(rel.x * dir.y - rel.y * dir.x)
+            target = along < 1 || across > 1.2 ? start + dir * 2 : start + dir * 44
         default: return (OnFootInput(), nil, false)
         }
         var step = go(to: target, from: p, lope: objective == "walk" || objective == "trail")
@@ -649,7 +655,8 @@ private struct AutoWalk {
     func lookTarget(objective: String?) -> SIMD3<Double>? {
         switch objective {
         case "front"?: return site.mirror + SIMD3(0, 1.8, 0)
-        case "cairn"?: return site.mirror + SIMD3(0, 1.3, -1.2)
+        // Between the top of the cairn and the middle of the foil
+        case "cairn"?: return (site.cairn + SIMD3(0, 0.5, 0)) * 0.5 + (site.mirror + SIMD3(0, 1.6, 0)) * 0.5
         case "trail"?: return site.trailStart + site.trailDirection * 30
         default: return nil
         }

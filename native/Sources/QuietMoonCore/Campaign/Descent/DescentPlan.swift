@@ -166,6 +166,16 @@ public struct PorchSite: Sendable {
         return out
     }
 
+    /// Standing on the line of prints: within `width` metres of it, from its start to `length` down it.
+    /// (A line, not a point, so walking in beside the prints finds them too.)
+    public func isOnTrail(_ position: SIMD3<Double>, width: Double = 3, length: Double = 60) -> Bool {
+        let along = distanceAlongTrail(position)
+        guard along >= -1, along <= length else { return false }
+        let d = SIMD2(position.x - trailStart.x, position.z - trailStart.z)
+        let dir = SIMD2(trailDirection.x, trailDirection.z)
+        return abs(d.x * dir.y - d.y * dir.x) <= width
+    }
+
     /// Metres walked along the trail from its start (projected on its direction).
     public func distanceAlongTrail(_ position: SIMD3<Double>) -> Double {
         simd_dot(SIMD2(position.x - trailStart.x, position.z - trailStart.z), SIMD2(trailDirection.x, trailDirection.z))
