@@ -77,6 +77,7 @@ public final class WheelTracks {
         }
         cells.removeAll()
         liveCount = 0
+        head = 0
         for i in strips.indices { strips[i] = Strip() }
     }
 

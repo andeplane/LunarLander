@@ -104,6 +104,10 @@ public final class DustField {
         guard hasLiveGrains else { clear(); return }
         let shift = (anchor - next).float32
         for i in 0..<capacity where grains[i].life > 0 {
+            if Double(grains[i].birth) + Double(grains[i].life) <= clock {
+                grains[i].life = 0   // already landed: mark the slot empty rather than carry it along
+                continue
+            }
             grains[i].originX += shift.x
             grains[i].originY += shift.y
             grains[i].originZ += shift.z

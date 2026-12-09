@@ -241,7 +241,10 @@ final class GameController: NSObject, MTKViewDelegate {
         if game.phase == .briefing, pressed.contains(Key.left) || pressed.contains(Key.right) {
             let unlocked = (game.highScores?.highestCompletedMission() ?? 98) + 1
             let next = game.missionIndex + (pressed.contains(Key.right) ? 1 : -1)
-            if next >= 0 && next <= unlocked { game.startMission(next) }
+            if next >= 0 && next <= unlocked {
+                game.startMission(next)
+                renderer.effects.reset()
+            }
         }
         var input = LanderInput()
         input.tiltForward = keys.isDown(Key.w)

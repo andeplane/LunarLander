@@ -186,6 +186,11 @@ public final class SurfaceEffects {
         roverVelocity = .zero
         wheelCarry = [Double](repeating: 0, count: wheelCarry.count)
         blastCarry = 0
+        // New prints start from the first slot again: draw and refresh only what is in use
+        trackHighWater = 0
+        refreshRemaining = 0
+        refreshCursor = 0
+        trackAnchor = nil
     }
 
     /// Steps the simulation and brings this frame's GPU copy up to date. `cmd` is the frame's command
@@ -197,9 +202,14 @@ public final class SurfaceEffects {
         guard enabled else { blast = nil; return }
         // Wait until the GPU has finished the frame that last used the next copy. The timeout only
         // guards against a frame that was never committed.
-        _ = inFlight.wait(timeout: .now() + 1)
-        let semaphore = inFlight
-        cmd.addCompletedHandler { _ in semaphore.signal() }
+        // A frame that waited in vain must not signal either, or the count would end up above the
+        // number of copies and stop protecting them.
+        if inFlight.wait(timeout: .now() + 1) == .success {
+            let semaphore = inFlight
+            cmd.addCompletedHandler { _ in semaphore.signal() }
+        } else {
+            print("effects: the GPU kept a frame for over a second; dust may tear for a frame")
+        }
         current = (current + 1) % copies.count
         clock += dt
         dust.advance(dt: dt)
@@ -424,7 +434,7 @@ public final class SurfaceEffects {
         }
         for slot in changed {
             writeTrack(slot: slot, terrain: terrain, sampler: sampler)
-            trackHighWater = max(trackHighWater, slot + 1)
+            if tracks.segments[slot] != nil { trackHighWater = max(trackHighWater, slot + 1) }
         }
         // The displayed mesh changed (a chunk arrived or changed detail): lay the ribbons on it again,
         // a slice per frame.
