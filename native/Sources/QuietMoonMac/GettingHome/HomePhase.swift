@@ -124,7 +124,8 @@ final class HomePhase: CampaignPhaseHost {
         packsPumped = director.state.counts["homePacksPumped"] ?? 0
         signalled = director.state.has("homeSignalled")
         walkedWest = director.state.has("homeWalkedWest")
-        if packsKept >= HomeClock.packsLoaded {
+        // Only once the choice at kilometre 30 was made: before it the packs count defaults to six.
+        if director.state.counts["homePacks"] != nil && packsKept >= HomeClock.packsLoaded {
             director.objectives.setTitle(GettingHomeScript.Step.launch.rawValue, "Light on Teo's mark and climb to Heron's orbit")
         }
 
