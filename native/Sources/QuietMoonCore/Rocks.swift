@@ -132,6 +132,8 @@ public struct RockInstance: Sendable {
     public var meshTier: Int
     public var shape: Int
     public var diameter: Double
+    /// How deep the rock sits in the soil, in prototype y units (the mesh stands on y = 0).
+    public var sink: Float = 0
 }
 
 public final class RockPlacer: @unchecked Sendable {
@@ -283,8 +285,21 @@ public final class RockPlacer: @unchecked Sendable {
             ]
             out.append(RockInstance(matrix: m.map { Float($0) },
                                     color: SIMD3(Float(brightness * (1 + warmth)), Float(brightness), Float(brightness * (1 - warmth))),
-                                    meshTier: meshTierForLod(sizeTier, lod), shape: shape, diameter: diameter))
+                                    meshTier: meshTierForLod(sizeTier, lod), shape: shape, diameter: diameter,
+                                    sink: Float(sink / scaleY)))
         }
         return out
     }
+}
+
+// MARK: Contact occlusion
+
+/// The sphere whose cap above the soil has a boulder's footprint radius and exposed height,
+/// as (sphere radius, depth of its centre below the soil). The renderer darkens the ground
+/// around boulders with the occlusion of that sphere; a flat slab gets a shallow cap.
+/// The height is kept between 0.3 and 1 footprint radii (a hemisphere at most).
+public func rockContactCap(footprintRadius a: Double, exposedHeight: Double) -> (radius: Double, depth: Double) {
+    let h = min(max(exposedHeight, 0.3 * a), a)
+    let radius = (a * a + h * h) / (2 * h)
+    return (radius, radius - h)
 }

@@ -6,6 +6,12 @@
 // meshes changed, and at most one cascade per frame. Curvature is applied
 // around each cascade's own centre so the map stays valid while the camera
 // moves. A small "moving" map around the lander carries its own shadow.
+//
+// Not in the web game: a "contact" map with millimetre texels around a camera
+// near the ground (see ContactShading.swift). It holds everything the near
+// cascade does, replaces it inside its footprint, and draws the very rock
+// meshes that are on screen, so stones cast shadows from where they touch
+// the soil.
 
 import Foundation
 import Metal
@@ -13,9 +19,10 @@ import simd
 import QuietMoonCore
 
 struct ShadowFrame {
-    var m0: simd_float4x4, m1: simd_float4x4, m2: simd_float4x4, m3: simd_float4x4
-    var w0: SIMD4<Float>, w1: SIMD4<Float>, w2: SIMD4<Float>, w3: SIMD4<Float>
+    var m0: simd_float4x4, m1: simd_float4x4, m2: simd_float4x4, m3: simd_float4x4, m4: simd_float4x4
+    var w0: SIMD4<Float>, w1: SIMD4<Float>, w2: SIMD4<Float>, w3: SIMD4<Float>, w4: SIMD4<Float>
     var texel: SIMD4<Float>
+    var contact: SIMD4<Float>   // x = world size of a contact-map texel
 }
 
 extension ShadowFrame {
@@ -25,9 +32,9 @@ extension ShadowFrame {
         if offset == .zero { return self }
         let t = simd_float4x4(translation: offset)
         var f = self
-        f.m0 = m0 * t; f.m1 = m1 * t; f.m2 = m2 * t; f.m3 = m3 * t
+        f.m0 = m0 * t; f.m1 = m1 * t; f.m2 = m2 * t; f.m3 = m3 * t; f.m4 = m4 * t
         let shift = SIMD4<Float>(offset.x, offset.z, 0, 0)
-        f.w0 = w0 - shift; f.w1 = w1 - shift; f.w2 = w2 - shift
+        f.w0 = w0 - shift; f.w1 = w1 - shift; f.w2 = w2 - shift; f.w4 = w4 - shift
         return f
     }
 }
@@ -48,6 +55,19 @@ final class SunShadows {
     let lightDistance = 6000.0
     let movingHalfExtent = 12.0
 
+    // Contact map
+    let contactMapSize = 4096
+    /// Ground half extent with the eye within `contactBaseAltitude` of the ground (2.9 mm texels);
+    /// doubles with every doubling of the altitude after that.
+    let contactBaseHalfExtent = 6.0
+    let contactBaseAltitude = 5.0
+    /// Above this the near cascade is as sharp as the pebbles are on screen.
+    let contactMaxAltitude = 20.0
+    /// Terrain further towards the sun than this is left to the cascades.
+    let contactCasterReach = 320.0
+    /// Draw the contact map (Renderer.contactShading).
+    var contactEnabled = true
+
     private struct Cascade {
         var rendered = false
         var center = SIMD3<Double>(repeating: 0)   // world
@@ -55,11 +75,18 @@ final class SunShadows {
         var revision = -1
         var framesSince = 0
         var sun = SIMD3<Double>(repeating: 0)
+        var depthRange = 0.0
     }
 
     private var cascades = [Cascade](repeating: Cascade(), count: 3)
+    private var contact = Cascade()
+    private var contactPebbleRevision = -1
+    private var contactRockRevision = -1
     let maps: [MTLTexture]
     let movingMap: MTLTexture
+    let contactMap: MTLTexture
+    /// The refined near rocks, drawn into the contact map as they are on screen.
+    var heroRocks: HeroRocks?
     private let pipeline: MTLRenderPipelineState
     private let rockPipeline: MTLRenderPipelineState
     var rockLibrary: RockLibrary?
@@ -82,6 +109,7 @@ final class SunShadows {
         }
         maps = (0..<3).map { _ in depthTexture(4096) }
         movingMap = depthTexture(2048)
+        contactMap = depthTexture(4096)
         let pd = MTLRenderPipelineDescriptor()
         pd.vertexFunction = library.makeFunction(name: "shadow_vertex")
         pd.fragmentFunction = nil
@@ -106,6 +134,14 @@ final class SunShadows {
         let steps = min(4, max(0, Int(ceil(log2(max(altitude, 1) / 30)))))
         let near = baseHalfExtent * pow(2, Double(steps))
         return [min(near, maxHalfExtent), min(near * cascadeRatio, maxHalfExtent), min(near * cascadeRatio * cascadeRatio, maxHalfExtent)]
+    }
+
+    /// Ground half extent of the contact map for an eye this high above the ground, or nil
+    /// when the eye is too high for it to matter.
+    func contactHalfExtent(altitude: Double) -> Double? {
+        guard altitude < contactMaxAltitude else { return nil }
+        let steps = max(0, Int(ceil(log2(max(altitude, 0.1) / contactBaseAltitude))))
+        return contactBaseHalfExtent * pow(2, Double(steps))
     }
 
     /// Light view-projection in camera-relative space plus the texture-space matrix.
@@ -163,9 +199,79 @@ final class SunShadows {
                 || (c.revision != terrain.revision && c.framesSince >= refreshFrames[i])
             if stale { chosen = i; break }
         }
+        // The contact map follows the camera closely, but never ahead of a cascade that is stale
+        contact.framesSince += 1
+        let contactExtent = contactEnabled && sun.y > 0.01 ? contactHalfExtent(altitude: cam.y - groundHeight) : nil
+        if contactExtent == nil { contact.rendered = false }
+        var renderContact = false
+        if chosen == nil, let h = contactExtent {
+            let c = contact
+            let moved = simd_length(SIMD2(focus.x - c.center.x, focus.z - c.center.z))
+            renderContact = !c.rendered || abs(c.halfExtent - h) > 1e-6 || moved > 0.25 * c.halfExtent
+                || simd_length(c.sun - sun) > 0.003
+                || (c.revision != terrain.revision && c.framesSince >= refreshFrames[0])
+            // Stones grow and rocks change detail as the eye moves: at most every 3rd frame
+            if !renderContact, c.framesSince >= 3 {
+                renderContact = (pebbles.map { $0.shadowRevision != contactPebbleRevision } ?? false)
+                    || (heroRocks.map { $0.revision != contactRockRevision } ?? false)
+            }
+        }
         // Moving pebbles refresh the near cascade, but never ahead of a cascade that is stale
-        // (at most every 3rd frame: the stones move a few centimetres per frame at most)
-        if chosen == nil, let pebbles, pebbles.shadowRevision != pebbleRevision, cascades[0].framesSince >= 3 { chosen = 0 }
+        // (at most every 3rd frame: the stones move a few centimetres per frame at most; with the
+        // contact map carrying the close ones, the cascade only needs them further out)
+        if chosen == nil, !renderContact, let pebbles, pebbles.shadowRevision != pebbleRevision,
+           cascades[0].framesSince >= (contact.rendered ? 9 : 3) { chosen = 0 }
+
+        let cw = terrain.config.chunkWidth, cd = terrain.config.chunkDepth
+        func drawPebbles(_ enc: MTLRenderCommandEncoder) {
+            guard let pebbles, pebbles.instanceCount > 0 else { return }
+            enc.setRenderPipelineState(pebblePipeline)
+            var pu = pebbles.uniforms
+            enc.setVertexBytes(&pu, length: MemoryLayout<PebbleUniforms>.stride, index: 7)
+            var draw = DrawUniforms(model: simd_float4x4(translation: (-cam).float3), color: .zero, emissive: .zero, flags: .zero)
+            enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+            for batch in pebbles.batches {
+                let mesh = pebbles.meshes[batch.key]
+                enc.setVertexBuffer(mesh.positions, offset: 0, index: 0)
+                enc.setVertexBuffer(mesh.normals, offset: 0, index: 1)
+                enc.setVertexBuffer(batch.buffer, offset: 0, index: 5)
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
+                                          indexBuffer: mesh.indices, indexBufferOffset: 0, instanceCount: batch.count)
+            }
+            enc.setRenderPipelineState(pipeline)
+        }
+        /// Terrain chunks, then the chunk rock meshes of `rocks` chunks (those `skipRocks` leaves in).
+        func drawChunks(_ enc: MTLRenderCommandEncoder, rocks: Bool, skipRocks: Set<GridKey> = [],
+                        inReach: (SIMD3<Double>) -> Bool) {
+            var reached: [(TerrainChunk, SIMD3<Double>)] = []
+            for chunk in terrain.chunks.values {
+                let center = SIMD3<Double>(Double(chunk.key.x) * cw, 0, Double(chunk.key.z) * cd)
+                if !inReach(center) { continue }
+                reached.append((chunk, center))
+                var draw = DrawUniforms(model: simd_float4x4(translation: (center - cam).float3), color: .zero, emissive: .zero, flags: .zero)
+                enc.setVertexBuffer(chunk.positions, offset: 0, index: 0)
+                enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: chunk.indexCount, indexType: .uint32,
+                                          indexBuffer: chunk.indexBuffer, indexBufferOffset: 0)
+            }
+            guard rocks, let library = rockLibrary else { return }
+            enc.setRenderPipelineState(rockPipeline)
+            enc.setVertexBuffer(library.positions, offset: 0, index: 0)
+            for (chunk, center) in reached {
+                guard let instances = chunk.rocks, !skipRocks.contains(chunk.key) else { continue }
+                var draw = DrawUniforms(model: simd_float4x4(translation: (center - cam).float3), color: .zero, emissive: .zero, flags: .zero)
+                enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+                for group in chunk.rockGroups {
+                    guard let mesh = library.entry(tier: group.tier, shape: group.shape) else { continue }
+                    enc.setVertexBufferOffset(mesh.vertexOffset, index: 0)
+                    enc.setVertexBuffer(instances, offset: group.start * MemoryLayout<RockInstanceGPU>.stride, index: 5)
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
+                                              indexBuffer: library.indices, indexBufferOffset: mesh.indexOffset,
+                                              instanceCount: group.count)
+                }
+            }
+        }
+
         if let i = chosen, sun.y > 0.01 {
             cascades[i].center = focus
             cascades[i].halfExtent = extents[i]
@@ -179,58 +285,61 @@ final class SunShadows {
             var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0])
             encodePass(cmd: cmd, target: maps[i]) { enc in
                 enc.setVertexBytes(&pass, length: MemoryLayout<ShadowPassUniforms>.stride, index: 2)
-                let cw = terrain.config.chunkWidth, cd = terrain.config.chunkDepth
-                let reach = h + 0.5 * cw + 300
-                for chunk in terrain.chunks.values {
-                    let center = SIMD3<Double>(Double(chunk.key.x) * cw, 0, Double(chunk.key.z) * cd)
-                    if abs(center.x - focus.x) > reach || abs(center.z - focus.z) > reach { continue }
-                    var draw = DrawUniforms(model: simd_float4x4(translation: (center - cam).float3), color: .zero, emissive: .zero, flags: .zero)
-                    enc.setVertexBuffer(chunk.positions, offset: 0, index: 0)
-                    enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
-                    enc.drawIndexedPrimitives(type: .triangle, indexCount: chunk.indexCount, indexType: .uint32,
-                                              indexBuffer: chunk.indexBuffer, indexBufferOffset: 0)
-                }
                 // Pebbles only matter in the nearest cascade (NEAR_SHADOW_CASTER_LAYER)
-                if i == 0, let pebbles, pebbles.instanceCount > 0 {
+                if i == 0, let pebbles {
                     pebbleRevision = pebbles.shadowRevision
-                    enc.setRenderPipelineState(pebblePipeline)
-                    var pu = pebbles.uniforms
-                    enc.setVertexBytes(&pu, length: MemoryLayout<PebbleUniforms>.stride, index: 7)
-                    var draw = DrawUniforms(model: simd_float4x4(translation: (-cam).float3), color: .zero, emissive: .zero, flags: .zero)
-                    enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
-                    for batch in pebbles.batches {
-                        let mesh = pebbles.meshes[batch.key]
-                        enc.setVertexBuffer(mesh.positions, offset: 0, index: 0)
-                        enc.setVertexBuffer(mesh.normals, offset: 0, index: 1)
-                        enc.setVertexBuffer(batch.buffer, offset: 0, index: 5)
-                        enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
-                                                  indexBuffer: mesh.indices, indexBufferOffset: 0, instanceCount: batch.count)
-                    }
-                    enc.setRenderPipelineState(pipeline)
-                } else if i == 0, let pebbles {
-                    pebbleRevision = pebbles.shadowRevision
+                    drawPebbles(enc)
                 }
-                if let rocks = rockLibrary, i < rockCascades {
-                    enc.setRenderPipelineState(rockPipeline)
-                    enc.setVertexBuffer(rocks.positions, offset: 0, index: 0)
-                    for chunk in terrain.chunks.values {
-                        guard let instances = chunk.rocks else { continue }
-                        let center = SIMD3<Double>(Double(chunk.key.x) * cw, 0, Double(chunk.key.z) * cd)
-                        if abs(center.x - focus.x) > reach || abs(center.z - focus.z) > reach { continue }
-                        var draw = DrawUniforms(model: simd_float4x4(translation: (center - cam).float3), color: .zero, emissive: .zero, flags: .zero)
-                        enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
-                        for group in chunk.rockGroups {
-                            guard let mesh = rocks.entry(tier: group.tier, shape: group.shape) else { continue }
-                            enc.setVertexBufferOffset(mesh.vertexOffset, index: 0)
-                            enc.setVertexBuffer(instances, offset: group.start * MemoryLayout<RockInstanceGPU>.stride, index: 5)
-                            enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
-                                                      indexBuffer: rocks.indices, indexBufferOffset: mesh.indexOffset,
-                                                      instanceCount: group.count)
-                        }
-                    }
+                let reach = h + 0.5 * cw + 300
+                drawChunks(enc, rocks: i < rockCascades) { center in
+                    abs(center.x - focus.x) <= reach && abs(center.z - focus.z) <= reach
                 }
             }
             cascades[i].rendered = true
+        }
+
+        if renderContact, let h = contactExtent {
+            // The map covers h across the sun's bearing and h / sin(elevation) along it: receivers
+            // out to there, plus some relief, have to fit in the depth range. Casters nearer the
+            // sun than that are clamped onto the near plane and still cast.
+            let sinEl = max(sun.y, 0.05)
+            let cosEl = (1 - sinEl * sinEl).squareRoot()
+            let depthRange = 8 + h + h * min(cosEl / sinEl, 6)
+            contact.center = focus
+            contact.halfExtent = h
+            contact.revision = terrain.revision
+            contact.framesSince = 0
+            contact.sun = sun
+            contact.depthRange = depthRange
+            contactPebbleRevision = pebbles?.shadowRevision ?? -1
+            contactRockRevision = heroRocks?.revision ?? -1
+            let centerRel = focus - cam
+            let m = matrices(centerRel: centerRel, sun: sun, halfExtent: h, depthRange: depthRange)
+            var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0])
+            // Only chunks in the strip of ground between the map and the sun can cast into it
+            let flat = SIMD2(sun.x, sun.z)
+            let along = simd_length(flat) > 1e-6 ? simd_normalize(flat) : SIMD2<Double>(1, 0)
+            let across = SIMD2(-along.y, along.x)
+            let half = 0.71 * max(cw, cd)
+            encodePass(cmd: cmd, target: contactMap) { enc in
+                enc.setDepthClipMode(.clamp)
+                enc.setVertexBytes(&pass, length: MemoryLayout<ShadowPassUniforms>.stride, index: 2)
+                drawPebbles(enc)
+                let hero = rockLibrary != nil ? heroRocks : nil
+                drawChunks(enc, rocks: true, skipRocks: hero?.chunks ?? []) { center in
+                    let d = SIMD2(center.x - focus.x, center.z - focus.z)
+                    let s = simd_dot(d, along)
+                    return abs(simd_dot(d, across)) <= h + half && s >= -(h / sinEl + half) && s <= contactCasterReach + half
+                }
+                // The near rocks at the detail they are drawn with: a coarser caster would poke
+                // through the visible surface and shadow it at this texel size
+                if let hero, let library = rockLibrary {
+                    enc.setRenderPipelineState(rockPipeline)
+                    enc.setVertexBuffer(library.positions, offset: 0, index: 0)
+                    hero.drawShadow(enc: enc, camera: cam, library: library)
+                }
+            }
+            contact.rendered = true
         }
 
         // Moving map around the lander, every frame.
@@ -267,9 +376,19 @@ final class SunShadows {
             texels[i] = Float(2 * c.halfExtent / Double(mapSize))
         }
         texels.w = Float(2 * movingHalfExtent / Double(movingMapSize))
-        return ShadowFrame(m0: mats[0], m1: mats[1], m2: mats[2], m3: movingTexture,
-                           w0: warps[0], w1: warps[1], w2: warps[2], w3: [0, 0, 0, movingActive ? 1 : 0],
-                           texel: texels)
+        var contactTexture = matrix_identity_float4x4
+        var contactWarp = SIMD4<Float>.zero
+        var contactTexel: Float = 0
+        if contact.rendered, sun.y > 0.01 {
+            let centerRel = contact.center - cam
+            contactTexture = matrices(centerRel: centerRel, sun: contact.sun, halfExtent: contact.halfExtent,
+                                      depthRange: contact.depthRange).texture
+            contactWarp = [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 1]
+            contactTexel = Float(2 * contact.halfExtent / Double(contactMapSize))
+        }
+        return ShadowFrame(m0: mats[0], m1: mats[1], m2: mats[2], m3: movingTexture, m4: contactTexture,
+                           w0: warps[0], w1: warps[1], w2: warps[2], w3: [0, 0, 0, movingActive ? 1 : 0], w4: contactWarp,
+                           texel: texels, contact: [contactTexel, 0, 0, 0])
     }
 
     private func encodePass(cmd: MTLCommandBuffer, target: MTLTexture, _ body: (MTLRenderCommandEncoder) -> Void) {

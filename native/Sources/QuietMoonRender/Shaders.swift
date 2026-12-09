@@ -24,9 +24,17 @@ struct DrawUniforms {
 };
 
 struct ShadowFrame {
-    float4x4 matrix[4];     // camera-relative world -> shadow texture space (3 terrain cascades + moving map)
-    float4 warp[4];         // xy = curvature centre (camera-relative xz), z = 1/(2R) or 0, w = active
+    float4x4 matrix[5];     // camera-relative world -> shadow texture space (3 terrain cascades, moving map, contact map)
+    float4 warp[5];         // xy = curvature centre (camera-relative xz), z = 1/(2R) or 0, w = active
     float4 texel;           // world size of a texel per cascade (x, y, z) and the moving map (w)
+    float4 contact;         // x = world size of a contact-map texel
+};
+
+// Contact shading: where stones meet the ground (see ContactShading.swift)
+#define MAX_ROCK_OCCLUDERS 48
+struct ContactUniforms {
+    float4 params;                      // x = strength (0 = off), y = rock occluder count
+    float4 rocks[MAX_ROCK_OCCLUDERS];   // xyz = camera-relative sphere centre, w = radius
 };
 
 struct ShadowPassUniforms {
@@ -99,11 +107,25 @@ static float shadowEdge(float3 c) {
 }
 
 static float sunVisibility(constant ShadowFrame& sf, depth2d<float> m0, depth2d<float> m1, depth2d<float> m2,
-                           depth2d<float> mm, sampler cmp, float3 p, float3 n) {
+                           depth2d<float> mm, depth2d<float> mc, sampler cmp, float3 p, float3 n, float3 l) {
     float vis = 1.0;
     float blendOut = 1.0;   // how much of the result still comes from coarser cascades
     float accumulated = 0.0;
+    // Contact map: millimetre texels around a camera near the ground, so pebbles and rock
+    // bases cast shadows that start right where they touch the soil.
+    if (sf.warp[4].w > 0.5) {
+        // A wider normal offset on faces the sun grazes keeps faceted stones off their own shadow
+        float grazing = 1.0 - saturate(dot(n, l));
+        float3 c = shadowCoord(sf.matrix[4], sf.warp[4], p, n, sf.contact.x * (0.67 + grazing));
+        float edge = shadowEdge(c);
+        if (edge < 1.0) {
+            float w = 1.0 - smoothstep(0.85, 1.0, edge);
+            accumulated = w * shadowPcf(mc, cmp, c);
+            blendOut = 1.0 - w;
+        }
+    }
     for (int i = 0; i < 3; i++) {
+        if (blendOut < 0.001) break;
         if (sf.warp[i].w < 0.5) continue;
         float texel = sf.texel[i];
         float3 c = shadowCoord(sf.matrix[i], sf.warp[i], p, n, texel);
@@ -137,8 +159,53 @@ static float regolithResponse(float3 n, float3 v, float3 l, float backscatter, f
     return mix(1.0, seeliger, backscatter) * surge * phase;
 }
 
+// --- Contact occlusion ---
+/// Cosine-weighted occlusion of a sphere seen from a surface point, with the part below the
+/// surface's horizon clipped (Quilez, "Sphere ambient occlusion"). `d` = sphere centre - point.
+static float sphereOcclusion(float3 d, float l, float3 n, float radius) {
+    float nl = dot(n, d / l);
+    float h = max(l / radius, 1.0005);
+    float h2 = h * h;
+    float k2 = 1.0 - h2 * nl * nl;
+    float res = max(0.0, nl) / h2;
+    if (k2 > 0.001) {
+        res = nl * acos(clamp(-nl * sqrt((h2 - 1.0) / max(1.0 - nl * nl, 1e-4)), -1.0, 1.0)) - sqrt(k2 * (h2 - 1.0));
+        res = (res / h2 + atan(sqrt(k2 / (h2 - 1.0)))) / PI_F;
+    }
+    return saturate(res);
+}
+
+/// How much of the hemisphere the nearby boulders leave open (1 = nothing in the way).
+/// `p` is the camera-relative position before curvature.
+static float rockOpenness(constant ContactUniforms& cu, float3 p, float3 n) {
+    float open = 1.0;
+    int count = min(int(cu.params.y), MAX_ROCK_OCCLUDERS);
+    for (int i = 0; i < count; i++) {
+        float4 s = cu.rocks[i];
+        float3 d = s.xyz - p;
+        float l2 = dot(d, d);
+        float reach = 3.0 * s.w;
+        if (l2 >= reach * reach) continue;
+        float l = sqrt(l2);
+        open *= 1.0 - sphereOcclusion(d, l, n, s.w) * (1.0 - smoothstep(2.0 * s.w, reach, l));
+    }
+    return open;
+}
+
+/// Light factors (x = sun, y = bounce and sky) for a surface next to boulders. In the vacuum
+/// there is no sky light to block, so most of the cue has to come from the sun term itself:
+/// the grains in a crease shadow each other long before the crease is geometrically closed.
+static float2 contactLight(constant ContactUniforms& cu, float3 p, float3 n) {
+    float strength = cu.params.x;
+    if (strength <= 0.0 || dot(p, p) > 90.0 * 90.0) return float2(1.0);
+    float closed = (1.0 - rockOpenness(cu, p, n)) * strength * (1.0 - smoothstep(60.0, 90.0, length(p)));
+    return float2(1.0 - 0.6 * closed, 1.0 - closed);
+}
+
 /// baseNormal != 0 (rocks): a fracture catches light only on the exposed side of its parent surface.
-static float3 shadeRegolith(constant FrameUniforms& f, float3 albedo, float3 n, float3 v, float sunVis, float3 baseNormal) {
+/// occlusion: x scales the sun, y the earthshine and fill light.
+static float3 shadeRegolith(constant FrameUniforms& f, float3 albedo, float3 n, float3 v, float sunVis, float3 baseNormal,
+                            float2 occlusion) {
     float3 l = f.sunDir.xyz;
     float3 e = f.earthDir.xyz;
     float backscatter = f.params0.z, surge = f.params0.w;
@@ -149,7 +216,7 @@ static float3 shadeRegolith(constant FrameUniforms& f, float3 albedo, float3 n, 
     float3 sun = float3(1.0) * (f.sunDir.w * sunVis * sunGate) * max(dot(n, l), 0.0) * regolithResponse(n, v, l, backscatter, surge);
     float3 earth = float3(0.667, 0.733, 0.8) * (f.earthDir.w * earthGate) * max(dot(n, e), 0.0) * regolithResponse(n, v, e, backscatter, surge);
     float3 ambient = float3(1.0, 0.96, 0.9) * (f.params0.y * f.params1.z);
-    return brdf * (sun + earth + ambient);
+    return brdf * (sun * occlusion.x + (earth + ambient) * occlusion.y);
 }
 
 // --- MoonMaterial surface detail (port of src/shaders/MoonMaterial.ts, regolithTiling.ts, regolithNoise.ts) ---
@@ -349,10 +416,12 @@ static float3 moonCraterField(float2 p, float footprint) {
     return sum;
 }
 
-#define SHADOW_ARGS constant ShadowFrame& sf [[buffer(4)]], depth2d<float> sm0 [[texture(2)]], depth2d<float> sm1 [[texture(3)]], depth2d<float> sm2 [[texture(4)]], depth2d<float> smm [[texture(5)]], sampler cmp [[sampler(1)]]
+#define SHADOW_ARGS constant ShadowFrame& sf [[buffer(4)]], depth2d<float> sm0 [[texture(2)]], depth2d<float> sm1 [[texture(3)]], depth2d<float> sm2 [[texture(4)]], depth2d<float> smm [[texture(5)]], depth2d<float> smc [[texture(10)]], sampler cmp [[sampler(1)]]
+#define SUN_VISIBILITY(p, n) sunVisibility(sf, sm0, sm1, sm2, smm, smc, cmp, p, n, f.sunDir.xyz)
+#define CONTACT_ARGS constant ContactUniforms& cu [[buffer(6)]]
 
 /// Terrain: fine regolith detail and broader relief, all anchored in world metres (TERRAIN_SURFACE).
-fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS,
+fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS, CONTACT_ARGS,
                                  texture2d<float> detailMap [[texture(6)]], sampler detailSampler [[sampler(2)]]) {
     float3 meshNormal = normalize(in.normal);
     // World xz in metres (float keeps sub-millimetre precision within ~10 km of the origin)
@@ -396,8 +465,8 @@ fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& 
     float3 albedo = MOON_SOIL_COLOR * max(1.0 + tone + craterlets.z, 0.15);
 
     float3 v = normalize(-in.viewRel);
-    float sunVis = dot(meshNormal, sunDir) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, meshNormal) : 1.0;
-    return float4(shadeRegolith(f, albedo, n, v, sunVis, float3(0.0)), 1.0);
+    float sunVis = dot(meshNormal, sunDir) > -0.02 ? SUN_VISIBILITY(in.rel, meshNormal) : 1.0;
+    return float4(shadeRegolith(f, albedo, n, v, sunVis, float3(0.0), contactLight(cu, in.rel, meshNormal)), 1.0);
 }
 
 // --- Rocks (instanced prototypes, MoonMaterial rock variant) ---
@@ -405,7 +474,7 @@ constant float3 MOON_ROCK_COLOR = float3(0.108, 0.100, 0.090);
 
 struct RockInstance {
     float4x4 model;         // chunk-local transform of a unit-footprint prototype
-    float4 color;           // rgb tint
+    float4 color;           // rgb tint, a = how deep the rock sits in the soil (prototype y units)
 };
 
 struct RockVSOut {
@@ -414,6 +483,7 @@ struct RockVSOut {
     float3 viewRel;
     float3 normal;
     float3 tint;
+    float2 footing;         // metres above the rock's soil line, footprint diameter in metres
 };
 
 vertex RockVSOut rock_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -432,6 +502,7 @@ vertex RockVSOut rock_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.rel = rel;
     o.normal = normalize(cof * float3(normals[vid]));
     o.tint = r.color.rgb;
+    o.footing = float2((float3(positions[vid]).y - r.color.a) * length(c1), 0.5 * (length(c0) + length(c2)));
     o.position = curvedClip(f, rel, d.flags.x, o.viewRel);
     return o;
 }
@@ -448,7 +519,7 @@ vertex float4 rock_shadow_vertex(uint vid [[vertex_id]], uint iid [[instance_id]
 }
 
 /// Rocks: triplanar stone detail so every face gets undistorted relief (ROCK_SURFACE).
-fragment float4 rock_fragment(RockVSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS,
+fragment float4 rock_fragment(RockVSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS, CONTACT_ARGS,
                               texture2d<float> stoneMap [[texture(7)]], sampler detailSampler [[sampler(2)]]) {
     float3 meshNormal = normalize(in.normal);
     float3 weights = pow(abs(meshNormal), float3(4.0));
@@ -472,9 +543,23 @@ fragment float4 rock_fragment(RockVSOut in [[stage_in]], constant FrameUniforms&
     float3 dusted = MOON_SOIL_COLOR * max(1.0 + tone * 0.5, 0.15);
     float3 albedo = mix(bareRock, dusted, smoothstep(0.6, 0.97, meshNormal.y) * 0.6) * in.tint;
 
+    // Where the rock meets the ground: soil banked against the foot (a ragged line, broken up by
+    // the stone's own relief) and the crease above it closing off the light.
+    float2 occlusion = float2(1.0);
+    float strength = cu.params.x;
+    if (strength > 0.0) {
+        float lift = in.footing.x, size = in.footing.y;
+        float ragged = lift + (tone * 0.9 - cavity * 0.5) * (0.05 * size);
+        float fillet = strength * (1.0 - smoothstep(0.0, 0.035 * size + 0.006, ragged));
+        albedo = mix(albedo, dusted * 0.96, fillet * 0.9);
+        n = normalize(mix(n, float3(0.0, 1.0, 0.0), fillet * 0.55));
+        float crease = strength * (1.0 - smoothstep(-0.02 * size, 0.2 * size, lift));
+        occlusion = float2(1.0 - 0.32 * crease, 1.0 - 0.7 * crease);
+    }
+
     float3 v = normalize(-in.viewRel);
-    float sunVis = dot(meshNormal, f.sunDir.xyz) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, meshNormal) : 1.0;
-    return float4(shadeRegolith(f, albedo, n, v, sunVis, meshNormal), 1.0);
+    float sunVis = dot(meshNormal, f.sunDir.xyz) > -0.02 ? SUN_VISIBILITY(in.rel, meshNormal) : 1.0;
+    return float4(shadeRegolith(f, albedo, n, v, sunVis, meshNormal, occlusion), 1.0);
 }
 
 fragment float4 mesh_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]],
@@ -486,7 +571,7 @@ fragment float4 mesh_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [
     float3 v = normalize(-in.viewRel);
     float3 l = f.sunDir.xyz;
     float3 brdf = d.color.rgb / PI_F;
-    float sunVis = dot(n, l) > 0.0 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
+    float sunVis = dot(n, l) > 0.0 ? SUN_VISIBILITY(in.rel, n) : 1.0;
     float3 lit = brdf * (f.sunDir.w * sunVis * max(dot(n, l), 0.0)
                          + f.earthDir.w * max(dot(n, f.earthDir.xyz), 0.0)
                          + f.params0.y * f.params1.z + 0.02);
@@ -565,7 +650,7 @@ vertex float4 pebble_shadow_vertex(uint vid [[vertex_id]], uint iid [[instance_i
     return s.lightViewProj * float4(p, 1.0);
 }
 
-fragment float4 pebble_fragment(PebbleVSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS,
+fragment float4 pebble_fragment(PebbleVSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]], SHADOW_ARGS, CONTACT_ARGS,
                                 texture2d<float> chipDetail [[texture(7)]], sampler detailSampler [[sampler(2)]]) {
     float3 meshNormal = normalize(in.normal);
     float3 planes = pow(abs(meshNormal), float3(4.0));
@@ -584,12 +669,88 @@ fragment float4 pebble_fragment(PebbleVSOut in [[stage_in]], constant FrameUnifo
     float3 stone = mix(MOON_ROCK_COLOR * 0.95, MOON_SOIL_COLOR * 1.12, dust);
     float3 albedo = stone * (0.81 + 0.46 * in.chipSurface.x) * (1.0 + (grit.b - 0.5) * mix(0.74, 1.25, exposure))
         * mix(0.93, 1.0, grit.a) * mix(0.88, 1.0, smoothstep(0.0, 0.26, in.chipSurface.y));
+    // Where the stone meets the soil: dust banked against its foot, and a crease that closes off
+    // the light just above it. chipSurface.y is the height above the soil line (fraction of the stone).
+    float2 occlusion = contactLight(cu, in.rel, meshNormal);
+    float bounce = 1.0;
+    float strength = cu.params.x;
+    if (strength > 0.0) {
+        float lift = in.chipSurface.y;
+        float fillet = strength * (1.0 - smoothstep(0.0, 0.07, lift + (grit.b - 0.5) * 0.06));
+        albedo = mix(albedo, MOON_SOIL_COLOR * (1.0 + (grit.b - 0.5) * 0.5), fillet * 0.85);
+        n = normalize(mix(n, float3(0.0, 1.0, 0.0), fillet * 0.5));
+        float crease = strength * (1.0 - smoothstep(0.0, 0.2, lift));
+        occlusion *= float2(1.0 - 0.3 * crease, 1.0 - 0.7 * crease);
+        bounce = occlusion.y;
+    }
     float3 v = normalize(-in.viewRel);
-    float sunVis = dot(meshNormal, f.sunDir.xyz) > -0.02 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, meshNormal) : 1.0;
-    float3 lit = shadeRegolith(f, albedo, n, v, sunVis, meshNormal);
+    float sunVis = dot(meshNormal, f.sunDir.xyz) > -0.02 ? SUN_VISIBILITY(in.rel, meshNormal) : 1.0;
+    float3 lit = shadeRegolith(f, albedo, n, v, sunVis, meshNormal, occlusion);
     // Sunlit dust reflects a little light onto the neighbour-facing rock faces
-    lit += albedo / PI_F * float3(1.0, 0.95, 0.88) * (max(f.sunDir.y, 0.0) * f.params1.z) * (0.30 - 0.18 * max(meshNormal.y, 0.0));
+    lit += albedo / PI_F * float3(1.0, 0.95, 0.88) * (max(f.sunDir.y, 0.0) * f.params1.z) * (0.30 - 0.18 * max(meshNormal.y, 0.0)) * bounce;
     return float4(lit, 1.0);
+}
+
+// --- Contact halos: the soil right around a raised pebble sees less of the sun-lit world ---
+struct PebbleContactVSOut {
+    float4 position [[position]];
+    float2 q;                     // footprint coordinates (1 = the stone's outline along its long axis)
+    float2 sunward [[flat]];      // direction to the sun in the same coordinates
+    float3 shape [[flat]];        // soil-line radius, halo width, strength
+};
+
+vertex PebbleContactVSOut pebble_contact_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                                constant FrameUniforms& f [[buffer(2)]],
+                                                const device float* stones [[buffer(5)]],
+                                                constant PebbleUniforms& pu [[buffer(7)]]) {
+    const device float* s = stones + iid * 15;
+    float4 ground = float4(s[0], s[1], s[2], s[3]);
+    float4 form = float4(s[4], s[5], s[6], s[7]);
+    float4 bed = float4(s[8], s[9], s[10], s[11]);
+    float2 profile = float2(s[12], s[13]);
+    // The same growth as the stone itself (chipPosition)
+    float2x2 turn = float2x2(float2(form.y, form.z), float2(-form.z, form.y));
+    float2 axes = ground.w * profile;
+    float range = distance(ground.xyz, pu.eye.xyz);
+    float pixels = max(axes.x, axes.y) * pu.params.x / max(0.001, range);
+    float relief = sqrt(smoothstep(1.25, 3.0, pixels) * smoothstep(0.0, 0.30, pu.params.y - form.w));
+    // Prototypes span x in [-1, 1], z in about [-0.8, 0.8], y in [0, 1]; the soil line cuts them at y = buried
+    const float2 extent = float2(1.0, 0.8);
+    float buried = clamp(bed.w / max(pu.params.z, 1e-3), 0.0, 1.0);
+    float rim = buried < 0.5 ? 1.0 : sqrt(max(1.0 - (2.0 * buried - 1.0) * (2.0 * buried - 1.0), 0.0));
+    float footprint = max(0.5 * (axes.x + axes.y * extent.y) * rim, 1e-4);
+    float exposed = max(pu.params.z - bed.w, 0.0) * form.x;
+    // A taller stone hides more of the sky from the soil next to it, and from further away
+    float steep = exposed / footprint;
+    float width = clamp(1.3 * steep, 0.2, 1.3) * rim;
+    float strength = 0.42 * saturate(steep * 1.6) * relief * relief * (1.0 - smoothstep(18.0, 30.0, range));
+
+    float2 corner = float2((vid & 1u) != 0u ? 1.0 : -1.0, (vid & 2u) != 0u ? 1.0 : -1.0);
+    float2 q = corner * (rim + width) * extent * 1.03;
+    float2 delta = turn * (q * axes) * relief;
+    float3 world = ground.xyz + float3(delta.x, dot(bed.xy, delta), delta.y);
+    PebbleContactVSOut o;
+    float3 viewRel;
+    curvedClip(f, world - f.cameraPos.xyz, 1.0, viewRel);
+    // Pulled 0.4 % towards the eye: wins the depth test against its own ground without moving on screen
+    o.position = f.viewProj * float4(viewRel * 0.996, 1.0);
+    o.q = q / extent;
+    float sunLength = max(length(f.sunDir.xz), 1e-4);
+    float2 local = (f.sunDir.xz / sunLength) * turn / (axes * extent);   // v * M = transpose(M) * v
+    o.sunward = local / max(length(local), 1e-6);
+    o.shape = float3(rim, max(width, 1e-3), strength > 0.004 ? strength : 0.0);
+    if (o.shape.z <= 0.0) o.position = float4(0.0, 0.0, -1.0, 1.0);   // nothing to draw: clip the quad away
+    return o;
+}
+
+fragment float4 pebble_contact_fragment(PebbleContactVSOut in [[stage_in]]) {
+    float r = length(in.q);
+    float t = saturate((r - in.shape.x) / in.shape.y);
+    float halo = in.shape.z * (1.0 - t) * (1.0 - t);
+    // The stone's sunlit face throws light back onto the soil in front of it
+    float away = 0.5 - 0.5 * dot(in.q / max(r, 1e-3), in.sunward);
+    halo *= mix(0.45, 1.0, away);
+    return float4(float3(1.0 - halo), 1.0);
 }
 
 // --- Lander model (CurvedStandardMaterial: matte, roughness 0.9, no metal) ---
@@ -625,7 +786,7 @@ fragment float4 model_fragment(ModelVSOut in [[stage_in]], bool front [[front_fa
     if (d.flags.z > 0.5) albedo *= albedoMap.sample(linearRepeat, in.uv).rgb;
     float3 v = normalize(-in.viewRel);
     float3 l = f.sunDir.xyz;
-    float sunVis = dot(n, l) > 0.0 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
+    float sunVis = dot(n, l) > 0.0 ? SUN_VISIBILITY(in.rel, n) : 1.0;
     // Lambert plus a faint broad sheen standing in for three's rough GGX lobe
     float3 h = normalize(l + v);
     float sheen = 0.04 * pow(max(dot(n, h), 0.0), 8.0);
@@ -674,7 +835,7 @@ fragment float4 rover_fragment(ModelVSOut in [[stage_in]], bool front [[front_fa
     float G = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
     float3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
     float3 spec = D * G * F / max(4.0 * nv * nl, 1e-3);
-    float sunVis = nl > 0.0 ? sunVisibility(sf, sm0, sm1, sm2, smm, cmp, in.rel, n) : 1.0;
+    float sunVis = nl > 0.0 ? SUN_VISIBILITY(in.rel, n) : 1.0;
     float3 lit = (diffuse / PI_F + spec) * f.sunDir.w * sunVis * nl;
     // Sunlit regolith below is the only big light source besides the sun: diffuse bounce
     // on down-facing surfaces and a grey horizon in reflections; the sky above is black.

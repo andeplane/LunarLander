@@ -461,6 +461,7 @@ final class GameController: NSObject, MTKViewDelegate {
         let s = front.settings
         renderer.drawRocks = !options.noRocks && s.drawRocks
         renderer.drawPebbles = !options.noPebbles && s.drawPebbles
+        renderer.contactShading = !options.noContact
         if front.screen != .menu {
             renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
         }

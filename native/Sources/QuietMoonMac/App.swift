@@ -16,6 +16,8 @@
 //                       rover, none) from run time T, to check the menu backdrop
 //   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
 //                       and --camera cab[@T] switches to the driver's seat
+//   --no-contact        leave out contact shading (fine near shadow map, contact occlusion and
+//                       dust at the foot of stones), for before/after shots
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
@@ -39,6 +41,8 @@ struct LaunchOptions {
     var noRocks = false
     var noAudio = false
     var noPebbles = false
+    /// --no-contact: the frame without contact shading (before/after comparisons).
+    var noContact = false
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
     var camera: String?
     var cameraAt = 0.0
@@ -81,6 +85,7 @@ struct LaunchOptions {
             case "--no-rocks": o.noRocks = true
             case "--no-audio": o.noAudio = true
             case "--no-pebbles": o.noPebbles = true
+            case "--no-contact": o.noContact = true
             case "--camera":
                 i += 1
                 let parts = (args[safe: i] ?? "").split(separator: "@")

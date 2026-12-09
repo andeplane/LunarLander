@@ -29,6 +29,10 @@ final class HeroRocks {
     private(set) var buffer: MTLBuffer?
     /// Rock positions in `buffer` are relative to this point.
     private(set) var origin = SIMD3<Double>.zero
+    /// Bumps on every regroup (the contact shadow map draws these very meshes).
+    private(set) var revision = 0
+    /// The boulders that matter most on screen, as spheres for contact occlusion (ContactShading.swift).
+    private(set) var occluders: [RockOccluder] = []
     private let device: MTLDevice
     private var lastEye = SIMD3<Double>(repeating: .infinity)
     private var lastFocal = 0.0
@@ -49,6 +53,7 @@ final class HeroRocks {
         let ladder = library.ladder
         var groups: [Int: [RockInstanceGPU]] = [:]
         var near: Set<GridKey> = []
+        var candidates: [(score: Double, rock: RockOccluder)] = []
         for chunk in terrain.chunks.values {
             guard let instances = chunk.rocks, chunk.rockCount > 0 else { continue }
             let center = SIMD3<Double>(Double(chunk.key.x) * cw, 0, Double(chunk.key.z) * cd)
@@ -63,7 +68,12 @@ final class HeroRocks {
                     let c = rock.model.columns
                     let world = center + SIMD3<Double>(Double(c.3.x), Double(c.3.y), Double(c.3.z))
                     let diameter = Double(max(simd_length(SIMD3(c.0.x, c.0.y, c.0.z)), simd_length(SIMD3(c.2.x, c.2.y, c.2.z))))
-                    let pixels = diameter * focal / max(simd_distance(world, eye), 0.001)
+                    let distance = simd_distance(world, eye)
+                    let pixels = diameter * focal / max(distance, 0.001)
+                    if distance < RockOccluder.range + diameter {
+                        candidates.append((diameter / max(distance, 0.5 * diameter),
+                                           RockOccluder(world: world, model: rock.model, sink: rock.color.w, shape: group.shape)))
+                    }
                     var index = base
                     while index + 1 < ladder.count && Double(ladder[index + 1] + 1) * pixelsPerSegment <= pixels { index += 1 }
                     let rel = world - eye
@@ -74,6 +84,10 @@ final class HeroRocks {
         }
         chunks = near
         origin = eye
+        revision += 1
+        // The largest on screen first; the shader takes a fixed number
+        candidates.sort { $0.score > $1.score }
+        occluders = candidates.prefix(RockOccluder.limit).map(\.rock)
         var all: [RockInstanceGPU] = []
         var newBatches: [Batch] = []
         for key in groups.keys.sorted() {
@@ -85,6 +99,23 @@ final class HeroRocks {
         // A fresh buffer per frame: frames still in flight keep reading the old one
         buffer = all.isEmpty ? nil : all.withUnsafeBytes {
             device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+        }
+    }
+
+    /// Depth-only draw of the refined rocks into a shadow map; the rock shadow pipeline and the
+    /// library's position buffer must be bound.
+    func drawShadow(enc: MTLRenderCommandEncoder, camera: SIMD3<Double>, library: RockLibrary) {
+        guard let buffer, !batches.isEmpty else { return }
+        var draw = DrawUniforms(model: simd_float4x4(translation: (origin - camera).float3), color: .zero, emissive: .zero,
+                                flags: .zero)
+        enc.setVertexBytes(&draw, length: MemoryLayout<DrawUniforms>.stride, index: 3)
+        for batch in batches {
+            guard let mesh = library.entry(detail: batch.detail, shape: batch.shape) else { continue }
+            enc.setVertexBufferOffset(mesh.vertexOffset, index: 0)
+            enc.setVertexBuffer(buffer, offset: batch.start * MemoryLayout<RockInstanceGPU>.stride, index: 5)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
+                                      indexBuffer: library.indices, indexBufferOffset: mesh.indexOffset,
+                                      instanceCount: batch.count)
         }
     }
 

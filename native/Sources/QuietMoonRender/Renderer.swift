@@ -109,6 +109,10 @@ public final class Renderer {
     private let pebblePipeline: MTLRenderPipelineState
     /// Raised regolith pebbles near the camera.
     public var drawPebbles = true
+    private let pebbleContactPipeline: MTLRenderPipelineState
+    /// Contact shading (ContactShading.swift): a millimetre-sharp shadow map near the camera,
+    /// soft occlusion where stones meet the soil and dust banked against their feet.
+    public var contactShading = true
     private let modelPipeline: MTLRenderPipelineState
     private var regolithDetail: MTLTexture?
     private var stoneDetail: MTLTexture?
@@ -162,7 +166,7 @@ public final class Renderer {
         let lib = try device.makeLibrary(source: shaderSource, options: nil)
         library = lib
 
-        func pipeline(_ vs: String, _ fs: String, blend: Bool = false, depth: Bool = true) throws -> MTLRenderPipelineState {
+        func pipeline(_ vs: String, _ fs: String, blend: Bool = false, multiply: Bool = false, depth: Bool = true) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = lib.makeFunction(name: vs)
             d.fragmentFunction = lib.makeFunction(name: fs)
@@ -176,6 +180,14 @@ public final class Renderer {
                 c.sourceAlphaBlendFactor = .one
                 c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             }
+            if multiply {
+                let c = d.colorAttachments[0]!
+                c.isBlendingEnabled = true
+                c.sourceRGBBlendFactor = .zero
+                c.destinationRGBBlendFactor = .sourceColor   // frame * fragment
+                c.sourceAlphaBlendFactor = .zero
+                c.destinationAlphaBlendFactor = .one
+            }
             d.depthAttachmentPixelFormat = .depth32Float
             d.rasterSampleCount = 4
             return try device.makeRenderPipelineState(descriptor: d)
@@ -186,6 +198,7 @@ public final class Renderer {
         modelPipeline = try pipeline("model_vertex", "model_fragment")
         roverPipeline = try pipeline("model_vertex", "rover_fragment")
         pebblePipeline = try pipeline("pebble_vertex", "pebble_fragment")
+        pebbleContactPipeline = try pipeline("pebble_contact_vertex", "pebble_contact_fragment", multiply: true)
         transparentPipeline = try pipeline("mesh_vertex", "mesh_fragment", blend: true)
         skyPipeline = try pipeline("fullscreen_vertex", "sky_fragment")
 
@@ -284,6 +297,7 @@ public final class Renderer {
         }
         rockLibrary = library
         shadows.rockLibrary = library
+        shadows.heroRocks = heroRocks
         terrain.rockPlacer = RockPlacer(terrainSeed: terrain.config.seed, librarySize: library.librarySize)
     }
 
@@ -412,6 +426,7 @@ public final class Renderer {
             let base = simd_float4x4(translation: (rover.position - scene.camera.position).float3) * simd_float4x4(rover.orientation.floatQuat)
             landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
         }
+        shadows.contactEnabled = contactShading
         let shadowFrame = shadows.update(cmd: cmd, cameraPosition: scene.camera.position, groundHeight: groundHeight,
                                          sun: lighting.sunDirection, planetRadius: lighting.planetRadius,
                                          terrain: terrain, lander: landerShadow)
@@ -511,7 +526,13 @@ public final class Renderer {
         enc.setFragmentBytes(&shadow, length: MemoryLayout<ShadowFrame>.stride, index: 4)
         for (i, map) in shadows.maps.enumerated() { enc.setFragmentTexture(map, index: 2 + i) }
         enc.setFragmentTexture(shadows.movingMap, index: 5)
+        enc.setFragmentTexture(shadows.contactMap, index: 10)
         enc.setFragmentSamplerState(shadows.compareSampler, index: 1)
+        // Contact occlusion: the boulders that matter on screen, relative to this eye
+        let contact = contactUniforms(strength: contactShading ? 1 : 0,
+                                      occluders: rockLibrary != nil && drawRocks ? heroRocks.occluders : [],
+                                      camera: scene.camera.position)
+        enc.setFragmentBytes(contact, length: contact.count * MemoryLayout<SIMD4<Float>>.stride, index: 6)
         enc.setFragmentTexture(regolithDetail ?? flatDetail, index: 6)
         enc.setFragmentTexture(stoneDetail ?? flatDetail, index: 7)
         enc.setFragmentSamplerState(detailSampler, index: 2)
@@ -551,6 +572,23 @@ public final class Renderer {
                                       indexBuffer: farIndices, indexBufferOffset: 0)
             drawCalls += 1
             triangles += far.indexCount / 3
+        }
+
+        // Contact halos under the raised pebbles, multiplied into the terrain before anything stands on it
+        if contactShading, let pebbles, drawPebbles, pebbles.instanceCount > 0 {
+            enc.setRenderPipelineState(pebbleContactPipeline)
+            enc.setDepthStencilState(depthReadOnly)
+            enc.setCullMode(.none)
+            var pu = pebbles.uniforms
+            enc.setVertexBytes(&pu, length: MemoryLayout<PebbleUniforms>.stride, index: 7)
+            for batch in pebbles.batches {
+                enc.setVertexBuffer(batch.buffer, offset: 0, index: 5)
+                enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: batch.count)
+                drawCalls += 1
+                triangles += 2 * batch.count
+            }
+            enc.setDepthStencilState(depthWrite)
+            enc.setCullMode(.back)
         }
 
         // Rocks: one instanced draw per (chunk, prototype)

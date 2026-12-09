@@ -166,6 +166,8 @@ final class GoldenTests: XCTestCase {
                 let r = grouped[i]
                 XCTAssertEqual(r.meshTier, Int(exp[0]), "tier of rock \(i)")
                 XCTAssertEqual(r.shape, Int(exp[1]), "shape of rock \(i)")
+                // Sunk no deeper than half its height (rockPlacement.ts MAX_SINK), in prototype units
+                XCTAssert(r.sink >= 0 && Double(r.sink) <= 0.5 * rockHeightRatio(r.shape) + 1e-5, "sink of rock \(i)")
                 for k in 0..<16 { XCTAssertEqual(Double(r.matrix[k]), exp[2 + k], accuracy: 1e-4, "matrix[\(k)] of rock \(i)") }
                 XCTAssertEqual(Double(r.color.x), exp[18], accuracy: 1e-5)
                 XCTAssertEqual(Double(r.color.z), exp[20], accuracy: 1e-5)
