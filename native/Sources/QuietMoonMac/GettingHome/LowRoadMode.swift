@@ -35,10 +35,21 @@ struct LowRoadHUDData: Equatable {
     var heronMarker: SIMD2<Double>?
     var heronMarkerLabel = ""
     var warp = 1.0
-    var caption: HomeLine?
+    var caption: StoryLine?
     var overlayTitle = ""
     var overlayBody = ""
     var mapView = false
+    /// The mirror-flash signal at the Porch (HomePhase), drawn whether or not the flight instruments are.
+    var signal: SignalHUDData?
+}
+
+/// The three flashes: where Heron and the mirror's beam are on screen (0...1 from the top-left).
+struct SignalHUDData: Equatable {
+    var heron: SIMD2<Double>?
+    var beam: SIMD2<Double>?
+    var onTarget = false
+    var flashes = 0
+    var hint = ""
 }
 
 final class LowRoadHUDModel: ObservableObject {
@@ -56,7 +67,7 @@ final class LowRoadMode {
     /// Not part of the campaign: the HUD draws its own captions.
     var standalone = true
     /// Each line of radio and narration as it happens (the campaign forwards them to its captions).
-    var onLine: (HomeLine) -> Void = { _ in }
+    var onLine: (StoryLine) -> Void = { _ in }
     /// Fired once when the run ends: home, impacted, crashed or gone round.
     var onEnd: (LowRoad.Phase) -> Void = { _ in }
 
@@ -65,7 +76,7 @@ final class LowRoadMode {
     private var publishIn = 0.0
     private var lastAspect = 1.6
     private var ended = false
-    private var captions: [HomeLine] = []
+    private var captions: [StoryLine] = []
     private var captionLeft = 0.0
     private var logIn = 0.0
 
@@ -153,7 +164,7 @@ final class LowRoadMode {
         }
     }
 
-    private func say(_ line: HomeLine) {
+    private func say(_ line: StoryLine) {
         onLine(line)
         if standalone { captions.append(line) }
     }
@@ -166,7 +177,7 @@ final class LowRoadMode {
                 if hud.data.caption != nil { hud.data.caption = nil }
             } else {
                 let line = captions.removeFirst()
-                captionLeft = line.seconds
+                captionLeft = line.displaySeconds
                 hud.data.caption = line
             }
         }
@@ -194,7 +205,7 @@ final class LowRoadMode {
         }
         // Heron's marker for the HUD.
         var marker: SIMD2<Double>?
-        if road.phase != .countdown || true, let ndc = view.project(road.heron.position, aspect: aspect),
+        if let ndc = view.project(road.heron.position, aspect: aspect),
            abs(ndc.x) <= 1, abs(ndc.y) <= 1, !view.occulted(road.heron.position) {
             marker = SIMD2((ndc.x + 1) / 2, (1 - ndc.y) / 2)
         }
@@ -223,7 +234,7 @@ final class LowRoadMode {
         d.visible = true
         d.showCaptions = standalone
         let s = road.plover
-        let tanks = ClimbGaugeText.tanks(propellant: s.fuel, dry: road.config.ploverDryMass)
+        let tanks = ClimbGauge.tanks(propellantKg: s.fuel, dryKg: road.config.ploverDryMass)
         d.climb = tanks
         d.climbText = "\(Int(max(0, tanks).rounded(.down)))"
         d.height = String(format: "%.1f km", road.heightAboveMean / 1000)
@@ -285,12 +296,5 @@ final class LowRoadMode {
             d.overlayBody = ""
         }
         if d != hud.data { hud.data = d }
-    }
-}
-
-/// The CLIMB reading for a propellant load (same formula as the campaign's ClimbGauge).
-enum ClimbGaugeText {
-    static func tanks(propellant: Double, dry: Double) -> Double {
-        100 * (311 * 9.80665) * log((dry + max(0, propellant)) / dry) / 1830
     }
 }

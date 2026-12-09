@@ -355,6 +355,7 @@ struct QuietMoonApp: App {
                         HelpOverlay(model: controller.front)
                             .allowsHitTesting(false)
                         OrbitHUDView(model: controller.orbitHUD, front: controller.front)
+                        LowRoadHUDView(model: controller.lowRoadHUD)
                         CampaignHUDView(model: controller.campaign.hud)
                         FrontEndView(model: controller.front)
                         PhotoOverlay(controller: controller)
@@ -481,6 +482,10 @@ final class GameMTKView: MTKView {
         let k = CGFloat(settings.mouseSensitivity)
         let p = NSPoint(x: last.x + (raw.x - last.x) * k, y: last.y + (raw.y - last.y) * k * (settings.invertY ? -1 : 1))
         defer { lastDrag = raw }
+        if let lowRoad = controller.lowRoad {
+            lowRoad.drag(dx: Double(p.x - last.x), dy: -Double(p.y - last.y))
+            return
+        }
         if controller.onFoot != nil {
             // onFootLook applies the sensitivity and invert settings itself: pass the raw drag
             controller.onFootLook(dx: Double(raw.x - last.x) * 2, dy: -Double(raw.y - last.y) * 2)
@@ -508,6 +513,11 @@ final class GameMTKView: MTKView {
     override func scrollWheel(with event: NSEvent) {
         if let controller, controller.photoActive { controller.photoScroll(Double(event.scrollingDeltaY)); return }
         guard let controller, !controller.front.blocksGame else { return }
+        if let lowRoad = controller.lowRoad {
+            let delta = Double(event.scrollingDeltaY)
+            lowRoad.scroll(pixels: event.hasPreciseScrollingDeltas ? -delta : -delta * 16)
+            return
+        }
         if controller.orbiting {
             // Web wheel deltaY: scrolling up is negative and zooms in; a notched wheel reports lines
             let delta = Double(event.scrollingDeltaY)

@@ -86,6 +86,9 @@ public struct HeronPass {
     public var period = 117.8 * 60
     /// The orbit plane passes this far north of the site, metres (a small cross-track offset).
     public var crossTrack = 8_000.0
+
+    public init() {}
+
     /// Seconds from overhead; negative before.
     public func direction(at t: Double) -> SIMD3<Double> {
         let R = OrbitConstants.moonRadius

@@ -5,7 +5,7 @@
 // The spot was chosen by simulation (see LowRoadTests): a crest about 1.7 km
 // above the mean radius, nothing higher than about 2.6 km under the climb
 // ("nothing in front of you higher than three"), and a coast on 96 tanks that
-// meets the ground about 44 minutes after engine stop ("radar makes it forty-four").
+// meets the ground about 39 minutes after engine stop (the book's radar says forty-four).
 
 import Foundation
 import simd
