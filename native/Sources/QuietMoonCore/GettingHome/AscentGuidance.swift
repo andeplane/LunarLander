@@ -17,8 +17,9 @@ public struct AscentTarget: Equatable {
     public var height: Double
     /// Seconds of straight-up rise before pitching over (clears the crest).
     public var rise: Double
-    /// Seconds over which the cue eases from vertical onto the steering law.
-    public var pitchOverRamp = 5.0
+    /// Seconds over which the cue eases from vertical onto the steering law. Any ramp costs
+    /// arc: 5 s of it took 14 minutes off the coast in the simulation (the jets slew fast enough).
+    public var pitchOverRamp = 0.0
     /// Fully formed orbits stop the engine once periapsis is this high (m above mean).
     public var orbitPeriapsis: Double
 

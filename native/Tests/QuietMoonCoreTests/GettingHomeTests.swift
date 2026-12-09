@@ -144,8 +144,9 @@ final class GettingHomeTests: XCTestCase {
         guard let stop = f.road.cutoffTime, let impact = f.road.impactTime, let plan = f.road.plan else {
             return XCTFail("no engine stop / impact / plan")
         }
-        XCTAssertGreaterThan((impact - stop) / 60, 30, "the arc should leave Heron time")
-        XCTAssertLessThan((impact - stop) / 60, 52)
+        XCTAssertGreaterThan((impact - stop) / 60, 32, "the arc should leave Heron time")
+        XCTAssertLessThan((impact - stop) / 60, 50)
+        XCTAssertGreaterThan(f.road.lowestClearance, 300, "the climb-out clears the ground")
         XCTAssertLessThan(plan.deltaV, f.road.config.catchBudget)
         XCTAssertGreaterThan(f.road.lowestClearance, 0)
         XCTAssertTrue(f.events.contains(.safe))
@@ -180,12 +181,19 @@ final class GettingHomeTests: XCTestCase {
         XCTAssertLessThan(l, g, "flying late over the top costs arc")
     }
 
-    func testNinetyFiveIsTooShortToCatch() {
+    func testNinetyFiveGivesAShortArc() {
         let f = Self.fly(tanks: 95)
         print(Self.summary("auto 95", f))
-        // Jonah's pencil says 95 is enough; the simulation needs about one more point
-        // before the arc leaves Heron room. Kaia had 96.
-        XCTAssertNotEqual(f.road.phase, .home)
+        // Jonah's pencil says 95 is enough. By the simulation a perfect climb on 95 comes
+        // down in well under twenty minutes; whether Heron gets there is down to its budget.
+        guard let stop = f.road.cutoffTime, let impact = f.road.impactTime else { return XCTFail("no impact on 95") }
+        XCTAssertLessThan((impact - stop) / 60, 20)
+    }
+
+    func testDecentHandFlyingIsCaught() {
+        let f = Self.fly(tanks: 96, lag: 1.5, bias: 1)
+        print(Self.summary("hand 96 lag 1.5 s, 1° flat", f))
+        XCTAssertEqual(f.road.phase, .home)
     }
 
     func testFullLoadMakesOrbit() {
