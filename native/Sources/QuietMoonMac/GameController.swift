@@ -228,7 +228,7 @@ final class GameController: NSObject, MTKViewDelegate {
             }
             return LanderInput()
         case .paused, .settings:
-            if front.screen == .paused, pressed.contains(Key.p) { enterPhotoMode() }
+            if front.screen == .paused, !orbiting, pressed.contains(Key.p) { enterPhotoMode() }
             return LanderInput()
         case .photo:
             photoKeys(pressed)
@@ -241,7 +241,7 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         if pressed.contains(Key.slash) { front.showControls.toggle() }
         if missionPickerActive { handleMissionPickerKeys(pressed); return LanderInput() }
-        if pressed.contains(Key.p) { enterPhotoMode(); return LanderInput() }
+        if !orbiting, pressed.contains(Key.p) { enterPhotoMode(); return LanderInput() }
 
         if orbiting {
             orbit?.handleKeys(pressed: pressed, keys: keys)
@@ -609,7 +609,9 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func roverPose(alpha: Double) -> RoverPose? {
         guard let rover else { return nil }
-        if roverSupport.prepare(rover) { roverCameraSnap = true }
+        // Parked once its ground loads, also behind the intro panel, but never while paused or in
+        // photo mode, where nothing in the game may move
+        if front.screen == .playing, roverSupport.prepare(rover) { roverCameraSnap = true }
         return RoverPose(position: rover.interpolatedPosition(alpha), orientation: rover.interpolatedOrientation(alpha),
                          lengths: rover.lengths, angles: rover.angles, spins: rover.spins, drawCrew: !roverCab,
                          panel: roverSupport.panelReading(rover))
@@ -1022,7 +1024,8 @@ final class GameController: NSObject, MTKViewDelegate {
             if front.hoverMode != mode { front.hoverMode = mode }
         }
         let frozen = front.blocksGame
-        front.updateTips(time: time)
+        // Tips wait while the mission picker is up (it does not block the game, but hides it)
+        if !missionPickerActive { front.updateTips(time: time) }
         let terrainReady = renderer.terrain.isReady(at: game.body.position.x, game.body.position.z)
         if options.autoplay && !driving {
             var auto = game.phase == .flying ? autopilot.input(for: game) : LanderInput()

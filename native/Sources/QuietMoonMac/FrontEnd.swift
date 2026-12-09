@@ -261,7 +261,7 @@ struct FrontEndView: View {
                 wideButton("Settings") { model.settingsReturn = .paused; model.screen = .settings }
                 wideButton("Main menu") { model.mainMenu() }
             }
-            Text("Esc to continue  ·  P photo mode").font(.system(size: 12)).opacity(0.5)
+            Text(model.mode == .orbit ? "Esc to continue" : "Esc to continue  ·  P photo mode").font(.system(size: 12)).opacity(0.5)
         }
     }
 
@@ -515,9 +515,11 @@ struct HelpOverlay: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("\(model.mode.title.uppercased()) · CONTROLS").font(.system(size: 12, weight: .semibold)).tracking(2)
                             .foregroundColor(accent)
-                        ControlsGrid(rows: model.mode.controls + PhotoKeys.helpRows)
-                        Text(PhotoKeys.summary).font(.system(size: 11)).opacity(0.6).frame(maxWidth: 330, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                        ControlsGrid(rows: model.mode.controls + (model.mode == .orbit ? [] : PhotoKeys.helpRows))
+                        if model.mode != .orbit {
+                            Text(PhotoKeys.summary).font(.system(size: 11)).opacity(0.6).frame(maxWidth: 330, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         Text("? hides this").font(.system(size: 11)).opacity(0.5)
                     }
                     .foregroundColor(.white)

@@ -877,7 +877,13 @@ public final class Renderer {
             enc.setRenderPipelineState(transparentPipeline)
             enc.setDepthStencilState(depthReadOnly)
             enc.setCullMode(.none)
-            var draw = DrawUniforms(model: simd_float4x4(translation: (ip - cam.position).float3), color: [0, 0, 0, 0.9],
+            // Tilted to the ground's slope, so the whole ring stays on top of sloping terrain
+            let h = 0.5
+            let ts = terrainSampler
+            let normal = simd_normalize(SIMD3<Double>(ts.height(ip.x - h, ip.z) - ts.height(ip.x + h, ip.z), 2 * h,
+                                                      ts.height(ip.x, ip.z - h) - ts.height(ip.x, ip.z + h)))
+            let tilt = simd_float4x4(simd_quatf(from: [0, 1, 0], to: normal.float3))
+            var draw = DrawUniforms(model: simd_float4x4(translation: (ip - cam.position).float3) * tilt, color: [0, 0, 0, 0.9],
                                     emissive: [1.0 * 1.3, 0.70 * 1.3, 0.28 * 1.3, 0], flags: [1, 1, 0, 0])
             drawMesh(enc, ring, &draw, &frame)
             drawCalls += 1

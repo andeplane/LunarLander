@@ -86,9 +86,12 @@ final class RoverSupport {
     }
 
     /// Back on its wheels near where it is, or failing that where it was last parked (RoverMode.recover).
+    /// Where boulders block every candidate it goes back on top of them at its own spot, so a
+    /// rover that has sunk below the ground is always lifted out.
     func recover(_ rover: RoverBody) -> Bool {
         let p = rover.position
-        guard let spot = findParking(p.x, p.z) ?? spawn.flatMap({ findParking($0.x, $0.z) }) else { return false }
+        let spot = findParking(p.x, p.z) ?? spawn.flatMap({ findParking($0.x, $0.z) })
+            ?? { ground.update(x: p.x, z: p.z); return RoverParking.fallback(x: p.x, z: p.z, on: ground) }()
         rover.reset(spawn: spot, yaw: -rover.bearing)
         spawn = spot
         return true

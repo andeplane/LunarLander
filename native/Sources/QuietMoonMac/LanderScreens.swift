@@ -101,13 +101,21 @@ struct MissionPickerView: View {
                         MissionCardButton(card: card, highlighted: card.index == model.highlight,
                                           hover: { model.highlight = card.index },
                                           action: { model.selectMission(card.index) })
+                            .id(card.index)
                     }
                 }
             }
         }
         // Without a score store every mission is open: far more cards than fit
         if rows.count > 5 {
-            ScrollView { cards.padding(6) }.frame(maxHeight: 5 * 116)
+            // The arrow keys can move the highlight past the visible rows: keep it in view
+            ScrollViewReader { proxy in
+                ScrollView { cards.padding(6) }
+                    .frame(maxHeight: 5 * 116)
+                    .onChange(of: model.highlight) { _, index in
+                        withAnimation(.easeInOut(duration: 0.15)) { proxy.scrollTo(index) }
+                    }
+            }
         } else {
             cards
         }

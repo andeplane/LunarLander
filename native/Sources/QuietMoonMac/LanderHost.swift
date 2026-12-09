@@ -34,7 +34,8 @@ extension GameController {
         let screens = landerScreens
         screens.selectMission = { [weak self] index in
             guard let self, let card = screens.cards[safe: index], !card.locked else { return }
-            game.startMission(index)
+            // The picker already holds a fresh briefing of the current mission: skip the second pad search
+            if index != game.missionIndex || game.phase != .briefing { game.startMission(index) }
             screens.pickerOpen = false
             focusGame()
         }
@@ -102,8 +103,6 @@ extension GameController {
 
     // MARK: Projected markers
 
-    /// Pad designator for this frame's camera: ◇ over the pad while it is in view, otherwise an
-    /// arrow on the screen edge toward it. Published only when it changes.
     /// Where the amber impact reticle goes this frame; nil outside a lander flight and
     /// whenever the craft is not sinking fast enough to need it.
     func landerImpactPoint() -> SIMD3<Double>? {
@@ -111,6 +110,8 @@ extension GameController {
         return game.impactPoint
     }
 
+    /// Pad designator for this frame's camera: ◇ over the pad while it is in view, otherwise an
+    /// arrow on the screen edge toward it. Published only when it changes.
     func updateLanderOverlay(camera: Camera, aspect: Double) {
         var data = LanderOverlayData()
         let inLander = front.screen == .playing && !exploring && !driving && !landerScreens.pickerOpen

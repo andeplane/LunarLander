@@ -454,4 +454,11 @@ public enum RoverParking {
         }
         return best
     }
+
+    /// Last resort when a boulder stands at every offset: the wanted spot itself, high enough to
+    /// clear whatever stands under the wheels, so recovery always lifts the rover out.
+    public static func fallback(x: Double, z: Double, on ground: RoverGround) -> SIMD3<Double> {
+        let top = (supports + clearance).map { ground.surfaceHeight(x + $0.x, z + $0.y) }.max() ?? ground.height(x, z)
+        return SIMD3(x, top + rideHeight, z)
+    }
 }
