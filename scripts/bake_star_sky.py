@@ -111,7 +111,12 @@ def main():
     # Point sources in the photo: local maxima of the residual
     resid = np.maximum(img - smooth, 0)
     rl = resid.mean(-1)
-    peaks = (rl == ndimage.maximum_filter(rl, size=7, mode="wrap")) & (rl > 6)
+    # A star stands clear of the grain around it: in the bright Milky Way the
+    # residual is full of small bumps (unresolved stars, JPEG noise) that would
+    # otherwise come out as an even lattice of fake stars.
+    mean = ndimage.uniform_filter(rl, size=31, mode="wrap")
+    noise = np.sqrt(np.maximum(ndimage.uniform_filter(rl * rl, size=31, mode="wrap") - mean * mean, 0))
+    peaks = (rl == ndimage.maximum_filter(rl, size=7, mode="wrap")) & (rl > np.maximum(8.0, mean + 3.0 * noise))
     ys, xs = np.nonzero(peaks)
     box = ndimage.uniform_filter(resid, size=(7, 7, 1), mode="wrap") * 49
     flux = box[ys, xs].mean(-1)
