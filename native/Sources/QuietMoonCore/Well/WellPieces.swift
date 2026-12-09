@@ -70,8 +70,9 @@ extension WellPhase {
     /// Everything that moves, in world coordinates.
     public func pieces(terrain: (Double, Double) -> Double) -> [WellPiece] {
         var out: [WellPiece] = []
-        let lineColor = SIMD3<Float>(0.75, 0.68, 0.40)
-        let crewLine = SIMD3<Float>(0.62, 0.60, 0.55)
+        // Dusty, worn lines: pale ones blaze white in the lamp a hand-span from the visor
+        let lineColor = SIMD3<Float>(0.46, 0.40, 0.25)
+        let crewLine = SIMD3<Float>(0.40, 0.39, 0.36)
         let lineRadius = 0.008
         let feet = position
         let armY = site.rimY + WellSite.armHeight

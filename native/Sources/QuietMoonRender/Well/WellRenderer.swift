@@ -29,10 +29,10 @@ public struct WellScene {
         let depth = max(0, phase.site.rimY - phase.eye.y)
         // In daylight at the rim the lamp barely shows; in the dark the eyes are open to it
         lampIntensity = phase.lampOn ? 9 * (0.2 + 0.8 * wellSmooth(0, 12, depth)) : 0
-        exposureBoost = 1 + 2.2 * wellSmooth(8, 70, depth)
+        exposureBoost = 1 + 3.5 * wellSmooth(8, 70, depth)
         // The lit band of the far wall is what lights the bottom: its depth over the pit's
         let band = phase.site.lightLineDepth(bearing: 0.3, sun: phase.sunDirection) ?? 0
-        bounce = sunIntensity * 0.10 * 0.5 * min(band / WellSite.depth, 1)
+        bounce = sunIntensity * 0.10 * min(band / WellSite.depth, 1)
     }
 }
 

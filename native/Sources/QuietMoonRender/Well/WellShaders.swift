@@ -62,15 +62,29 @@ static bool wellSunlit(float3 world, float3 sun, constant WellUniforms& w) {
     return true;
 }
 
-static float wellNoise3(float3 p) {
-    return moonNoise(p.xy + p.z * float2(0.37, 0.71)) * 0.5 + moonNoise(p.yz * 1.07 + p.x * float2(0.53, 0.29)) * 0.5;
+static float wellHash(float3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
 }
 
-fragment float4 well_fragment(WellVSOut in [[stage_in]], bool front [[front_facing]],
+/// 3-D value noise in [0, 1]: no direction is favoured, so the rock has no streaks.
+static float wellNoise3(float3 x) {
+    float3 i = floor(x), f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(wellHash(i), wellHash(i + float3(1, 0, 0)), f.x),
+                   mix(wellHash(i + float3(0, 1, 0)), wellHash(i + float3(1, 1, 0)), f.x), f.y),
+               mix(mix(wellHash(i + float3(0, 0, 1)), wellHash(i + float3(1, 0, 1)), f.x),
+                   mix(wellHash(i + float3(0, 1, 1)), wellHash(i + float3(1, 1, 1)), f.x), f.y), f.z);
+}
+
+fragment float4 well_fragment(WellVSOut in [[stage_in]],
                               constant FrameUniforms& f [[buffer(2)]], constant DrawUniforms& d [[buffer(3)]],
                               SHADOW_ARGS, constant WellUniforms& w [[buffer(8)]]) {
     float3 meshNormal = normalize(in.normal);
-    if (!front) meshNormal = -meshNormal;
+    // Every surface here is lit on the side the eye sees (walls from inside, floor from above,
+    // thin props from either side), whatever way its triangles wind
+    if (dot(meshNormal, -in.viewRel) < 0.0) meshNormal = -meshNormal;
     float3 n = meshNormal;
     float3 world = in.rel + f.cameraPos.xyz;
     int material = int(in.material + 0.5);
@@ -105,9 +119,11 @@ fragment float4 well_fragment(WellVSOut in [[stage_in]], bool front [[front_faci
         }
         if (material == 0) {
             // Lava beds: the wall is layered, thin bands of darker and lighter rock with ledges
-            float bed = local.y * 1.9 + tone * 3.0;
-            albedo *= 1.0 + 0.13 * sin(bed) + 0.07 * sin(bed * 2.7 + 1.3);
-            grad.y += cos(bed) * 0.9;
+            float bed = local.y * 1.6 + tone * 2.2;
+            float band = smoothstep(-0.2, 0.7, sin(bed)) - 0.5;
+            albedo *= 1.0 + 0.32 * band + 0.08 * sin(bed * 3.1 + 1.3);
+            // Each bed ends in a small ledge
+            grad.y += smoothstep(0.75, 1.0, sin(bed)) * 2.2;
         }
         grad -= meshNormal * dot(grad, meshNormal);
         n = normalize(meshNormal - grad * (material == 0 ? 0.30 : 0.16));
@@ -143,7 +159,7 @@ fragment float4 well_fragment(WellVSOut in [[stage_in]], bool front [[front_faci
         float3 dir = in.rel / max(dist, 1e-3);
         float cone = smoothstep(0.80, 0.96, dot(dir, w.lamp.xyz));
         // Softened close in, so a hand-span away is bright but not a white-out
-        float falloff = w.lamp.w / (dist * dist + 0.8) * (1.0 - smoothstep(28.0, 48.0, dist));
+        float falloff = w.lamp.w / (dist * dist + 2.0) * (1.0 - smoothstep(28.0, 48.0, dist));
         lampLight = float3(1.0, 0.94, 0.84) * falloff * (0.08 + 0.92 * cone) * max(dot(n, -dir), 0.0)
                   * (material <= 1 ? regolithResponse(n, v, -dir, f.params0.z, f.params0.w) : 1.0);
         // The spot's own highlight on metal and foil
