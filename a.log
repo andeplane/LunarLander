@@ -1,0 +1,46 @@
+CAMPAIGN card PHASE 3 · CHAPTERS 8–12 / THE WELL tanks=200.0 objective=-
+HEADLESS 1920x1200 snapshots=[8.0, 30.0]
+fps=0.5 frame_ms=100.00 tris=0 draws=17 chunks=0 pending=441 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=2242.81 gpu_ms=78.07
+GPU gpu_ms=78.07 frames=1
+OUTPUT hdr=off render=1920x1200 upscaler=none headroom=1.00
+WELL begin site=(3092,-1560) rim=-111.0 clock=66.00 checkpoint=start
+WELL meshes: pit 70428 tris, props 7944 tris, 18 ms
+CAMPAIGN L+66:00 -: A hundred metres across and a hundred and five deep. Nine years of figures, and now a hole.
+fps=44.8 frame_ms=21.18 tris=2604620 draws=617 chunks=441 pending=121 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=18.55 gpu_ms=6.18
+GPU gpu_ms=6.18 frames=101
+fps=20.7 frame_ms=48.30 tris=6012824 draws=470 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=46.97 gpu_ms=20.16
+GPU gpu_ms=20.16 frames=44
+SNAPSHOT /tmp/well-shots/a/qm_008.png t=8.0 phase=briefing agl=271.7
+fps=12.4 frame_ms=62.69 tris=6012824 draws=470 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=65.14 gpu_ms=49.35
+GPU gpu_ms=49.35 frames=35
+CAMPAIGN L+66:03 -: Across the pit stands the crew's dead rover. The winch beside it is dead too.
+fps=17.9 frame_ms=55.73 tris=7800920 draws=471 chunks=441 pending=0 map=1+4 phase=briefing agl=271.7 vs=0.00 wall_ms=58.76 gpu_ms=50.05
+GPU gpu_ms=50.05 frames=34
+WELL objective wakeRover clock=66.06
+fps=21.8 frame_ms=45.95 tris=7667992 draws=481 chunks=441 pending=0 map=2+3 phase=briefing agl=271.7 vs=0.00 wall_ms=52.10 gpu_ms=43.34
+GPU gpu_ms=43.34 frames=39
+CAMPAIGN L+66:05 RADIO LOG: Q9  15:29  Carrier and voice received: Heron. Transmissions: none.
+fps=17.9 frame_ms=55.98 tris=7695832 draws=479 chunks=441 pending=0 map=2+3 phase=briefing agl=271.7 vs=0.00 wall_ms=54.01 gpu_ms=43.27
+GPU gpu_ms=43.27 frames=37
+fps=19.4 frame_ms=50.64 tris=7639016 draws=458 chunks=441 pending=0 map=3+3 phase=briefing agl=271.7 vs=0.00 wall_ms=45.62 gpu_ms=36.40
+GPU gpu_ms=36.40 frames=44
+CAMPAIGN L+66:07 RADIO LOG: Q9  17:27  Carrier and voice received: Heron. Transmissions: none.
+fps=26.9 frame_ms=37.22 tris=7639016 draws=458 chunks=441 pending=0 map=4+3 phase=briefing agl=271.7 vs=0.00 wall_ms=36.71 gpu_ms=30.71
+GPU gpu_ms=30.71 frames=54
+fps=29.5 frame_ms=33.87 tris=7639016 draws=458 chunks=441 pending=0 map=5+3 phase=briefing agl=271.7 vs=0.00 wall_ms=33.53 gpu_ms=24.14
+GPU gpu_ms=24.14 frames=60
+CAMPAIGN L+66:09 RADIO LOG: Q9  19:25  Carrier and voice received: Heron. Transmissions: none.
+fps=31.0 frame_ms=32.28 tris=7639016 draws=458 chunks=441 pending=0 map=5+3 phase=briefing agl=271.7 vs=0.00 wall_ms=30.92 gpu_ms=21.25
+GPU gpu_ms=21.25 frames=65
+WELL objective rigLine clock=66.16
+fps=29.8 frame_ms=33.50 tris=7829220 draws=504 chunks=441 pending=0 map=5+2 phase=briefing agl=271.7 vs=0.00 wall_ms=34.03 gpu_ms=22.77
+GPU gpu_ms=22.77 frames=59
+CAMPAIGN L+66:11 RADIO LOG: Q9  19:47  Transmission out, 22 seconds.
+fps=27.7 frame_ms=36.16 tris=7515294 draws=496 chunks=441 pending=0 map=5+1 phase=briefing agl=271.7 vs=0.00 wall_ms=35.02 gpu_ms=22.67
+GPU gpu_ms=22.67 frames=57
+fps=34.0 frame_ms=29.42 tris=7207594 draws=496 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=30.60 gpu_ms=17.12
+GPU gpu_ms=17.12 frames=66
+CAMPAIGN L+66:13 -: So they heard him. Three passes, and nobody keyed the mic.
+SNAPSHOT /tmp/well-shots/a/qm_030.png t=30.0 phase=briefing agl=271.7
+fps=31.4 frame_ms=31.89 tris=6861478 draws=491 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=37.91 gpu_ms=12.97
+GPU gpu_ms=12.97 frames=53

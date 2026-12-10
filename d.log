@@ -1,0 +1,257 @@
+CAMPAIGN card PHASE 3 · CHAPTERS 8–12 / THE WELL tanks=200.0 objective=-
+HEADLESS 1920x1200 snapshots=[]
+fps=0.9 frame_ms=100.00 tris=0 draws=17 chunks=0 pending=441 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=1223.45 gpu_ms=18.15
+OUTPUT hdr=off render=1920x1200 upscaler=none headroom=1.00
+GPU gpu_ms=6.48 frames=59
+WELL begin site=(3092,-1560) rim=-111.0 clock=66.00 checkpoint=start
+WELL meshes: pit 70428 tris, props 7944 tris, 23 ms
+CAMPAIGN L+66:00 -: A hundred metres across and a hundred and five deep. Nine years of figures, and now a hole.
+CAMPAIGN L+66:03 -: Across the pit stands the crew's dead rover. The winch beside it is dead too.
+WELL objective wakeRover clock=66.06
+CAMPAIGN L+66:05 RADIO LOG: Q9  15:29  Carrier and voice received: Heron. Transmissions: none.
+fps=60.0 frame_ms=16.67 tris=5939246 draws=496 chunks=441 pending=29 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=15.20 gpu_ms=6.50
+CAMPAIGN L+66:07 RADIO LOG: Q9  17:27  Carrier and voice received: Heron. Transmissions: none.
+CAMPAIGN L+66:09 RADIO LOG: Q9  19:25  Carrier and voice received: Heron. Transmissions: none.
+WELL objective rigLine clock=66.16
+CAMPAIGN L+66:11 RADIO LOG: Q9  19:47  Transmission out, 22 seconds.
+CAMPAIGN L+66:13 -: So they heard him. Three passes, and nobody keyed the mic.
+GPU gpu_ms=8.78 frames=99
+CAMPAIGN L+66:15 -: She held the Quiet. Even then.
+CAMPAIGN L+66:17 -: Sixty metres of mine on top, seventy of theirs below. A double fisherman's, four tries in gloves.
+CAMPAIGN L+66:20 -: A hundred and twenty kilograms with the suit. On this line, what a six-year-old weighs at home.
+CAMPAIGN L+66:22 -: The warmth on my back was there, and then it had never been.
+CAMPAIGN L+66:24 -: The knot. A brake cannot swallow a knot. Clamp above it, stand, move the brake, sit back.
+fps=48.0 frame_ms=20.85 tris=5264384 draws=477 chunks=441 pending=0 map=1+4 phase=briefing agl=271.7 vs=0.00 wall_ms=26.57 gpu_ms=10.38
+WELL objective descend clock=66.53
+CAMPAIGN L+66:32 -: Seventeen degrees. A mild afternoon in spring, a hundred and five metres down.
+GPU gpu_ms=8.29 frames=91
+CAMPAIGN L+66:35 -: Three bunks under the overhang, bedding rolled square. Three. They built this after Sami.
+WELL objective findPacks clock=66.59
+CAMPAIGN L+66:37 NOTE: PETREL RESIDUALS. 10 PACKS. STD FITTING. FOR WHOEVER'S SHORT. — J.R.
+CAMPAIGN L+66:40 -: All ten in the green. Four points a pack. Four make a hundred, a climb to Heron. There are ten.
+CAMPAIGN L+66:42 NOTE: THE LOW ROAD. IF THE PACKS GET YOU TO 100, STOP READING AND GO HOME.
+CAMPAIGN L+66:45 NOTE: NEEDS A CATCHER. TEO WOULD DO IT IN FORTY AND COMPLAIN FOR THE OTHER SEVEN.
+fps=51.6 frame_ms=19.38 tris=3671744 draws=434 chunks=441 pending=0 map=2+3 phase=briefing agl=271.7 vs=0.00 wall_ms=17.09 gpu_ms=7.88
+CAMPAIGN L+66:47 -: Their spare line, coiled on a peg out of the sun, clean as the day it was reeled.
+CAMPAIGN L+66:49 -: I tie its end to my harness. The coil pays out from the floor as I climb.
+CAMPAIGN L+66:51 NOTE: Cores and H.V. papers: alcove behind the cold wall.
+CAMPAIGN L+66:54 TEO: Survey, Heron. If you can't talk, key the mic. I'll take a click. I'll take anything.
+GPU gpu_ms=7.76 frames=127
+CAMPAIGN L+66:56 HALLA: For the record, this is my decision. Jonah Reyes has asked to ride the winch up and answer Heron from the rover. I have said no.
+CAMPAIGN L+66:59 JONAH: He's sick as a dog and he's calling us, and we're sitting in a hole listening to him do it.
+CAMPAIGN L+67:01 JONAH: He'll think he left us, Halla. He'll go home and he'll think that for the rest of his life.
+CAMPAIGN L+67:04 SAMI: Nine minutes up. Then the call. Then nine down. At the rates Teo read us, I wouldn't sign for it.
+CAMPAIGN L+67:07 HALLA: You heard him. He has one dose already. If he hears us he stays, and every orbit he stays is a piece of his life.
+fps=70.5 frame_ms=14.18 tris=3657796 draws=433 chunks=441 pending=0 map=3+3 phase=briefing agl=271.7 vs=0.00 wall_ms=14.92 gpu_ms=7.70
+CAMPAIGN L+67:10 HALLA: He goes home if there is no one to stay for. In six days Lantern wakes and I tell him myself, and he can hate me.
+CAMPAIGN L+67:13 AMARA: He would stay, Jonah. So would you.
+GPU gpu_ms=7.05 frames=144
+CAMPAIGN L+67:15 -: She never said the measurement. Nobody in that room mentioned the array at all.
+WELL objective listen clock=67.29
+fps=61.0 frame_ms=16.40 tris=3563030 draws=449 chunks=441 pending=0 map=3+3 phase=briefing agl=271.7 vs=0.00 wall_ms=15.45 gpu_ms=6.76
+GPU gpu_ms=7.06 frames=115
+CAMPAIGN L+67:41 -: The cuff went to fifteen, then twelve. Sunlight has never touched the north wall.
+WELL objective coldWall clock=67.76
+CAMPAIGN L+67:46 -: A slab leaning on the wall like a book on a shelf, and behind it a slot the width of my shoulders. Nine degrees.
+fps=57.8 frame_ms=17.31 tris=3158648 draws=418 chunks=441 pending=0 map=4+3 phase=briefing agl=271.7 vs=0.00 wall_ms=18.07 gpu_ms=7.49
+CAMPAIGN L+67:49 -: Two grey blocks in a foam cradle, a notebook, and an envelope: To whoever comes.
+CAMPAIGN L+67:51 HALLA: I am Halla Voss, commander of Farside Survey Four, and I am the last of us. You are on a clock, so I will put things in the order you need them.
+CAMPAIGN L+67:54 HALLA: The cores hold fourteen days of the sky as it was before there were any stars in it. Take them home.
+GPU gpu_ms=6.84 frames=118
+CAMPAIGN L+67:57 HALLA: If he is alive, tell him that we heard him, that Jonah argued, and that the order was mine alone.
+fps=59.5 frame_ms=16.81 tris=3521560 draws=467 chunks=441 pending=2 map=5+2 phase=briefing agl=271.7 vs=0.00 wall_ms=17.06 gpu_ms=7.37
+GPU gpu_ms=7.84 frames=116
+fps=60.6 frame_ms=16.51 tris=5613228 draws=477 chunks=441 pending=0 map=5+2 phase=briefing agl=271.7 vs=0.00 wall_ms=17.31 gpu_ms=7.10
+GPU gpu_ms=7.96 frames=105
+fps=39.1 frame_ms=25.61 tris=7100764 draws=494 chunks=441 pending=0 map=5+1 phase=briefing agl=271.7 vs=0.00 wall_ms=31.62 gpu_ms=15.35
+CAMPAIGN L+68:55 -: The crew's spare line came up the shaft on my harness. Now it can bring the packs up.
+GPU gpu_ms=22.12 frames=49
+WELL objective rigHoist clock=69.09
+CAMPAIGN L+69:05 -: Buggy strapped to the winch's foot, left rear wheel jacked clear. A wheel that turns in the air with a line on it is a winch.
+fps=19.6 frame_ms=51.12 tris=6603844 draws=496 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=43.67 gpu_ms=22.78
+GPU gpu_ms=19.92 frames=53
+fps=35.7 frame_ms=28.04 tris=3460860 draws=465 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=20.88 gpu_ms=8.40
+GPU gpu_ms=5.51 frames=122
+fps=62.5 frame_ms=16.01 tris=3429088 draws=427 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=16.63 gpu_ms=6.47
+GPU gpu_ms=6.80 frames=115
+fps=56.4 frame_ms=17.72 tris=3501522 draws=431 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=16.58 gpu_ms=6.64
+GPU gpu_ms=7.16 frames=119
+fps=55.6 frame_ms=17.98 tris=3389556 draws=419 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=18.33 gpu_ms=7.73
+GPU gpu_ms=7.39 frames=116
+fps=61.5 frame_ms=16.27 tris=3725238 draws=437 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=16.75 gpu_ms=8.32
+GPU gpu_ms=10.82 frames=114
+fps=54.5 frame_ms=18.34 tris=3725238 draws=437 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=18.36 gpu_ms=13.48
+GPU gpu_ms=11.77 frames=116
+CAMPAIGN L+71:21 -: 5 packs hang under the arm, small and bright in the band of sunlight.
+fps=65.4 frame_ms=15.29 tris=3583928 draws=470 chunks=441 pending=1 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=15.50 gpu_ms=7.56
+GPU gpu_ms=6.63 frames=127
+fps=60.1 frame_ms=16.64 tris=5894034 draws=478 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=19.66 gpu_ms=8.44
+GPU gpu_ms=10.52 frames=80
+WELL objective haul clock=72.08
+CAMPAIGN L+74:38 TEO: Voss, Heron. Fifty. I've got you sideways, call it five minutes. Go.
+fps=26.6 frame_ms=37.63 tris=7723316 draws=501 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=38.87 gpu_ms=21.81
+CAMPAIGN L+81:11 -: Amara and Jonah are under slabs on the floor of the Well. There's no third.
+CAMPAIGN L+84:09 -: He drained the Petrel, Teo. Ten packs, with his initials on them. I need four.
+WELL finished packs=6 cracked=0 clock=84.16 climb=210.9 recording=1 cores=1
+CAMPAIGN card PHASE 3 · CHAPTERS 8–12 / OUT OF THE WELL figure=210 tanks=200.0 objective=roll
+WELL objective roll clock=84.16
+GPU gpu_ms=28.93 frames=48
+CAMPAIGN card PHASE 4 · CHAPTERS 13–16 / GETTING HOME tanks=200.0 objective=-
+fps=26.8 frame_ms=37.31 tris=1868086 draws=114 chunks=285 pending=335 map=5+3 phase=briefing agl=271.7 vs=0.00 wall_ms=36.77 gpu_ms=28.12
+GPU gpu_ms=13.03 frames=93
+fps=84.7 frame_ms=11.81 tris=7683014 draws=279 chunks=441 pending=0 map=5+3 phase=briefing agl=271.7 vs=0.00 wall_ms=14.60 gpu_ms=5.47
+GPU gpu_ms=7.92 frames=99
+fps=24.8 frame_ms=40.27 tris=9545796 draws=287 chunks=441 pending=0 map=5+3 phase=briefing agl=271.7 vs=0.00 wall_ms=41.54 gpu_ms=12.76
+GPU gpu_ms=13.86 frames=44
+fps=21.6 frame_ms=46.40 tris=8992034 draws=286 chunks=441 pending=0 map=5+2 phase=briefing agl=271.7 vs=0.00 wall_ms=43.67 gpu_ms=13.87
+GPU gpu_ms=13.12 frames=54
+fps=24.0 frame_ms=41.69 tris=8898418 draws=285 chunks=441 pending=0 map=5+1 phase=briefing agl=271.7 vs=0.00 wall_ms=38.30 gpu_ms=13.87
+GPU gpu_ms=14.04 frames=46
+fps=22.3 frame_ms=43.32 tris=8976384 draws=308 chunks=441 pending=0 map=5+1 phase=briefing agl=271.7 vs=0.00 wall_ms=44.94 gpu_ms=14.05
+GPU gpu_ms=14.48 frames=51
+fps=27.5 frame_ms=36.35 tris=9024916 draws=318 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=35.68 gpu_ms=13.80
+GPU gpu_ms=13.49 frames=54
+fps=27.4 frame_ms=36.51 tris=6855592 draws=315 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=33.69 gpu_ms=13.38
+GPU gpu_ms=14.06 frames=65
+fps=33.9 frame_ms=29.51 tris=6857562 draws=319 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=29.90 gpu_ms=15.95
+GPU gpu_ms=14.56 frames=65
+fps=32.8 frame_ms=30.46 tris=6849840 draws=317 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=30.89 gpu_ms=12.45
+GPU gpu_ms=13.47 frames=61
+fps=25.6 frame_ms=38.99 tris=8406374 draws=315 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=36.54 gpu_ms=14.04
+GPU gpu_ms=13.92 frames=54
+fps=26.8 frame_ms=37.32 tris=8404222 draws=311 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=38.59 gpu_ms=16.08
+GPU gpu_ms=15.92 frames=56
+fps=27.7 frame_ms=36.10 tris=8422860 draws=311 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=37.77 gpu_ms=14.37
+GPU gpu_ms=14.10 frames=54
+fps=29.7 frame_ms=33.72 tris=8435492 draws=309 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=33.88 gpu_ms=13.74
+GPU gpu_ms=13.85 frames=58
+fps=25.3 frame_ms=39.47 tris=8433804 draws=312 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=38.63 gpu_ms=14.51
+GPU gpu_ms=14.60 frames=53
+fps=26.7 frame_ms=37.39 tris=8440678 draws=293 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=36.51 gpu_ms=13.60
+GPU gpu_ms=13.20 frames=56
+fps=25.0 frame_ms=40.06 tris=8414324 draws=281 chunks=441 pending=1 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=37.75 gpu_ms=13.53
+GPU gpu_ms=13.54 frames=50
+fps=23.6 frame_ms=41.63 tris=9264060 draws=287 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=41.67 gpu_ms=15.23
+GPU gpu_ms=15.40 frames=51
+fps=28.1 frame_ms=35.64 tris=8732412 draws=278 chunks=441 pending=0 map=5+1 phase=briefing agl=271.7 vs=0.00 wall_ms=34.49 gpu_ms=14.20
+GPU gpu_ms=15.08 frames=56
+fps=23.9 frame_ms=41.82 tris=8761208 draws=285 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=40.47 gpu_ms=13.66
+GPU gpu_ms=12.62 frames=54
+fps=22.4 frame_ms=43.95 tris=8767974 draws=297 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=39.44 gpu_ms=14.16
+GPU gpu_ms=13.83 frames=51
+fps=25.7 frame_ms=38.92 tris=8912934 draws=311 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=37.14 gpu_ms=13.94
+GPU gpu_ms=15.73 frames=53
+fps=27.9 frame_ms=35.86 tris=9078672 draws=324 chunks=441 pending=1 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=38.02 gpu_ms=17.76
+GPU gpu_ms=17.04 frames=54
+fps=27.7 frame_ms=36.12 tris=9090504 draws=325 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=37.70 gpu_ms=13.92
+GPU gpu_ms=14.70 frames=50
+fps=25.2 frame_ms=39.73 tris=8571948 draws=321 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=43.85 gpu_ms=14.88
+GPU gpu_ms=14.28 frames=48
+fps=20.8 frame_ms=48.03 tris=8561648 draws=321 chunks=441 pending=1 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=44.25 gpu_ms=16.26
+GPU gpu_ms=16.35 frames=44
+fps=26.2 frame_ms=38.11 tris=8643924 draws=325 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=41.74 gpu_ms=15.82
+GPU gpu_ms=16.06 frames=47
+fps=24.4 frame_ms=41.03 tris=8645646 draws=327 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=43.08 gpu_ms=15.43
+GPU gpu_ms=15.50 frames=52
+fps=21.5 frame_ms=46.41 tris=8676488 draws=329 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=43.03 gpu_ms=16.87
+GPU gpu_ms=16.50 frames=47
+fps=24.3 frame_ms=41.21 tris=8812320 draws=332 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=41.06 gpu_ms=14.38
+GPU gpu_ms=13.87 frames=48
+fps=23.2 frame_ms=43.07 tris=8855272 draws=337 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=43.02 gpu_ms=15.34
+GPU gpu_ms=15.31 frames=46
+fps=23.0 frame_ms=42.40 tris=9015908 draws=362 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=43.29 gpu_ms=13.91
+GPU gpu_ms=13.69 frames=46
+fps=25.4 frame_ms=39.36 tris=6924428 draws=367 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=41.59 gpu_ms=14.17
+GPU gpu_ms=14.13 frames=51
+fps=22.8 frame_ms=43.87 tris=6890516 draws=337 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=39.64 gpu_ms=14.49
+GPU gpu_ms=15.60 frames=52
+fps=26.9 frame_ms=37.12 tris=6976976 draws=342 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=36.05 gpu_ms=14.34
+GPU gpu_ms=13.45 frames=55
+fps=24.9 frame_ms=40.22 tris=7021934 draws=331 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=40.12 gpu_ms=13.12
+GPU gpu_ms=13.44 frames=50
+fps=25.0 frame_ms=40.02 tris=7546518 draws=346 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=39.20 gpu_ms=14.21
+GPU gpu_ms=13.90 frames=52
+fps=27.5 frame_ms=36.31 tris=7609784 draws=344 chunks=441 pending=0 map=5+1 phase=briefing agl=271.7 vs=0.00 wall_ms=37.05 gpu_ms=15.32
+GPU gpu_ms=15.18 frames=52
+fps=24.5 frame_ms=40.80 tris=7716316 draws=342 chunks=441 pending=1 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=40.60 gpu_ms=13.33
+GPU gpu_ms=13.24 frames=52
+fps=22.0 frame_ms=44.79 tris=7731140 draws=344 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=42.94 gpu_ms=13.55
+GPU gpu_ms=13.50 frames=46
+fps=23.6 frame_ms=42.36 tris=7757088 draws=341 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=42.70 gpu_ms=12.58
+GPU gpu_ms=13.54 frames=48
+fps=22.3 frame_ms=44.93 tris=7777830 draws=339 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=40.01 gpu_ms=13.50
+GPU gpu_ms=12.31 frames=56
+fps=29.1 frame_ms=34.36 tris=7689370 draws=340 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=35.49 gpu_ms=16.13
+GPU gpu_ms=20.50 frames=52
+fps=26.4 frame_ms=37.82 tris=7649252 draws=340 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=39.69 gpu_ms=21.12
+GPU gpu_ms=17.29 frames=51
+fps=20.0 frame_ms=49.87 tris=9310328 draws=342 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=45.23 gpu_ms=13.80
+GPU gpu_ms=14.00 frames=40
+fps=20.6 frame_ms=48.43 tris=9325878 draws=329 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=51.32 gpu_ms=14.52
+GPU gpu_ms=15.72 frames=42
+fps=22.4 frame_ms=44.58 tris=9256570 draws=312 chunks=441 pending=1 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=45.41 gpu_ms=15.52
+GPU gpu_ms=14.34 frames=44
+fps=20.8 frame_ms=48.06 tris=9963984 draws=310 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=46.37 gpu_ms=15.02
+GPU gpu_ms=15.99 frames=45
+fps=22.6 frame_ms=44.21 tris=9829210 draws=303 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=42.64 gpu_ms=16.46
+GPU gpu_ms=16.33 frames=48
+fps=23.3 frame_ms=42.86 tris=9714142 draws=304 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=42.00 gpu_ms=15.85
+GPU gpu_ms=15.50 frames=44
+fps=23.9 frame_ms=41.85 tris=9600510 draws=307 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=45.51 gpu_ms=14.70
+GPU gpu_ms=14.15 frames=47
+fps=23.8 frame_ms=41.95 tris=9557590 draws=302 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=42.53 gpu_ms=13.55
+GPU gpu_ms=13.50 frames=50
+fps=21.4 frame_ms=43.91 tris=9545874 draws=302 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=40.55 gpu_ms=13.39
+GPU gpu_ms=13.83 frames=47
+fps=28.4 frame_ms=35.19 tris=9546970 draws=301 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=36.19 gpu_ms=14.43
+GPU gpu_ms=13.57 frames=57
+fps=20.6 frame_ms=46.52 tris=12987388 draws=319 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=43.98 gpu_ms=14.73
+GPU gpu_ms=17.17 frames=43
+fps=18.3 frame_ms=54.44 tris=10883890 draws=319 chunks=441 pending=0 map=5+1 phase=briefing agl=271.7 vs=0.00 wall_ms=45.78 gpu_ms=16.54
+GPU gpu_ms=15.62 frames=39
+fps=23.3 frame_ms=42.90 tris=10886102 draws=317 chunks=441 pending=1 map=5+1 phase=briefing agl=271.7 vs=0.00 wall_ms=49.61 gpu_ms=15.62
+GPU gpu_ms=15.30 frames=45
+fps=20.9 frame_ms=47.82 tris=10876434 draws=322 chunks=441 pending=0 map=5+1 phase=briefing agl=271.7 vs=0.00 wall_ms=47.74 gpu_ms=15.89
+GPU gpu_ms=17.19 frames=44
+fps=22.9 frame_ms=43.74 tris=10815320 draws=323 chunks=441 pending=2 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=44.90 gpu_ms=17.08
+GPU gpu_ms=15.78 frames=47
+fps=21.0 frame_ms=47.32 tris=10725968 draws=325 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=42.42 gpu_ms=14.84
+GPU gpu_ms=15.17 frames=43
+fps=20.3 frame_ms=49.01 tris=10804726 draws=353 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=49.17 gpu_ms=15.55
+GPU gpu_ms=16.09 frames=42
+fps=24.9 frame_ms=40.20 tris=10925156 draws=359 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=43.35 gpu_ms=15.54
+GPU gpu_ms=14.75 frames=51
+fps=21.8 frame_ms=45.80 tris=9269576 draws=366 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=42.93 gpu_ms=14.38
+GPU gpu_ms=15.54 frames=45
+fps=26.6 frame_ms=37.53 tris=7150874 draws=357 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=39.45 gpu_ms=20.63
+GPU gpu_ms=20.51 frames=52
+fps=22.7 frame_ms=44.10 tris=7152614 draws=359 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=41.91 gpu_ms=15.10
+GPU gpu_ms=13.52 frames=51
+fps=22.9 frame_ms=43.67 tris=7066482 draws=358 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=41.13 gpu_ms=13.48
+GPU gpu_ms=13.97 frames=48
+fps=25.9 frame_ms=38.66 tris=7077678 draws=361 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=37.33 gpu_ms=15.59
+GPU gpu_ms=16.10 frames=54
+fps=25.4 frame_ms=39.35 tris=6623714 draws=363 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=37.07 gpu_ms=15.13
+GPU gpu_ms=14.81 frames=55
+fps=24.9 frame_ms=40.16 tris=6599688 draws=364 chunks=441 pending=1 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=38.46 gpu_ms=15.40
+GPU gpu_ms=15.30 frames=47
+fps=29.9 frame_ms=33.49 tris=6544940 draws=361 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=38.34 gpu_ms=14.47
+GPU gpu_ms=14.67 frames=58
+fps=23.2 frame_ms=43.02 tris=6456460 draws=352 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=37.93 gpu_ms=13.90
+GPU gpu_ms=13.07 frames=53
+fps=31.7 frame_ms=31.54 tris=6417474 draws=352 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=32.97 gpu_ms=13.66
+GPU gpu_ms=14.08 frames=65
+fps=32.1 frame_ms=31.17 tris=6853646 draws=352 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=32.12 gpu_ms=14.16
+GPU gpu_ms=13.95 frames=61
+fps=32.7 frame_ms=30.58 tris=6879770 draws=347 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=30.77 gpu_ms=13.03
+GPU gpu_ms=12.73 frames=66
+fps=31.9 frame_ms=31.33 tris=6931848 draws=336 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=31.12 gpu_ms=13.02
+GPU gpu_ms=13.04 frames=66
+fps=30.7 frame_ms=32.62 tris=6960908 draws=333 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=32.14 gpu_ms=11.69
+GPU gpu_ms=11.14 frames=63
+fps=30.8 frame_ms=32.50 tris=7012630 draws=337 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=35.39 gpu_ms=11.85
+GPU gpu_ms=12.78 frames=54
+fps=28.8 frame_ms=34.72 tris=6979380 draws=335 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=31.79 gpu_ms=12.07
+GPU gpu_ms=12.14 frames=66
+fps=28.9 frame_ms=34.59 tris=8536042 draws=317 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=35.58 gpu_ms=13.55
+GPU gpu_ms=14.38 frames=57

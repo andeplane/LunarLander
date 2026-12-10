@@ -1,0 +1,37 @@
+CAMPAIGN card PHASE 1 · CHAPTERS 1–3 / THE LONG QUIET tanks=200.0 objective=-
+HEADLESS 1280x800 snapshots=[20.0]
+fps=1.0 frame_ms=100.00 tris=0 draws=17 chunks=0 pending=441 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=1163.36 gpu_ms=19.76
+OUTPUT hdr=off render=1280x800 upscaler=none headroom=1.00
+GPU gpu_ms=3.46 frames=103
+ORBIT t=0.1 alt=18000 clearance=20644.2 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+CAMPAIGN L−0:12 TEO: Eleven.
+fps=108.5 frame_ms=9.02 tris=106912 draws=14 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=10.58 gpu_ms=3.03
+GPU gpu_ms=3.08 frames=208
+ORBIT t=2.1 alt=18000 clearance=20108.0 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+fps=137.9 frame_ms=7.25 tris=106912 draws=14 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=7.21 gpu_ms=3.41
+GPU gpu_ms=3.16 frames=297
+CAMPAIGN L−0:12 -: Below us the far side went by in full afternoon sun. On the ridge coming up over the curve, too small to see from here, was the mirror.
+ORBIT t=4.1 alt=18000 clearance=19654.0 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+fps=157.4 frame_ms=6.35 tris=106912 draws=14 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=6.69 gpu_ms=3.16
+GPU gpu_ms=3.65 frames=279
+ORBIT t=6.1 alt=18000 clearance=19277.9 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+fps=137.5 frame_ms=7.27 tris=106912 draws=14 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=7.58 gpu_ms=3.93
+GPU gpu_ms=3.81 frames=282
+ORBIT t=8.1 alt=18000 clearance=18837.6 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+fps=155.0 frame_ms=6.45 tris=106912 draws=14 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=6.57 gpu_ms=3.57
+GPU gpu_ms=3.50 frames=292
+ORBIT t=10.1 alt=18000 clearance=18500.2 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+fps=141.5 frame_ms=7.07 tris=106912 draws=14 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=6.72 gpu_ms=3.38
+GPU gpu_ms=3.38 frames=296
+ORBIT t=12.1 alt=18000 clearance=18390.0 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+fps=138.8 frame_ms=7.20 tris=106912 draws=14 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=7.26 gpu_ms=3.30
+GPU gpu_ms=3.33 frames=277
+ORBIT t=14.1 alt=18000 clearance=18764.4 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+fps=139.0 frame_ms=7.19 tris=106912 draws=14 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=6.88 gpu_ms=3.34
+CAMPAIGN L−0:12 TEO: Hooks.
+GPU gpu_ms=3.36 frames=302
+ORBIT t=16.1 alt=18000 clearance=18960.6 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+fps=144.4 frame_ms=6.93 tris=106912 draws=14 chunks=441 pending=0 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=7.25 gpu_ms=3.85
+SNAPSHOT /tmp/well-shots/e/qm_020.png t=20.0 phase=briefing agl=271.7
+GPU gpu_ms=3.67 frames=281
+CAMPAIGN L−0:12 KAIA: Go.

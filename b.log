@@ -1,0 +1,54 @@
+CAMPAIGN card PHASE 3 · CHAPTERS 8–12 / THE WELL tanks=200.0 objective=-
+HEADLESS 1920x1200 snapshots=[40.0]
+fps=0.9 frame_ms=100.00 tris=0 draws=17 chunks=0 pending=441 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=1208.74 gpu_ms=15.82
+OUTPUT hdr=off render=1920x1200 upscaler=none headroom=1.00
+GPU gpu_ms=6.96 frames=49
+WELL begin site=(3092,-1560) rim=-111.0 clock=66.53 checkpoint=floor
+WELL meshes: pit 70428 tris, props 7944 tris, 24 ms
+fps=47.5 frame_ms=21.07 tris=1778250 draws=430 chunks=441 pending=8 map=0+5 phase=briefing agl=271.7 vs=0.00 wall_ms=18.38 gpu_ms=7.18
+GPU gpu_ms=6.62 frames=127
+fps=65.7 frame_ms=15.22 tris=3535086 draws=431 chunks=441 pending=0 map=1+4 phase=briefing agl=271.7 vs=0.00 wall_ms=13.89 gpu_ms=5.83
+GPU gpu_ms=5.96 frames=144
+fps=82.0 frame_ms=12.20 tris=3499646 draws=430 chunks=441 pending=0 map=1+4 phase=briefing agl=271.7 vs=0.00 wall_ms=13.05 gpu_ms=5.85
+GPU gpu_ms=6.11 frames=149
+CAMPAIGN L+66:35 -: Three bunks under the overhang, bedding rolled square. Three. They built this after Sami.
+fps=76.4 frame_ms=13.09 tris=3470426 draws=430 chunks=441 pending=0 map=2+3 phase=briefing agl=271.7 vs=0.00 wall_ms=14.01 gpu_ms=6.64
+GPU gpu_ms=6.23 frames=150
+WELL objective findPacks clock=66.59
+fps=83.9 frame_ms=11.91 tris=3450746 draws=430 chunks=441 pending=0 map=3+3 phase=briefing agl=271.7 vs=0.00 wall_ms=12.14 gpu_ms=5.75
+GPU gpu_ms=5.96 frames=161
+fps=77.7 frame_ms=12.87 tris=3437506 draws=430 chunks=441 pending=0 map=3+3 phase=briefing agl=271.7 vs=0.00 wall_ms=12.67 gpu_ms=6.44
+CAMPAIGN L+66:37 NOTE: PETREL RESIDUALS. 10 PACKS. STD FITTING. FOR WHOEVER'S SHORT. — J.R.
+GPU gpu_ms=7.21 frames=152
+fps=69.7 frame_ms=14.34 tris=3423166 draws=430 chunks=441 pending=0 map=5+3 phase=briefing agl=271.7 vs=0.00 wall_ms=13.60 gpu_ms=7.63
+GPU gpu_ms=6.73 frames=157
+fps=83.3 frame_ms=12.00 tris=2835252 draws=434 chunks=441 pending=0 map=5+2 phase=briefing agl=271.7 vs=0.00 wall_ms=12.77 gpu_ms=6.91
+GPU gpu_ms=7.70 frames=140
+CAMPAIGN L+66:40 -: All ten in the green. Four points a pack. Four make a hundred, a climb to Heron. There are ten.
+fps=63.3 frame_ms=15.81 tris=3650440 draws=431 chunks=441 pending=0 map=5+2 phase=briefing agl=271.7 vs=0.00 wall_ms=15.33 gpu_ms=7.73
+GPU gpu_ms=6.83 frames=145
+fps=76.0 frame_ms=13.15 tris=3655480 draws=431 chunks=441 pending=0 map=5+1 phase=briefing agl=271.7 vs=0.00 wall_ms=14.46 gpu_ms=7.84
+GPU gpu_ms=9.55 frames=127
+fps=65.5 frame_ms=15.27 tris=3657212 draws=432 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=14.80 gpu_ms=8.51
+CAMPAIGN L+66:42 NOTE: THE LOW ROAD. IF THE PACKS GET YOU TO 100, STOP READING AND GO HOME.
+GPU gpu_ms=7.83 frames=141
+fps=69.3 frame_ms=14.42 tris=3657212 draws=432 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=13.92 gpu_ms=7.62
+GPU gpu_ms=6.89 frames=144
+fps=75.1 frame_ms=13.32 tris=3657212 draws=432 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=13.73 gpu_ms=6.40
+GPU gpu_ms=6.70 frames=147
+CAMPAIGN L+66:45 NOTE: NEEDS A CATCHER. TEO WOULD DO IT IN FORTY AND COMPLAIN FOR THE OTHER SEVEN.
+fps=67.3 frame_ms=14.87 tris=3657212 draws=432 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=13.95 gpu_ms=6.41
+GPU gpu_ms=6.25 frames=149
+fps=75.9 frame_ms=13.17 tris=3657212 draws=432 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=13.71 gpu_ms=6.48
+GPU gpu_ms=6.26 frames=153
+fps=81.4 frame_ms=12.29 tris=3657212 draws=432 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=12.52 gpu_ms=6.33
+CAMPAIGN L+66:47 -: Their spare line, coiled on a peg out of the sun, clean as the day it was reeled.
+GPU gpu_ms=6.78 frames=148
+fps=70.4 frame_ms=14.20 tris=3657212 draws=432 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=13.28 gpu_ms=6.83
+GPU gpu_ms=6.72 frames=158
+fps=76.0 frame_ms=13.16 tris=3657212 draws=432 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=13.79 gpu_ms=6.43
+CAMPAIGN L+66:49 -: I tie its end to my harness. The coil pays out from the floor as I climb.
+GPU gpu_ms=6.26 frames=146
+fps=76.7 frame_ms=13.03 tris=3657212 draws=432 chunks=441 pending=0 map=5+0 phase=briefing agl=271.7 vs=0.00 wall_ms=14.10 gpu_ms=6.95
+SNAPSHOT /tmp/well-shots/b/qm_040.png t=40.0 phase=briefing agl=271.7
+GPU gpu_ms=7.42 frames=123
