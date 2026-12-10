@@ -34,9 +34,9 @@ enum CampaignPhases {
     static func make(_ id: CampaignPhaseID) -> CampaignPhaseHost? {
         switch id {
         case .descent: return DescentPhase()
+        case .trail: return TrailPhaseHost()
         case .well: return WellPhaseHost()
         case .home: return HomePhase()
-        case .trail: return nil
         }
     }
 
@@ -55,6 +55,10 @@ struct CampaignCard: Equatable {
     /// A big number on result cards (the CLIMB reading).
     var figure: String?
     var figureCaption: String?
+    /// A picture beside the text (a QuietMoonAssets resource path, "LongQuiet/ch04_b.jpg").
+    var image: String?
+    /// Words found written on something (a tag, a card), set apart under the paragraphs.
+    var quote: String?
     var button = "CONTINUE"
     var secondaryButton: String?
     /// Return also presses the button; this many seconds pass before it can (so a held key can't skip it).
@@ -251,7 +255,8 @@ final class CampaignController {
         d.readouts = director.readouts
         d.caption = director.caption
         d.prompt = prompt
-        d.captionLift = game.orbiting ? 260 : 0
+        // Clear of the orbit navball, and of the rover's instruments and key strip
+        d.captionLift = game.orbiting ? 260 : (game.driving ? 60 : 0)
         if d != hud.data { hud.data = d }
         let up = active && hud.data.card != nil
         if game.front.storyCard != up {

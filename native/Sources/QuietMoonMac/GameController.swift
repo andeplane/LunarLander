@@ -180,6 +180,10 @@ final class GameController: NSObject, MTKViewDelegate {
     var cabLookTarget = SIMD2<Double>(0, 0)
     private var cabLook = SIMD2<Double>(0, 0)
 
+    // The Long Quiet, phase 2: the trail by buggy (Trail/TrailMode.swift, run by Trail/TrailHost.swift)
+    var trail: TrailMode?
+    let trailHUD = TrailHUDModel()
+
     // Orbital descent (web orbit.html): see OrbitMode.swift
     var orbiting = false
     let orbitHUD = OrbitHUDModel()
@@ -275,7 +279,7 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         if driving && !exploring {
             if pressed.contains(Key.c) { toggleRoverCab() }
-            if pressed.contains(Key.r) { recoverRover() }
+            if pressed.contains(Key.r) { recoverRover(); trail?.recovered() }
             return LanderInput()
         }
         if exploring || onFoot != nil { return LanderInput() }
@@ -646,6 +650,22 @@ final class GameController: NSObject, MTKViewDelegate {
         }
     }
 
+    /// Drives (or stops driving) the rover, creating it beside the lander the first time.
+    func setDriving(_ on: Bool) { if driving != on { toggleDriving() } }
+
+    /// Puts the rover down at `spot`, facing `yaw`, once its ground has streamed in.
+    func placeRover(at spot: SIMD3<Double>, yaw: Double) {
+        rover?.reset(spawn: spot, yaw: yaw)
+        roverSupport.placed(at: spot)
+        roverCameraSnap = true
+    }
+
+    /// Adds a headless snapshot at run time `time`.
+    func queueSnapshot(at time: Double) {
+        pendingSnapshots.append(time)
+        pendingSnapshots.sort()
+    }
+
     private func toggleRoverCab() {
         roverCab.toggle()
         roverCameraSnap = true
@@ -683,6 +703,20 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         if let script = roverSupport.script(rover, time: time) { (throttle, steer, brake) = (script.throttle, script.steer, script.brake) }
         if let orbit = roverSupport.orbit(time: time) { (roverAzimuth, roverElevation, roverTouchedOrbit) = (orbit.x, orbit.y, true) }
+        if let trail {
+            let c = trail.controls(rover: rover, throttle: throttle, steer: steer, brake: brake, dt: dt)
+            (throttle, steer, brake) = (c.throttle, c.steer, c.brake)
+            if c.recover {
+                if let at = c.recoverAt {
+                    // The autopilot lifts it a little way on, past what held it
+                    let spot = RoverParking.spot(nearX: at.x, z: at.y) { [sampler] in sampler.height($0, $1) }
+                    placeRover(at: spot, yaw: -rover.bearing)
+                } else {
+                    recoverRover()
+                }
+                trail.recovered()
+            }
+        }
         rover.throttle = throttle
         rover.steer = steer
         rover.brake = brake
@@ -918,6 +952,8 @@ final class GameController: NSObject, MTKViewDelegate {
     /// --fixed-step: the run's own clock, advanced a fixed amount per frame (nil = real time).
     private var steppedClock: Double?
     private func clockNow() -> Double { steppedClock ?? CACurrentMediaTime() }
+    /// Seconds since the run started (the clock headless snapshots are timed on).
+    var runTime: Double { clockNow() - startTime }
     private var gpuTimeSum = 0.0
     private var gpuFrames = 0
     private var lastGPULog = 0.0

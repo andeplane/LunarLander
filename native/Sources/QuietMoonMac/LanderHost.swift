@@ -236,6 +236,7 @@ extension GameController {
                 HUDView(model: hud)
                 LanderScreensView(hud: hud, model: landerScreens)
                 HelpOverlay(model: front)
+                TrailHUDView(model: trailHUD)
                 LowRoadHUDView(model: lowRoadHUD)
                 CampaignHUDView(model: campaign.hud)
                 FrontEndView(model: front)

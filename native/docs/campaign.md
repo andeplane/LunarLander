@@ -44,7 +44,7 @@ Register it with one line in `CampaignPhases.make`. `CampaignController` (one pe
 `GameController`, `game.campaign`) does the rest:
 
 - The **mode menu** has a *The Long Quiet* card (key 5): Begin, or Continue / New game when a save exists. The **pause menu** gets *Restart from checkpoint*.
-- Before a phase starts it shows the phase's **title card**. `game.campaign.showCard(_:action:)` shows any other card (a note found in the world uses `style: .note`, a result uses `.result` or `.warning` with a big `figure`); the game is frozen behind it and Return presses its button.
+- Before a phase starts it shows the phase's **title card**. `game.campaign.showCard(_:action:)` shows any other card (a note found in the world uses `style: .note`, a result uses `.result` or `.warning` with a big `figure`); the game is frozen behind it and Return presses its button. A card can carry an `image` (a QuietMoonAssets path, drawn beside the text) and a `quote` (words found written on something).
 - `begin` sets up the world: start the mode you need (`game.startOrbit()`, the lander game, the rover, `game.startOnFoot(at:yaw:)`) and the objectives. `checkpoint` is the id you last passed to `director.checkpoint(_:)`, or nil at the start.
 - `handleKeys` sees the keys pressed this frame while no card is up. Remove the keys you use from `pressed` to keep them from the mode underneath (R, Return during a campaign landing), or return true to keep all of them (do this while on foot, so the lander's Return can't start a mission).
 - `update` runs every frame after the mode has advanced; draw the walker's camera with `scene.camera = game.stepOnFoot(dt:)`, set props and markers on the scene, and set `game.campaign.prompt` for a short centre prompt ("E  take down the cairn"). `dt` is 0 while frozen.
@@ -67,6 +67,26 @@ start at a phase or checkpoint.
 With `--autoplay` cards press themselves after 1.5 s and each phase flies, drives or walks
 itself (each phase provides its own autopilot). `--hud-snapshot` draws the campaign HUD into
 the snapshots.
+
+## Phase 2: the trail by buggy
+
+`QuietMoonCore/Campaign/Trail` holds the logic (`TrailPhase`, the compressed route, the story
+clock with Teo's passes, the pinger hunt, `TrailAutopilot`), `QuietMoonRender/Trail/TrailProps.swift`
+the props and `QuietMoonMac/Trail` the host (`TrailPhaseHost`), the glue to the rover
+(`TrailMode`) and the trail's own HUD (map, radio, pinger, fender notes). The phase runs its own
+story clock (`director.clockRate = 0`, `setClock` every frame) and keeps a copy of the caption
+queue so the clock can wait for Teo to finish a pass. Checkpoints: `stripped`, `depotTwo`,
+`depotOne`, `base`, `shelter`. At the rim it hands phase 3 `places["well"]` (the rim, where the
+cable goes over, on the Well's east side), `places["wellCentre"]` (50 m on along the cable,
+west-north-west), `places["buggy"]`, the base sites, the clock, oxygen bottles and battery.
+
+```bash
+swift run -c release QuietMoonMac --trail --autoplay --offscreen 1920x1200 --no-audio \
+  --hud-snapshot --trail-shots --snapshot-dir .build/trail --fixed-step 60
+```
+
+`--trail [CHECKPOINT]` is `--campaign --campaign-phase 2 --campaign-at CHECKPOINT`;
+`--trail-shots` takes a snapshot as each clue card opens and once it has closed.
 
 ## Phase 4: Getting home
 
