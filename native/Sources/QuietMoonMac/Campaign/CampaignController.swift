@@ -247,7 +247,8 @@ final class CampaignController {
         d.readouts = director.readouts
         d.caption = director.caption
         d.prompt = prompt
-        d.captionLift = game.orbiting ? 260 : 0
+        // Clear of the orbit navball, and of the rover's instruments and key strip
+        d.captionLift = game.orbiting ? 260 : (game.driving ? 60 : 0)
         if d != hud.data { hud.data = d }
         let up = active && hud.data.card != nil
         if game.front.storyCard != up {
