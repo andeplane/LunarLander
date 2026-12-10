@@ -55,7 +55,7 @@ struct LanderScreensView: View {
     var body: some View {
         let d = hud.data
         ZStack {
-            if !d.hideGameHUD && !d.explore && !d.driving {
+            if !d.hideGameHUD && !d.explore && !d.driving && !d.campaign {
                 if model.pickerOpen {
                     MissionPickerView(model: model)
                 } else if d.phase == .briefing {

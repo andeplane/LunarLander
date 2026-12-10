@@ -42,6 +42,7 @@ extension ShadowFrame {
 struct ShadowPassUniforms {
     var lightViewProj: simd_float4x4
     var warp: SIMD4<Float>
+    var hole: SIMD4<Float> = .zero
 }
 
 final class SunShadows {
@@ -86,9 +87,22 @@ final class SunShadows {
         var sun = SIMD3<Double>(repeating: 0)
         var depthRange = 0.0
         var halfExtentV = 0.0
+        var propsRevision = 0
     }
 
     private var cascades = [Cascade](repeating: Cascade(), count: 3)
+    /// The Well's mouth (world x, z and radius): rocks and pebbles over it cast no shadow. A change redraws the maps.
+    var hole: SIMD3<Double>? {
+        didSet {
+            guard hole != oldValue else { return }
+            for i in cascades.indices { cascades[i].rendered = false }
+            contact.rendered = false
+        }
+    }
+    private func holeUniform(_ cam: SIMD3<Double>) -> SIMD4<Float> {
+        guard let h = hole else { return .zero }
+        return [Float(h.x - cam.x), Float(h.y - cam.z), Float(h.z), 0]
+    }
     private var contact = Cascade()
     private var contactPebbleRevision = -1
     private var contactRockRevision = -1
@@ -97,6 +111,8 @@ final class SunShadows {
     let contactMap: MTLTexture
     /// The refined near rocks, drawn into the contact map as they are on screen.
     var heroRocks: HeroRocks?
+    /// Story props (SceneState.props) cast into the cascades and the contact map.
+    var props: PropRenderer?
     private let pipeline: MTLRenderPipelineState
     private let rockPipeline: MTLRenderPipelineState
     var rockLibrary: RockLibrary?
@@ -202,6 +218,8 @@ final class SunShadows {
             let moved = simd_length(SIMD2(focus.x - c.center.x, focus.z - c.center.z))
             let stale = !c.rendered || abs(c.halfExtent - extents[i]) > 1e-6 || moved > 0.3 * c.halfExtent
                 || simd_length(c.sun - sun) > 0.003
+                // Props redraw at the terrain's refresh pace, so a prop moved every frame cannot starve the other maps
+                || (c.propsRevision != (props?.revision ?? 0) && c.framesSince >= refreshFrames[i])
                 || (c.revision != terrain.revision && c.framesSince >= refreshFrames[i])
             if stale { chosen = i; break }
         }
@@ -222,6 +240,8 @@ final class SunShadows {
             let moved = simd_length(SIMD2(contactFocus.x - c.center.x, contactFocus.z - c.center.z))
             renderContact = !c.rendered || abs(c.halfExtent - h) > 1e-6 || moved > 0.25 * c.halfExtent
                 || simd_length(c.sun - sun) > 0.003
+                // Props redraw at the terrain's refresh pace, so a prop moved every frame cannot starve the other maps
+                || (c.propsRevision != (props?.revision ?? 0) && c.framesSince >= refreshFrames[0])
                 || (c.revision != terrain.revision && c.framesSince >= refreshFrames[0])
             // Stones grow and rocks change detail as the eye moves: at most every 3rd frame
             if !renderContact, c.framesSince >= 3 {
@@ -291,11 +311,13 @@ final class SunShadows {
             cascades[i].revision = terrain.revision
             cascades[i].framesSince = 0
             cascades[i].sun = sun
+            cascades[i].propsRevision = props?.revision ?? 0
             let h = extents[i]
             let depthRange = relief[i] + h * 1.5 + h * h * invTwoR
             let centerRel = focus - cam
             let m = matrices(centerRel: centerRel, sun: sun, halfExtent: h, depthRange: depthRange)
-            var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0])
+            var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0],
+                                          hole: holeUniform(cam))
             encodePass(cmd: cmd, target: maps[i]) { enc in
                 enc.setVertexBytes(&pass, length: MemoryLayout<ShadowPassUniforms>.stride, index: 2)
                 // Pebbles only matter in the nearest cascade (NEAR_SHADOW_CASTER_LAYER)
@@ -307,6 +329,7 @@ final class SunShadows {
                 drawChunks(enc, rocks: i < rockCascades) { center in
                     abs(center.x - focus.x) <= reach && abs(center.z - focus.z) <= reach
                 }
+                props?.drawShadow(enc: enc, camera: cam, plain: pipeline, rock: rockPipeline)
             }
             cascades[i].rendered = true
         }
@@ -333,12 +356,14 @@ final class SunShadows {
             contact.revision = terrain.revision
             contact.framesSince = 0
             contact.sun = sun
+            contact.propsRevision = props?.revision ?? 0
             contact.depthRange = depthRange
             contactPebbleRevision = pebbles?.shadowRevision ?? -1
             contactRockRevision = heroRocks?.revision ?? -1
             let centerRel = contact.center - cam
             let m = matrices(centerRel: centerRel, sun: sun, halfExtent: h, halfExtentV: hv, depthRange: depthRange)
-            var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0])
+            var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0],
+                                          hole: holeUniform(cam))
             // Only chunks in the strip of ground between the map and the sun can cast into it
             let flat = SIMD2(sun.x, sun.z)
             let along = simd_length(flat) > 1e-6 ? simd_normalize(flat) : SIMD2<Double>(1, 0)
@@ -361,6 +386,7 @@ final class SunShadows {
                     enc.setVertexBuffer(library.positions, offset: 0, index: 0)
                     hero.drawShadow(enc: enc, camera: cam, library: library)
                 }
+                props?.drawShadow(enc: enc, camera: cam, plain: pipeline, rock: rockPipeline)
             }
             contact.rendered = true
         }

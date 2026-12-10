@@ -107,9 +107,11 @@ struct PlayerSettings: Codable, Equatable {
     var hdr: Bool?
     var hdrBrightness: Double?
     var metalFX: Bool?
+    var eyeAdaptation: Bool?
     var hdrOn: Bool { hdr ?? true }
     var hdrBrightnessValue: Double { hdrBrightness ?? 1.4 }
     var metalFXOn: Bool { metalFX ?? true }
+    var eyeAdaptationOn: Bool { eyeAdaptation ?? true }
 
     private static let key = "quietmoon.settings"
     static func load() -> PlayerSettings {
@@ -145,10 +147,20 @@ final class FrontEndModel: ObservableObject {
     /// The window's display can show levels above SDR white (set by GameController).
     @Published var hdrAvailable = false
 
-    var blocksGame: Bool { screen != .playing || intro }
+    /// A campaign story card (title, note, result) is up: the game waits behind it.
+    @Published var storyCard = false
+    /// A saved campaign exists (the menu offers Continue).
+    @Published var hasSavedCampaign = false
+    /// The campaign is running (the pause menu offers a restart from the checkpoint).
+    @Published var campaignActive = false
+
+    var blocksGame: Bool { screen != .playing || intro || storyCard }
 
     // Actions, set by GameController
     var start: (PlayMode) -> Void = { _ in }
+    /// Starts the story campaign: true = a new game, false = continue the saved one.
+    var startCampaign: (Bool) -> Void = { _ in }
+    var restartCheckpoint: () -> Void = {}
     var beginMode: () -> Void = {}
     var resume: () -> Void = {}
     var mainMenu: () -> Void = {}
@@ -233,6 +245,8 @@ struct FrontEndView: View {
                     }
                 } else {
                     VStack(spacing: 10) {
+                        CampaignMenuCard(model: model)
+                            .padding(.bottom, 6)
                         ModeButton(mode: .explore, key: "1", model: model)
                         ModeButton(mode: .lander, key: "2", model: model)
                         ModeButton(mode: .orbit, key: "3", model: model)
@@ -244,7 +258,7 @@ struct FrontEndView: View {
             }
             .padding(.top, 36)
             Spacer()
-            Text(model.menuPage == .main ? "Return to play" : "Choose with the mouse or press 1-4  ·  Esc back")
+            Text(model.menuPage == .main ? "Return to play" : "Choose with the mouse or press 1-5  ·  Esc back")
                 .font(.system(size: 12)).foregroundColor(.white.opacity(0.45)).padding(.bottom, 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -258,6 +272,7 @@ struct FrontEndView: View {
             Text("Paused").font(.system(size: 30, weight: .semibold))
             VStack(spacing: 10) {
                 wideButton("Continue", primary: true) { model.resume() }
+                if model.campaignActive { wideButton("Restart from checkpoint") { model.restartCheckpoint() } }
                 wideButton("Controls") { model.showControls = true; model.resume() }
                 if model.mode != .orbit { wideButton("Photo mode") { model.enterPhoto() } }
                 wideButton("Settings") { model.settingsReturn = .paused; model.screen = .settings }
@@ -278,6 +293,54 @@ struct FrontEndView: View {
             wideButton(mode.intro.button, primary: true) { model.beginMode() }
             Text("Return to start").font(.system(size: 12)).opacity(0.5)
         }
+    }
+}
+
+/// The story campaign on the mode menu: a wide card with New game and Continue.
+struct CampaignMenuCard: View {
+    @ObservedObject var model: FrontEndModel
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text("5").font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .frame(width: 22, height: 22)
+                .background(Color.white.opacity(hovered ? 0.3 : 0.12)).cornerRadius(4)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("STORY").font(.system(size: 10, weight: .bold)).tracking(2).foregroundColor(accent)
+                Text("The Long Quiet").font(.system(size: 21, weight: .semibold))
+                Text("Fly down to a mirror on the far side, then find a way home").font(.system(size: 13)).opacity(0.7)
+            }
+            Spacer()
+            VStack(spacing: 6) {
+                if model.hasSavedCampaign {
+                    smallButton("Continue", primary: true) { model.startCampaign(false) }
+                    smallButton("New game", primary: false) { model.startCampaign(true) }
+                } else {
+                    smallButton("Begin", primary: true) { model.startCampaign(true) }
+                }
+            }
+        }
+        .foregroundColor(.white)
+        .padding(.horizontal, 18).padding(.vertical, 14)
+        .frame(width: 460)
+        .background(hovered ? accent.opacity(0.22) : Color.black.opacity(0.55))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(hovered ? accent : accent.opacity(0.45), lineWidth: hovered ? 1.5 : 1))
+        .cornerRadius(8)
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovered)
+    }
+
+    private func smallButton(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title.uppercased()).font(.system(size: 12, weight: .semibold)).tracking(1.5)
+                .frame(width: 104).padding(.vertical, 6)
+                .background(primary ? accent : Color.white.opacity(0.14))
+                .foregroundColor(primary ? .black : .white)
+                .cornerRadius(6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
     }
 }
 
@@ -465,6 +528,9 @@ struct SettingsView: View {
                 Slider(value: Binding(get: { model.settings.hdrBrightnessValue }, set: { model.settings.hdrBrightness = $0 }),
                        in: 1...2.5).frame(width: 140)
             }
+        }
+        row("Eye adaptation", "The view darkens towards the Sun and Earth, and stars fade in daylight.") {
+            Toggle("", isOn: Binding(get: { model.settings.eyeAdaptationOn }, set: { model.settings.eyeAdaptation = $0 })).labelsHidden()
         }
         row("Sun height", String(format: "%.0f° above the horizon. Low sun gives long Apollo-style shadows.", model.settings.sunElevationDeg)) {
             Slider(value: $model.settings.sunElevationDeg, in: 5...75).frame(width: 140)

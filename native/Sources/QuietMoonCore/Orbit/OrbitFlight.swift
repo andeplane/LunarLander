@@ -22,6 +22,38 @@ public enum OrbitConstants {
     static let tau = 2 * Double.pi
 }
 
+/// Mass and engine of the craft that `OrbitFlight` flies. The default is the
+/// Apollo-class descent stage of the Orbital descent mode; the story campaign
+/// flies other craft (the Plover's ascent, Heron) through the same physics.
+public struct OrbitVehicle: Equatable {
+    public var dryMass: Double
+    public var engineForce: Double
+    public var exhaustSpeed: Double
+    public var fuelCapacity: Double
+    public var rcsCapacity: Double
+
+    public init(dryMass: Double, engineForce: Double, exhaustSpeed: Double,
+                fuelCapacity: Double, rcsCapacity: Double) {
+        self.dryMass = dryMass
+        self.engineForce = engineForce
+        self.exhaustSpeed = exhaustSpeed
+        self.fuelCapacity = fuelCapacity
+        self.rcsCapacity = rcsCapacity
+    }
+
+    public var propFlow: Double { engineForce / exhaustSpeed }
+
+    public static let lunarModule = OrbitVehicle(
+        dryMass: OrbitConstants.dryMass, engineForce: OrbitConstants.engineForce,
+        exhaustSpeed: OrbitConstants.exhaustSpeed, fuelCapacity: OrbitConstants.fuelCapacity,
+        rcsCapacity: OrbitConstants.rcsCapacity)
+
+    /// Ideal velocity change left in the main tank.
+    public func deltaV(fuel: Double, rcsFuel: Double) -> Double {
+        exhaustSpeed * log1p(fuel / (dryMass + rcsFuel))
+    }
+}
+
 public enum OrbitRCS {
     public static let quads: [(x: Double, z: Double)] = [(-1, -1), (-1, 1), (1, -1), (1, 1)]
     /// Each quad has upward, downward and two outward-facing nozzle exits (exhaust directions, body axes).
@@ -83,6 +115,9 @@ public struct OrbitControls {
     public var pitchInput = 0.0, yawInput = 0.0, rollInput = 0.0
     /// Inertial mode only: hold attitude when no rotation key is pressed.
     public var hold = false
+    /// Pitch mode only: the horizontal direction the nose tips towards. Nil uses the
+    /// direction of travel, which is undefined at rest (a launch from the ground).
+    public var pitchHeading: SIMD3<Double>?
 
     public init(attitude: OrbitAttitude = .inertial, lever: Double = 0, hold: Bool = false) {
         self.attitude = attitude
@@ -113,9 +148,11 @@ public struct OrbitPath {
 
 public final class OrbitFlight {
     public let geology: OrbitGeology
+    public let vehicle: OrbitVehicle
 
-    public init(geology: OrbitGeology) {
+    public init(geology: OrbitGeology, vehicle: OrbitVehicle = .lunarModule) {
         self.geology = geology
+        self.vehicle = vehicle
     }
 
     /// Keyboard slots 1-9, in order. Clearance is radar height above local terrain.
@@ -180,6 +217,11 @@ public final class OrbitFlight {
 
     public static func fullThrustAcceleration(_ s: OrbitFlightState) -> Double {
         OrbitConstants.engineForce / (OrbitConstants.dryMass + s.fuel + s.rcsFuel)
+    }
+
+    /// Full-throttle acceleration of this flight's vehicle.
+    public func thrustAcceleration(_ s: OrbitFlightState) -> Double {
+        vehicle.engineForce / (vehicle.dryMass + s.fuel + s.rcsFuel)
     }
 
     /// Request opposing jet thrust until the body comes to rest.
@@ -299,7 +341,7 @@ public final class OrbitFlight {
         if controls.attitude == .guided {
             let v = Self.velocities(s)
             let radial = v.radial, tangent = v.tangent
-            let maxAccel = Self.fullThrustAcceleration(s)
+            let maxAccel = thrustAcceleration(s)
             // Reserve altitude while arresting orbital velocity. The horizontal demand
             // points opposite the full tangent velocity, including any crossrange drift.
             let room = max(0, groundClearance(s.position) - 0.0059 * tangent * tangent)
@@ -310,7 +352,12 @@ public final class OrbitFlight {
             power = V3.length(target) / maxAccel
         } else if controls.attitude == .pitch {
             let pitch = (controls.pitchDeg * Double.pi) / 180
-            target = V3.addScaled(target * cos(pitch), downrange, sin(pitch))
+            var heading = downrange
+            if let wanted = controls.pitchHeading {
+                let level = V3.addScaled(wanted, up, -V3.dot(wanted, up))
+                if V3.lengthSq(level) > 1e-12 { heading = V3.normalize(level) }
+            }
+            target = V3.addScaled(target * cos(pitch), heading, sin(pitch))
         } else if controls.attitude == .prograde || controls.attitude == .retrograde {
             target = s.velocity
             if controls.attitude == .retrograde { target = -target }
@@ -387,9 +434,9 @@ public final class OrbitFlight {
             let previousOrientation = s.orientation
             let previousRates = s.angularVelocity
             pointEngine(&s, controls: controls, dt: dt)
-            let used = min(s.fuel, s.throttle * OrbitConstants.propFlow * dt)
-            let meanMass = OrbitConstants.dryMass + s.fuel - used / 2 + (previousRcsFuel + s.rcsFuel) / 2
-            let thrust = (used * OrbitConstants.exhaustSpeed) / (dt * meanMass)
+            let used = min(s.fuel, s.throttle * vehicle.propFlow * dt)
+            let meanMass = vehicle.dryMass + s.fuel - used / 2 + (previousRcsFuel + s.rcsFuel) / 2
+            let thrust = (used * vehicle.exhaustSpeed) / (dt * meanMass)
             let g0 = -mu / pow(jsHypot(s.position), 3)
             let ax = g0 * s.position.x + thrust * s.thrustAxis.x
             let ay = g0 * s.position.y + thrust * s.thrustAxis.y
