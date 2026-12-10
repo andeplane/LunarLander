@@ -69,7 +69,7 @@ final class WellPhaseHost: CampaignPhaseHost {
             start = (Double(minutes) / 60, spares, Double(percent) / 100)
         } else {
             // Without phase 2 behind it (a phase started on its own) the book's numbers: the
-            // battery low after 80 km, four spare bottles
+            // battery low after 80 km, four spare bottles, the Plover stripped and at 84
             let trail = state.completed.contains(.trail)
             start = (max(state.clockHours, 66),
                      trail ? max(state.oxygenBottles - 1, 0) : 4,
@@ -78,6 +78,12 @@ final class WellPhaseHost: CampaignPhaseHost {
                 s.counts[Self.startClockKey] = Int((start.clock * 60).rounded())
                 s.counts[Self.startSparesKey] = start.spares
                 s.counts[Self.startBatteryKey] = Int((start.battery * 100).rounded())
+                if !trail {
+                    // The Plover as the trail leaves it at the Porch: stripped, 84 on the gauge
+                    // (the .001 keeps the gauge from rounding down to 83)
+                    s.ploverDryKg = PloverSpec.strippedDryKg
+                    s.setTanks(84.001)
+                }
             }
         }
         var p = WellPhase(site: site, clock: start.clock, spareBottles: start.spares, battery: start.battery, terrain: ground)
