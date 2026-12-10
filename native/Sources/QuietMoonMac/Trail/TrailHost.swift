@@ -54,7 +54,7 @@ final class TrailPhaseHost: CampaignPhaseHost {
             if mode.phase.progress.flags.contains("stripped") {
                 $0.ploverDryKg = PloverSpec.strippedDryKg
                 let tanks = Double(mode.phase.progress.tanks)
-                if $0.tanks < tanks { $0.setTanks(tanks) }
+                if $0.tanks < tanks { $0.setTanks(tanks + 0.001) }
             }
             $0.places["lander"] = CampaignPlace(x: plover.x, z: plover.y)
         }
@@ -115,7 +115,8 @@ final class TrailPhaseHost: CampaignPhaseHost {
             // Stripping the ship: the same propellant lifts less mass (the book's gauge reads 84)
             director.update {
                 $0.ploverDryKg = PloverSpec.strippedDryKg
-                if $0.tanks < Double(value) { $0.setTanks(Double(value)) }
+                // (a hair over, so the gauge's round-down shows the whole number)
+                if $0.tanks < Double(value) { $0.setTanks(Double(value) + 0.001) }
             }
         case .completed:
             ended = true
