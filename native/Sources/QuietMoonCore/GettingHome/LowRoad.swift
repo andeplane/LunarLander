@@ -457,7 +457,9 @@ public final class LowRoad {
     /// Height of the Plover's docking port (the top of the cabin) above the body centre, metres.
     /// The orbit renderer draws the body centre `LanderConfig.gearHeight` above the state's
     /// position along the local vertical (OrbitRenderer.bodyCentre), whatever the attitude.
-    public static let ploverPortHeight = 4.2
+    /// LanderModel scales the drawn LM to gearHeight + bodyHalfExtents.y + 0.3 from the feet,
+    /// so its roof is bodyHalfExtents.y + 0.3 (1.4 m) above the body centre.
+    public static let ploverPortHeight = LanderConfig.bodyHalfExtents.y + 0.3
 
     /// The Plover's own up axis (the cabin roof points this way).
     public var ploverUp: SIMD3<Double> { V3.rotate(SIMD3(0, 1, 0), by: plover.orientation) }
