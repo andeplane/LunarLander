@@ -45,7 +45,6 @@ final class PhotoMode {
     var camera: PhotoCamera?
     /// The game view photo mode started from (the seat, in the cockpit and cab views).
     var start: Camera?
-    var startedAt = 0.0
     var saveRequested = false
     var panelShotRequested = false
     var toastDeadline = 0.0
@@ -54,7 +53,7 @@ final class PhotoMode {
     /// That place at the moment photo mode began: the saved sky belongs to it.
     var observerAtEntry: SIMD3<Double>?
     /// After leaving: where the photo camera was, to undo the sky's turn for the jump back.
-    var returning: (from: SIMD3<Double>, start: SIMD3<Double>, duration: Double)?
+    var returning: (from: SIMD3<Double>, start: SIMD3<Double>)?
     var logRestoredView = false
     /// The drawable's pixel size (set by the Metal view); nil in headless runs.
     var viewSize: () -> (width: Int, height: Int)? = { nil }
@@ -119,7 +118,7 @@ extension GameController {
         guard let ended = photo.session.end() else { return }
         renderer.lighting = ended.saved.lighting
         if let cam = photo.camera, let start = photo.start {
-            photo.returning = (cam.position, photo.observerAtEntry ?? start.position, CACurrentMediaTime() - photo.startedAt)
+            photo.returning = (cam.position, photo.observerAtEntry ?? start.position)
         }
         logPhotoState("exit")
         photo.camera = nil
@@ -187,7 +186,6 @@ extension GameController {
             cam = PhotoCamera(position: scene.camera.position, orientation: scene.camera.orientation,
                               fovDeg: scene.camera.fovYRadians * 180 / .pi)
             photo.start = scene.camera
-            photo.startedAt = CACurrentMediaTime()
             model.fovDeg = cam.fovDeg
             model.rollDeg = cam.roll * 180 / .pi
             model.sunElevationDeg = renderer.lighting.sunElevation * 180 / .pi
@@ -257,8 +255,6 @@ extension GameController {
         let jump = step(from: back.from, to: gameCamera.position)
         let travelled = step(from: back.start, to: gameCamera.position)
         renderer.lighting.skyRotation = simd_normalize(jump.inverse * travelled * renderer.lighting.skyRotation)
-        // Tips wait out the time spent taking pictures
-        front.delayTips(by: back.duration)
         photo.logRestoredView = true
     }
 

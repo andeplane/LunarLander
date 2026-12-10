@@ -113,9 +113,11 @@ final class GameController: NSObject, MTKViewDelegate {
     let game: LanderGame
     let keys = KeyState()
     let hud = HUDModel()
-    let front = FrontEndModel()
+    let front: FrontEndModel
     let photo = PhotoMode()
     let landerScreens = LanderScreensModel()
+    /// --keys and --ui-shot (HeadlessInput.swift).
+    let scripted = ScriptedInput()
     /// Gives keyboard focus back to the Metal view after a menu click.
     var focusGame: () -> Void = {}
     let options: LaunchOptions
@@ -145,18 +147,21 @@ final class GameController: NSObject, MTKViewDelegate {
     private var jolt = 0.0
     private var shakeTime = 0.0
 
-    // Explore: free flight over the surface (web ExploreMode). Tab toggles it.
+    // Explore: free flight over the surface (web ExploreMode), started from the mode menu.
+    // Its pose (position, yaw, pitch) and speed are kept for the whole app run.
     var exploring = false
     var exploreYaw = 0.0
     var explorePitch = -0.15
     /// Base flight speed in m/s; the scroll wheel scales it, Shift multiplies it by 3.
     var exploreSpeed = 50.0
     private var exploreVelocity = SIMD3<Double>(repeating: 0)
-    private var explorePosition = SIMD3<Double>(0, 0, 0)
-    private var explorePlaced = false
+    private(set) var explorePosition = SIMD3<Double>(0, 0, 0)
+    private(set) var explorePlaced = false
+    /// The mode played most recently: decides where the rover is parked (RoverStart).
+    private(set) var lastPlayed: LastPlayed = .nothing
     private var exploreShownSpeed = 0.0, exploreShownAltitude = 0.0
 
-    // Rover (web RoverMode): V toggles driving the Apollo LRV.
+    // Rover (web RoverMode): driving the Apollo LRV, started from the mode menu.
     var driving = false
     private(set) var rover: RoverBody?
     private lazy var roverSupport = RoverSupport(sampler: sampler, renderer: renderer, options: options)
@@ -210,8 +215,12 @@ final class GameController: NSObject, MTKViewDelegate {
 
     init(device: MTLDevice, options: LaunchOptions) throws {
         self.options = options
+        // Headless runs never read or write the player's saved settings, tips-seen counts or mute:
+        // they start from the defaults, in a store that is only memory
+        let store: PreferenceStore = options.offscreen ? InMemoryPreferenceStore() : DefaultsStore()
+        front = FrontEndModel(store: store)
         // Headless and benchmark runs stay silent (they often run unattended)
-        audio = LanderAudioHost(enabled: !options.offscreen && options.benchmarkSeconds == 0 && !options.noAudio)
+        audio = LanderAudioHost(enabled: !options.offscreen && options.benchmarkSeconds == 0 && !options.noAudio, store: store)
         renderer = try Renderer(device: device)
         renderer.terrainSampler = sampler
         renderer.effects.enabled = !options.noEffects
@@ -241,7 +250,8 @@ final class GameController: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     private func gatherInput() -> LanderInput {
-        var pressed = keys.consumePressed()
+        // ↑/↓/Tab and Return on the menus (MenuKeys.swift); the rest are the shortcuts below
+        var pressed = menuKeys(keys.consumePressed())
         if pressed.contains(Key.escape) { handleEscape() }
         switch front.screen {
         case .menu:
@@ -325,6 +335,7 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func setUpFrontEnd() {
         front.muted = audio.muted
+        lastPlayed = exploring ? .explore : (driving ? .rover : .nothing)
         // Scripted and headless runs go straight into play
         let scripted = options.autoplay || options.explore || options.drive || options.orbit || options.mission > 0 || options.offscreen
             || options.campaign != nil
@@ -376,6 +387,8 @@ final class GameController: NSObject, MTKViewDelegate {
             exploring = false
             driving = false
             orbiting = false
+            // The campaign parks its own rover; a later Drive the Rover starts afresh
+            lastPlayed = .nothing
             campaign.start(game: self, newGame: newGame)
             syncMode()
             focusGame()
@@ -421,7 +434,9 @@ final class GameController: NSObject, MTKViewDelegate {
         case .explore:
             driving = false
             exploring = true
-            explorePlaced = false
+            // The pose is kept from the last visit; only the momentum is dropped
+            exploreVelocity = .zero
+            lastPlayed = .explore
             front.intro = true
         case .lander:
             exploring = false
@@ -429,11 +444,17 @@ final class GameController: NSObject, MTKViewDelegate {
             game.startMission(game.missionIndex)
             openMissionPicker(reset: false)
             renderer.effects.reset()
+            lastPlayed = .lander
             front.intro = false
             front.queueTips(for: .lander)
         case .rover:
             exploring = false
+            // Back from somewhere else: the rover is parked afresh where the player last was
+            if !RoverStart.keepsRover(last: lastPlayed, landerOnGround: landerOnGround) { rover = nil; driving = false }
             if !driving { toggleDriving() }
+            // Every drive from the menu starts a new trip (the web builds a new rover each time)
+            rover?.beginTrip()
+            lastPlayed = .rover
             roverCameraSnap = true
             front.intro = true
         }
@@ -452,11 +473,7 @@ final class GameController: NSObject, MTKViewDelegate {
             if closeMissionPickerToMenu() { return }
             if front.intro { front.mainMenu() }
             else if front.showControls { front.showControls = false }
-            else {
-                setMouseCapture(false)
-                front.screen = .paused
-                audio.synth?.silence()
-            }
+            else { pauseGame() }
         }
     }
 
@@ -640,10 +657,11 @@ final class GameController: NSObject, MTKViewDelegate {
         audio.synth?.silence()
         roverCameraSnap = true
         if rover == nil {
-            // Park beside wherever the lander is (or will touch down)
-            let p = game.body.position
-            let h = game.body.heading
-            let side = SIMD3(cos(h), 0, -sin(h)) * 14
+            // Park where the player last was: Explore's spot, beside the landed lander, or else
+            // by the landing site (RoverStart, PlayerPlace.swift)
+            let start = roverStart()
+            let p = start.origin, h = start.yaw
+            let side = start.offset
             let spot = findParking(p.x + side.x, p.z + side.z) ?? SIMD3(p.x + side.x, sampler.height(p.x + side.x, p.z + side.z) + 0.9, p.z + side.z)
             rover = RoverBody(ground: roverGround, spawn: spot, yaw: h)
             roverSupport.placed(at: spot)
@@ -783,32 +801,20 @@ final class GameController: NSObject, MTKViewDelegate {
         return cam
     }
 
-    private func toggleExplore() {
-        exploring.toggle()
-        if exploring {
-            audio.synth?.silence()
-            explorePlaced = false
-        }
-    }
-
     /// Free-flight camera, a port of src/camera/FlightController.ts: click captures the mouse for
     /// FPS look (0.002 rad/px), W/S fly along the heading, A/D strafe, E/Q up/down, Shift ×3,
-    /// scroll scales the 50 m/s base speed (1-1000 m/s), all speed shrinks near the ground
+    /// scroll scales the 50 m/s base speed (1 to 1000 m/s, ExploreSpeed), all speed shrinks near the ground
     /// (FreeFlight.groundSpeedFactor), velocity eases in (rate 5), descent slows further near the
     /// ground and stops 0.5 m above it. The arrow keys turn the head.
     private func exploreCamera(dt: Double) -> Camera {
         if !explorePlaced {
-            // Start just behind and above wherever the lander is
-            let p = game.body.position
-            exploreYaw = game.body.heading
-            explorePitch = -0.15
-            explorePosition = p + SIMD3(sin(exploreYaw) * 12, 6, cos(exploreYaw) * 12)
+            // First entry of the app run: near the ground beside the landing site, looking at it
+            let start = exploreStart()
+            exploreYaw = start.yaw
+            explorePitch = start.pitch
+            explorePosition = start.position
             exploreVelocity = .zero
             explorePlaced = true
-            if driving, let rover {
-                exploreYaw = -rover.bearing
-                explorePosition = rover.position + SIMD3(sin(exploreYaw) * 12, 6, cos(exploreYaw) * 12)
-            }
         }
         // Arrow keys: turn and tilt the head
         let turn = 1.6 * dt, tilt = 1.2 * dt
@@ -1049,6 +1055,7 @@ final class GameController: NSObject, MTKViewDelegate {
             fflush(stdout)
         }
         logOutputIfChanged()
+        writeUIShots(target, time: time)
         if options.quitAfter > 0 && time > options.quitAfter && !(options.settle && !pendingSnapshots.isEmpty) {
             headlessTimer?.invalidate()
             NSApp.terminate(nil)
@@ -1171,9 +1178,10 @@ final class GameController: NSObject, MTKViewDelegate {
         let time = now - startTime
 
         glanceRate = 4 * dt
+        runInputScript(time: time)
         var input = gatherInput()
         applySettings()
-        if let script = options.menuScript, front.screen == .menu {
+        if let script = options.menuScript, !script.isEmpty, front.screen == .menu {
             // --menu MODE@T,...: hover the mode cards on a timeline (headless checks)
             let current = script.last(where: { time >= $0.1 })?.0
             let mode = current.flatMap { PlayMode(rawValue: $0) }
@@ -1181,7 +1189,7 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         let frozen = front.blocksGame
         // Tips wait while the mission picker is up (it does not block the game, but hides it)
-        if !missionPickerActive { front.updateTips(time: time) }
+        if !missionPickerActive { front.updateTips(dt: dt) }
         let terrainReady = renderer.terrain.isReady(at: game.body.position.x, game.body.position.z)
         if options.autoplay && !driving && onFoot == nil {
             var auto = game.phase == .flying ? autopilot.input(for: game) : LanderInput()
@@ -1238,7 +1246,9 @@ final class GameController: NSObject, MTKViewDelegate {
         }
         if exploring {
             scene.camera = exploreCamera(dt: frozen ? 0 : dt)
-            scene.drawLander = true
+            // Like the rover: a lander still in the air is not part of this mode
+            scene.drawLander = landerOnGround
+            if !scene.drawLander { scene.landerPosition = nil }
             scene.drawCockpit = false
             scene.engineThrottle = 0
         }
@@ -1342,7 +1352,7 @@ final class GameController: NSObject, MTKViewDelegate {
             fflush(stdout)
         }
         if now - lastHUD >= 0.1 || game.phase != hud.data.phase || exploring != hud.data.explore || (driving && !exploring) != hud.data.driving
-            || (front.screen != .playing || orbiting || onFoot != nil || front.storyCard) != hud.data.hideGameHUD
+            || (front.hidesGameHUD || orbiting || onFoot != nil || front.storyCard) != hud.data.hideGameHUD
             || campaign.active != hud.data.campaign {
             lastHUD = now
             publishHUD(terrainReady: terrainReady)
@@ -1460,7 +1470,7 @@ final class GameController: NSObject, MTKViewDelegate {
         d.roverCab = roverCab
         d.roverStatus = driving ? roverSupport.status : ""
         d.roverMouseLook = front.settings.cockpitLook
-        d.hideGameHUD = front.screen != .playing || orbiting || onFoot != nil || front.storyCard
+        d.hideGameHUD = front.hidesGameHUD || orbiting || onFoot != nil || front.storyCard
         d.campaign = campaign.active
         d.showFPS = front.settings.showFPS && front.screen != .photo
         hud.data = d

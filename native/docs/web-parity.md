@@ -27,11 +27,11 @@ Status values:
 | Orbital descent | `orbit.html` | Disabled card | In progress (orbit and landing work) |
 | Lunar Treasure Hunt (base, EVA, digging, survey map, oxygen, story, saves) | Yes (`src/hunt/`) | Missing | Later (large; needs its own plan) |
 | Menu shortcuts | Browser Tab/Enter focus only | Return/Space = Play, 1-3 pick a mode, Esc back | Mac extra |
-| Arrow-key navigation of menu, pause and settings buttons | Browser focus (Tab, Enter) | None beyond the shortcuts above | **Fix now** (P3): ↑/↓ or Tab moves a highlight, Return activates, on main menu, mode page and pause |
+| Arrow-key navigation of menu, pause and settings buttons | Browser focus (Tab, Enter) | ↑/↓ or Tab (Shift-Tab back) move a highlight and Return or Space activates it, on the main menu, the mode page (the backdrop shows the highlighted mode) and the pause screen; moving the mouse takes over again. Nothing is highlighted until a key moves it, so the shortcuts above work as before. Settings keeps the mouse and Esc | Done |
 | Esc while playing opens Pause | Yes, in every phase | Yes (closes the controls panel first if open) | Same |
 | Pause freezes simulation, silences audio, frees the mouse | Yes | Yes | Same |
 | Pause buttons | Continue, Settings, Main menu | Continue, Controls, Photo mode, Settings, Main menu | Mac extra |
-| Pause when the window loses focus | Explore only (pointer lock drops, which pauses) | Never; a descending lander keeps flying behind other apps | **Fix now** (P1): pause on focus loss while playing (not in headless or autoplay runs) |
+| Pause when the window loses focus | Explore only (pointer lock drops, which pauses) | The pause screen comes up while the lander is flying, in Explore and in the rover, and held keys are released. Menus, start panels, the briefing and debrief and photo mode stay as they are; autoplay, benchmark and headless runs never pause | Done |
 | Settings tabs | General, Video, Audio | Video, Audio, Controls, General | Same |
 | Setting: Cockpit mouse look (rover seat) | Yes, default on | Yes, default on | Same |
 | Setting: Render scale 50/75/100% | Yes | Yes | Same |
@@ -52,18 +52,18 @@ Status values:
 | Capture is dropped on Esc and on focus loss; Continue re-captures | Yes | Yes | Same |
 | W/S forward/back along the heading (pitch does not tilt it), A/D strafe, E/Q up/down | Yes | Yes | Same |
 | Shift ×3 | Yes | Yes | Same |
-| Scroll changes speed | 1 to 1000 m/s | 1 to 2000 m/s (comment says 1000) | **Fix now** (P3): clamp to 1000 like the web |
+| Scroll changes speed | 1 to 1000 m/s | 1 to 1000 m/s | Done |
 | Velocity easing (rate 5/s), diagonal normalised | Yes | Yes | Same |
 | Descent slows near the ground, floor 0.5 m above terrain | Yes | Yes | Same |
 | Arrow keys turn and tilt the head | No | Yes | Mac extra |
 | Field of view 70° | Yes | Yes | Same |
-| Position is remembered when you leave and come back | Yes (session) | No: every entry jumps back beside the lander | **Fix now** (P1): keep the Explore pose for the app run |
-| Where the first entry starts | At the menu camera, near the ground | 12 m behind the lander, which before any landing hangs frozen 300 to 400 m up at its mission spawn | **Fix now** (P1): start near the ground at the landing site (about 6 m up, looking at the pad area); draw the lander only if it has landed |
+| Position is remembered when you leave and come back | Yes (session) | Yes (app run): position, yaw, pitch and speed | Done |
+| Where the first entry starts | At the menu camera, near the ground | 6 m above the ground, 32 m from the landing pad of the current mission, looking at it (at the lander instead, once it stands on the ground). The lander is drawn only when it is on the ground | Done |
 | HUD | None ("Press Esc to pause" pill for 2.5 s on capture, ☰ Menu button when not captured) | ALT/SPD box, "? controls  Esc menu" hint | Mac extra |
-| ALT/SPD box hidden behind the intro panel | n/a | Stays visible behind the panel | **Fix now** (P2): hide mode HUD while the intro is up (rover too) |
+| ALT/SPD box hidden behind the intro panel | n/a | Hidden while a start panel is up (the rover HUD too) | Done |
 | Space shoots a bouncing red ball | Yes | No | Later (needs ball physics; low value) |
 | First-run tips | No | Yes | Mac extra |
-| Dead code: drag-look branch that a click-capture always pre-empts; `toggleExplore()` and the Tab key are never used; comments still say Tab switches modes | n/a | Present | **Fix now** (P3): remove, fix comments |
+| Dead code: drag-look branch that a click-capture always pre-empts; `toggleExplore()` and the Tab key are never used; comments still say Tab switches modes | n/a | Removed; the comments are fixed. Tab is now a menu key (it moves the highlight) | Done |
 
 ## 3. Fly the Lander
 
@@ -140,18 +140,18 @@ Status values:
 | C chase/driver view, R recover | Yes | Yes | Same |
 | Chase drag orbit (0.008 / 0.005 rad/px), auto-follow above 0.35 m/s until dragged | Yes | Yes | Same |
 | Driver-seat look follows the cursor up to ±15° | Yes | Yes | Same |
-| Scroll does nothing | Yes | Silently changes the lander's chase distance | **Fix now** (P2): ignore scroll in the rover |
+| Scroll does nothing | Yes | Yes | Done |
 | Vehicle model (speeds, steering, suspension, roll-over) | Reference | Port with tests | Same |
 | Boulders are solid | Yes, within 18 m | Yes, within 18 m: convex shapes fitted to the drawn rock meshes, read from the same instance buffers the renderer draws | Done |
 | Parking and recover avoid boulders | Yes | Yes; recover falls back to the last parking spot | Done |
 | Chase boom shortens at boulders as well as hills | Yes | Yes | Done |
 | Dash panel in the cab: velocity needle, heading, distance | Live | Live, repainted when a shown value changes | Done |
-| Where the rover starts | Under the camera, wherever you last were | Beside the lander's position, which before a landing is under a mission spawn 500 m or more from the pad | **Fix now** (P1): start where the player last was (Explore position, or beside the landed lander), otherwise near the landing site |
-| Trip distance resets each time you start driving | Yes | Never resets | **Fix now** (P2): reset on entry from the menu |
+| Where the rover starts | Under the camera, wherever you last were | Where the player last was: under the Explore camera after Explore, 14 m beside the lander once it stands on the ground, otherwise 14 m from the landing pad. Coming straight back to the rover, it is where it was left | Done |
+| Trip distance resets each time you start driving | Yes | Yes: every drive from the menu starts at rest with a trip of zero | Done |
 | HUD: speed, trip, heading | Bottom left | Top left, plus wheels-down warning | Same |
 | HUD buttons: Menu, Driver/Chase view, Recover | Yes | Keys only | Differs, kept (keys are in the `?` panel) |
 | Persistent key strip | "W S Drive, A D Steer, Space Brake" plus the mouse hint | "? controls  Esc menu" plus first-run tips | Differs, kept |
-| Controls panel lists the arrow keys | n/a | No | **Fix now** (P2) |
+| Controls panel lists the arrow keys | n/a | Yes, in the `?` panel and on the start panel | Done |
 | Intro panel | No | Yes | Mac extra |
 | Wheel tracks and thrown dust | Yes | No | In progress (dust and tracks work) |
 | Rover sound | None | None | Same |
@@ -165,12 +165,12 @@ Status values:
 | Fullscreen | Browser | Green button, ⌃⌘F, `--fullscreen` | Same |
 | Frame cap | 60 fps, pixel ratio ≤ 1.25 | 120 fps, full Retina | Mac extra |
 | Tips | None are first-run only | Three per mode on first run | Mac extra |
-| Tips are marked seen as soon as they are queued, so leaving mid-sequence loses the rest; paused time counts against a tip | n/a | Present | **Fix now** (P3): mark seen when shown, pause the tip clock while paused |
+| Tips are marked seen as soon as they are queued, so leaving mid-sequence loses the rest; paused time counts against a tip | n/a | A tip is marked seen when it is put up, so the rest come next time; the tip clock runs only while the game does (not on the pause screen, in photo mode or behind a start panel) | Done |
 | Photo mode | No | P or the pause screen: frozen game, free camera, sun, field of view and roll sliders, Save photo to `~/Pictures/Quiet Moon` | Mac extra |
 | Touch controls | Yes | n/a | Not planned |
 | Debug overlay, shader panel, wireframe keys, console helpers (`?debug=true`) | Yes | Frame rate counter, command-line flags | Not planned |
-| `native/README.md` describes the app as it is | n/a | Stale: says audio, scores, menus and other modes are missing | **Fix now** (P1) |
-| `App.swift` header lists every flag; comments about V and Tab are right | n/a | Stale | **Fix now** (P3) |
+| `native/README.md` describes the app as it is | n/a | Rewritten: modes, menus, settings, sound, controls, flags and what is still missing | Done |
+| `App.swift` header lists every flag; comments about V and Tab are right | n/a | Lists every flag `LaunchOptions` reads, with the headless ones (`--keys`, `--ui-shot`) | Done |
 
 ## Not carried over on purpose
 

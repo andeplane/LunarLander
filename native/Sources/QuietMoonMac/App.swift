@@ -1,15 +1,31 @@
 // macOS host: a SwiftUI window with the Metal view and a SwiftUI HUD.
 //
-// Command-line options (handy for unattended runs):
-//   --autoplay          fly mission with the built-in autopilot
+// Command-line options (handy for unattended runs). Without any, the app opens on the main
+// menu. A run with --autoplay, --explore, --drive, --mission, --benchmark, --poses or
+// --offscreen starts straight in play, skipping the menu and the mode start panels, unless
+// --menu is given.
+//   --autoplay          fly the mission with the built-in autopilot (with --drive: the rover slaloms)
 //   --mission N         start at mission N (0-based)
-//   --benchmark S       run S seconds after a 3 s warm-up, print fps, quit
+//   --explore           start in Explore (free flight), beside the landing site
+//   --drive             start driving the rover, parked beside the landing site
+//   --camera MODE[@T]   with --autoplay: switch to the cockpit, belly or orbit view at run time T
+//                       (seconds); with --drive: cab[@T] switches to the driver's seat
+//   --menu [M@T,...]    stay on the menu, on its mode page (also offscreen), hovering mode M
+//                       (explore, lander, rover, none) from run time T, to check the menu backdrop
 //   --fullscreen        start in full screen
-//   --offscreen [WxH]   render headless into an offscreen texture (works with the
-//                       screen locked, and never opens a window); default 2880x1800
-//   --snapshot T1,T2    with --offscreen: write PNGs at these run times (seconds)
-//   --snapshot-dir DIR  where snapshots go (default /tmp)
-//   --camera MODE[@T]   switch to cockpit, belly or orbit view at run time T (seconds)
+//   --benchmark S       run S seconds after a 3 s warm-up, print fps, quit
+//   --sun-elevation D   sun height in degrees, instead of the Sun height setting
+//   --no-rocks          no boulders
+//   --no-pebbles        no pebbles
+//   --no-audio          no sound (headless and benchmark runs are silent anyway)
+//
+// Headless runs. They never open a window, play no sound, and neither read nor write the
+// player's saved settings, tips-seen counts, mute or scores: every run starts from the defaults:
+//   --offscreen [WxH]   render into an offscreen texture (works with the screen locked);
+//                       default 2880x1800
+//   --snapshot T1,T2    with --offscreen: write qm_TTT.png (the 3D scene only, no HUD or menus)
+//                       at these run times (seconds)
+//   --snapshot-dir DIR  where snapshots and UI shots go (default /tmp)
 //   --quit-after S      with --offscreen: quit after S seconds
 //   --trail [CHECKPOINT] the campaign from phase 2, the trail by buggy (same as --campaign
 //                       --campaign-phase 2 --campaign-at CHECKPOINT: start, stripped, depotTwo,
@@ -31,11 +47,6 @@
 //                       hold (hover hold on after launch), turned (facing away from the pad, hover
 //                       hold on), slope (hovering 9 m over steep ground). Without --autoplay the
 //                       stage launches by itself and --camera applies
-//   --explore           start in Explore (free flight); Tab switches between it and the lander
-//   --menu [M@T,...]    stay on the mode menu (also offscreen), hovering mode M (explore, lander,
-//                       rover, none) from run time T, to check the menu backdrop
-//   --drive             start driving the rover (V toggles it); with --autoplay it slaloms on its own,
-//                       and --camera cab[@T] switches to the driver's seat
 //   --no-surface-map    turn the surface map off (terrain as it was without it: mesh normals, even grey)
 //   --surface-tune K=V,...  override surface map settings for a run: tone, ejecta, slope, cut (shader
 //                       strengths) and young, full, large, bowl, halo, rayYouth, rayShare, rayLength,
@@ -80,6 +91,14 @@
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
 //                       x,z,heightAboveGround,yawDeg,pitchDeg[,fovDeg]; pose i is held from
 //                       snapshot i-1 until snapshot i (lander and cockpit hidden)
+//   --ui-shot T1,T2     with --offscreen: write ui_TTT.png at these run times: the HUD, panels
+//                       and menus drawn over the scene, as the window would show them
+//   --keys SCRIPT       input on a timeline, to drive the menus and panels: SCRIPT is
+//                       T:key,T:key~S,T:blur,T:scroll=N,... where key is return, space, esc, tab,
+//                       shift, up, down, left, right, slash (the ? key), 1-3 or a letter the game
+//                       uses; key~S holds it for S seconds; blur is the window losing focus;
+//                       scroll=N turns the wheel by N points. Prints a UI line whenever the screen,
+//                       highlight, panels or tip change, and FOCUS and SCROLL lines
 //   --photo SCRIPT      photo mode on a timeline (headless checks). SCRIPT is
 //                       T,dx,dy,dz,yawDeg,pitchDeg,sunDeg[,key=value...]: enter photo mode at run
 //                       time T, move the camera from the view it started at (x right, y up, z back,
@@ -171,6 +190,9 @@ struct LaunchOptions {
     /// --campaign-phase N and --campaign-at CHECKPOINT: start there instead.
     var campaignPhase: Int?
     var campaignCheckpoint: String?
+    /// --keys SCRIPT and --ui-shot T1,T2 (HeadlessInput.swift).
+    var keysScript: String?
+    var uiShotTimes: [Double] = []
 
     static func parse(_ args: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -280,6 +302,8 @@ struct LaunchOptions {
                 o.poses = (args[safe: i] ?? "").split(separator: ";").compactMap { CameraPose(String($0)) }
             case "--photo": i += 1; o.photoScript = args[safe: i]
             case "--photo-dir": i += 1; o.photoDir = args[safe: i]
+            case "--keys": i += 1; o.keysScript = args[safe: i]
+            case "--ui-shot": i += 1; o.uiShotTimes = (args[safe: i] ?? "").split(separator: ",").compactMap { Double($0) }
             case "--quit-after": i += 1; o.quitAfter = Double(args[safe: i] ?? "") ?? 0
             case "--campaign": o.campaign = "new"
             case "--campaign-phase": i += 1; o.campaignPhase = Int(args[safe: i] ?? "")
@@ -426,10 +450,12 @@ final class GameMTKView: MTKView {
         super.viewDidMoveToWindow()
         window?.makeFirstResponder(self)
         window?.acceptsMouseMovedEvents = true
-        // Give the mouse back when the window stops being key (Cmd-Tab, another window)
+        // Give the mouse back when the window stops being key (Cmd-Tab, another window), and
+        // pause whatever was running
         if let window {
             NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
                 self?.setCapture(false)
+                self?.controller?.windowLostFocus()
             }
         }
     }
@@ -518,11 +544,8 @@ final class GameMTKView: MTKView {
             controller.orbit?.drag(dx: Double(p.x - last.x), dy: -Double(p.y - last.y))
             return
         }
-        if controller.exploring {
-            controller.exploreYaw -= Double(p.x - last.x) * 0.004
-            controller.explorePitch = min(max(controller.explorePitch + Double(p.y - last.y) * 0.004, -1.55), 1.55)
-            return
-        }
+        // Explore never gets here: its click captures the mouse, and a captured drag is mouse look
+        if controller.exploring { return }
         if controller.driving && !controller.roverCab {
             controller.roverAzimuth -= Double(p.x - last.x) * 0.008
             controller.roverElevation = min(max(controller.roverElevation - Double(p.y - last.y) * 0.005, 0.03), 0.98)
@@ -546,11 +569,8 @@ final class GameMTKView: MTKView {
             controller.orbit?.scroll(pixels: event.hasPreciseScrollingDeltas ? -delta : -delta * 16)
             return
         }
-        if controller.exploring {
-            controller.exploreSpeed = min(max(controller.exploreSpeed * (1 + Double(event.scrollingDeltaY) * 0.02), 1), 2000)
-            return
-        }
-        controller.orbitDistance = min(max(controller.orbitDistance * (1 - Double(event.scrollingDeltaY) * 0.01), 6), 200)
+        // Explore speed or the lander's chase distance; nothing in the rover (PlayHooks.swift)
+        controller.scroll(deltaY: Double(event.scrollingDeltaY))
     }
 }
 

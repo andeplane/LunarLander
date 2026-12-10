@@ -1,37 +1,115 @@
 # Quiet Moon — native (Swift + Metal)
 
-The native Apple-silicon port of the web game, starting with macOS and heading
-for Apple Vision Pro. The plan, architecture and milestones are in the
-[port plan](https://claude.ai/artifact/EgPQ4cVVm8dJQB6AVfZs1c).
+The native Apple-silicon port of the web game: a Mac app, with a first Apple
+Vision Pro host beside it. The plan, architecture and milestones are in the
+[port plan](https://claude.ai/artifact/EgPQ4cVVm8dJQB6AVfZs1c). The web game in
+`src/` stays the reference; [`docs/web-parity.md`](docs/web-parity.md) lists,
+feature by feature and key by key, where the Mac app matches it, differs on
+purpose or still lacks something.
+
+## What the Mac app has
+
+- **Main menu** over a slow flight across the Moon from night into day: Play,
+  Settings, Quit, then a mode page whose cards show their mode in the
+  background when hovered or highlighted.
+- **Explore**: free flight over the endless surface. It starts near the ground
+  beside the landing site and remembers where you were for the rest of the run.
+- **Fly the Lander**: a mission picker, missions with a pad search, the web
+  game's flight model, grading, score and stars, a cockpit, belly and chase
+  camera, a briefing and a debrief with buttons, and the web game's instruments
+  (below). The best score and stars of every mission are saved, and landing a
+  mission unlocks the next.
+- **Drive the Rover**: the Apollo LRV with the web game's vehicle model, solid
+  boulders, a chase camera and a driver's seat with a live instrument panel, and
+  a driving HUD (below). It is parked where you last were: under the Explore
+  camera, beside the landed lander, or else by the landing site.
+- **Pause** (Esc, or the window losing focus): Continue, Controls, Photo mode,
+  Settings, Main menu. The simulation, the sound and the tips stop.
+- **Photo mode** in every mode (below).
+- **Settings**, saved between launches: boulders, pebbles, render scale, sun
+  height, frame rate counter, mute, mouse sensitivity, inverted look, cockpit
+  mouse look, tips.
+- **Sound**: the lander's engine, thrusters, touchdown and crash, synthesised
+  as in the web game. There is no music, and the rover is silent.
+- **Controls panel** (`?`) in every mode, and three first-run tips per mode.
+- The world: streamed cratered terrain matching the web seed out to the
+  horizon, regolith detail maps, boulders and pebbles, cascaded sun shadows,
+  the sky with the Milky Way, Sun and Earth, bloom and ACES tone mapping, the
+  Apollo LM and LRV models.
+
+Not in the Mac app: Orbital descent (the card is there, disabled) and Lunar
+Treasure Hunt. The parity list has the smaller gaps.
 
 ## Layout
 
 | Target | What it is |
 | --- | --- |
-| `QuietMoonCore` | Platform-free game logic ported line by line from `src/`: Alea PRNG and simplex noise (bit-identical to the npm packages), terrain relief, craters, chunk meshes, height sampler, LOD selection, the lander flight model (attitude controller, engine, rigid body), missions, pad search and scoring. |
+| `QuietMoonCore` | Platform-free game logic ported line by line from `src/`: Alea PRNG and simplex noise (bit-identical to the npm packages), terrain relief, craters, chunk meshes, far terrain, height sampler, LOD selection, rock and pebble placement, the lander flight model (attitude controller, engine, rigid body), missions, pad search, scoring and saved best scores, the autopilot, the rover body, the lander sound synthesiser, the orbital descent (`Orbit/`) and The Long Quiet campaign. Also the small rules of the Mac front end that are worth testing: photo camera, menu highlight, tips, where Explore and the rover start, focus-loss pause, scroll routing. |
 | `QuietMoonRender` | Metal renderer: chunk streaming on background threads, camera-relative rendering with planetary curvature, regolith (Lommel-Seeliger) lighting, the surface map clipmap (below), sky with Milky Way, sun and Earth, 4× MSAA HDR and ACES tone mapping. On HDR displays (XDR) the Mac app presents in EDR: the tone curve keeps the SDR look up to its knee and lets highlights run up to the display's headroom. A render scale below 100% is brought back to full size with MetalFX spatial upscaling. The scene pass renders into any target so the visionOS host can reuse it per eye. Stones are grounded by contact shading (`ContactShading.swift`): a contact shadow map with millimetre texels near the camera, sized by the eye's height above the ground, and dust banked against the feet of rocks and pebbles (`--no-contact` renders without it). |
-| `QuietMoonMac` | macOS app: SwiftUI window, Metal view, keyboard input, HUD and mission screens. |
+| `QuietMoonAssets` | Baked textures, meshes and maps shared by every host (`scripts/bake-*.ts` make them from the web code). |
+| `QuietMoonMac` | macOS app: SwiftUI window, Metal view, keyboard and mouse input, menus, settings, HUD and mission screens, photo mode, audio output. |
 | `QuietMoonVision` | visionOS engine: a Compositor Services immersive space that renders the Moon per eye with head tracking and drives all three modes (Fly the Lander, Explore, Drive the Rover) from a game controller, plus offscreen Moon previews for the menu. |
 | `Vision/` | The Vision Pro app (XcodeGen project): main menu window, settings, controls, pause and intro panels. |
-| `QuietMoonCoreTests` | Golden tests against values generated from the TypeScript engine, plus physics sanity tests. |
+| `QuietMoonCoreTests` | Golden tests against values generated from the TypeScript engine, physics and rover tests, and tests of the front-end rules above. |
 
 ## Build and run (macOS 14+, Xcode 16+)
 
 ```bash
 cd native
-swift run -c release QuietMoonMac            # play
-swift run -c release QuietMoonMac --autoplay  # watch the autopilot fly mission 1
+swift run -c release QuietMoonMac            # play: opens on the main menu
+swift run -c release QuietMoonMac --explore  # straight into Explore
+swift run -c release QuietMoonMac --drive    # straight into the rover
+swift run -c release QuietMoonMac --autoplay # watch the autopilot fly mission 1
 swift run -c release QuietMoonMac --benchmark 20   # prints average fps and quits
 swift run -c release QuietMoonMac --offscreen 2880x1800 --hdr 4 --snapshot 12 --quit-after 13   # headless HDR still (.png, _range.png, .heic)
-swift test                                    # golden + physics tests
+swift test                                    # golden, physics and front-end tests
 ```
 
 Or open `native/Package.swift` in Xcode and run the `QuietMoonMac` scheme.
 
-Controls: W/S/A/D tilt (release to auto-level), Q/E or ←/→ yaw, ↑/↓ throttle
-(tap = 5 %, hold to slew), Space full thrust, X cut, H hover hold, C camera
-(cockpit, belly, chase; drag and scroll in chase), R restart, Return to launch
-or continue.
+## Controls
+
+Press `?` while playing for the keys of the mode you are in, and `P` for photo mode.
+
+**Menus and pause.** Mouse, or ↑/↓ (or Tab) to move the highlight and Return to
+choose. Return or Space on the main menu is Play, 1-3 pick a mode on the mode
+page, Esc goes back. Esc while playing pauses.
+
+**Explore.** Click to capture the mouse and look around; the arrow keys turn
+and tilt the head too. W/S fly forward and back along the heading, A/D strafe,
+E/Q climb and descend, Shift is a ×3 boost, scroll changes the speed (1 to
+1000 m/s). Esc releases the mouse and pauses.
+
+**Fly the Lander.** On the mission picker, click a card or move with the arrow
+keys and press Return (Esc goes back to the menu). On the briefing, ←/→ change
+the mission and LAUNCH, Return or Space start the descent. In flight: W/S/A/D
+tilt (release to auto-level), Q/E or ←/→ yaw, ↑/↓ throttle (tap = 5 %, hold to
+slew), Space full thrust, X cut, H hover hold, V (held) glance down at the
+instruments, C camera (cockpit, belly, chase; drag and scroll in chase; only
+while flying, and every mission starts in the cockpit), R restart, M mute. The
+debrief offers Retry (R), Next Mission (Return, after a landing) and Missions.
+
+**Drive the Rover.** W/S or ↑/↓ drive and reverse, A/D or ←/→ steer, Space
+brake, C driver's seat or chase camera, drag to swing the chase camera round,
+move the mouse to look around from the seat, R puts the rover back on its
+wheels.
+
+## Lander instruments
+
+The corner readouts give altitude, vertical and horizontal speed, tilt, pad
+distance and bearing, fuel with the seconds of burn left at the current
+throttle (amber at 25 %, red at 10 %), and the throttle bar with its hover
+tick. On the left are a drift scope (the dot is your drift relative to the
+nose, 3 m/s full scale, with a ring at the 1.5 m/s landing limit) and an
+attitude ball with the pitch and roll angles under it. The ball's horizon moves
+like the real one in the window, which is the opposite of the web game's.
+
+A ◇ with the distance sits over the landing pad when it is on screen, and an
+arrow at the edge points to it when it is not. An amber ring on the ground
+marks where you will touch down while you sink faster than 0.5 m/s. Below 15 m
+a VSPD / DRIFT / TILT strip lights each pip that is inside the limits for a
+good landing, and SLOPE blinks over ground steeper than 12°. "ASSIST ×0.8"
+shows once hover hold has been used in a mission.
 
 ## Photo mode
 
@@ -59,8 +137,8 @@ and camera roll (snaps to level), plus **Save photo**, **Hide panel** and **Done
 changes last only while photo mode is up. The camera stays at least 0.2 m above the
 ground and the terrain keeps streaming around it. Leaving the lander cockpit shows the
 ship from outside, and leaving the rover's driver's seat puts the crew back on the
-rover, so you can photograph your own vehicle. The landing-pad ring and beacon are
-hidden in photo mode.
+rover, so you can photograph your own vehicle. The landing-pad ring, its beacon and the
+impact ring are hidden in photo mode.
 
 **Save photo** renders the view without any UI at the window's full drawable resolution
 and writes `~/Pictures/Quiet Moon/Quiet Moon YYYY-MM-DD at HH.MM.SS.png`.
@@ -217,6 +295,42 @@ The look is set by the tunables at the top of
 response, plume and RCS gains, engine glow, dust, foil crinkle) and
 `Renderer.orbitExposure`.
 
+## Command-line flags and headless checks
+
+The header of [`Sources/QuietMoonMac/App.swift`](Sources/QuietMoonMac/App.swift)
+lists every flag. `--offscreen` renders without a window (it works with the
+screen locked), is silent, and neither reads nor writes your saved settings,
+tips-seen counts, mute or scores: every headless run starts from the defaults.
+
+```bash
+# The 3D scene only: qm_006.png
+swift run -c release QuietMoonMac --offscreen 1920x1200 --no-audio --explore \
+  --snapshot 6 --snapshot-dir .build/shots --quit-after 7
+
+# The menus, panels and HUD drawn over the scene, driven by key presses: ui_006.png
+swift run -c release QuietMoonMac --offscreen 1920x1200 --no-audio --menu \
+  --keys "2:down,3:down" --ui-shot 6 --snapshot-dir .build/shots --quit-after 7
+```
+
+`--snapshot` writes the Metal scene; `--ui-shot` adds the SwiftUI layers (HUD,
+lander screens, controls panel, tips, menus, pause, photo panel) as the window
+would show them, and `--hud-snapshot` draws the HUD, lander screens and menus
+into the `--snapshot` PNGs themselves.
+`--keys` is `T:key,...` on the run clock: `2:return`, `5:w~3` (hold W for 3 s),
+`8:blur` (the window losing focus), `9:scroll=-40`. A `--keys` run prints a `UI`
+line whenever the screen, highlight, panels or tip change.
+
+Lander helpers for such shots: `--missions` (open the mission picker),
+`--controls` (open the `?` panel), `--demo-scores 0:1240:3,1:980:2` (best
+scores for this run only), `--stage drop|final|hold|turned|slope` (put the
+lander in a state worth a picture) and `--snapshot-agl 12,4` (a snapshot when
+the lander first sinks below each height):
+
+```bash
+swift run -c release QuietMoonMac --offscreen 1920x1200 --no-audio --hud-snapshot \
+  --stage slope --snapshot 11 --snapshot-dir .build/shots --quit-after 13
+```
+
 ## Keeping the two engines in step
 
 The TypeScript in `src/` stays the reference. After changing terrain, crater,
@@ -268,12 +382,9 @@ generate, at low priority; headless screenshot runs can pass `--settle` so each
 snapshot waits until the terrain and the map have finished loading. The look is set by `SurfaceVariety` (what is
 baked) and the strengths on `SurfaceClipmap` (how the shader applies it).
 
-## Milestone 1 scope
+## Not yet
 
-Done: streamed cratered terrain matching the web seed, core moon lighting with
-curvature, sky, the Fly the Lander mode (missions, pad search, flight model,
-grading, scoring, cockpit/belly/chase cameras, HUD).
-
-Not yet (milestone 2): regolith detail textures and pebbles, rocks and
-boulders, cascaded sun shadows, bloom, edge stitching between LODs, far
-terrain, the Apollo LM model, audio, high scores, menus and the other modes.
+Orbital descent, Lunar Treasure Hunt, the ground-texture and rock-bump quality
+settings, wheel tracks and dust, the lander hitting boulders, and Explore's
+bouncing ball. [`docs/web-parity.md`](docs/web-parity.md) is the full list with
+the status of each.
