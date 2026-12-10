@@ -66,22 +66,23 @@ final class TrailMode {
 
     /// The rover's controls this frame: the player's (or the autopilot's), within the phase's limit.
     func controls(rover: RoverBody, throttle: Double, steer: Double, brake: Bool, dt: Double)
-        -> (throttle: Double, steer: Double, brake: Bool, recover: Bool) {
+        -> (throttle: Double, steer: Double, brake: Bool, recover: Bool, recoverAt: SIMD2<Double>?) {
         var t = throttle, s = steer, b = brake, recover = false
+        var recoverAt: SIMD2<Double>?
         if let pilot {
             let f = rover.forward
             let c = pilot.controls(phase: phase, rover: state(rover), forward: SIMD2(f.x, f.z), dt: dt)
-            (t, s, b, recover) = (c.throttle, c.steer, c.brake, c.recover)
+            (t, s, b, recover, recoverAt) = (c.throttle, c.steer, c.brake, c.recover, c.recoverAt)
             if c.dismiss { dismissRequested = true }
             input.interact = input.interact || c.interact
             input.bearing = input.bearing || c.bearing
             input.rest = input.rest || c.rest
         }
         let limit = phase.speedLimit
-        if limit == 0 { return (0, s, true, recover) }
+        if limit == 0 { return (0, s, true, recover, recoverAt) }
         if t > 0 { t = min(t, limit) }
         // A single press of space still brakes; the phase never holds the buggy otherwise
-        return (t, s, b, recover)
+        return (t, s, b, recover, recoverAt)
     }
 
     private func state(_ rover: RoverBody) -> TrailRover {

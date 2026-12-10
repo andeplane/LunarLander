@@ -16,6 +16,9 @@ public struct TrailControls: Sendable, Equatable {
     public var rest = false
     /// Put the buggy back on its wheels (stuck or rolled).
     public var recover = false
+    /// Where to put it down, when not where it is: a little further on toward the goal, past
+    /// whatever held it (the autopilot only; a player's R recovers in place).
+    public var recoverAt: SIMD2<Double>?
     /// Close the clue card on screen.
     public var dismiss = false
     public init() {}
@@ -149,10 +152,14 @@ public final class TrailAutopilot {
             stuckTime = 0
             lastGoalDistance = .infinity
             stuckEpisodes += 1
-            if stuckEpisodes >= 3 && abs(rover.speed) < 0.2 {
+            if stuckEpisodes >= 3 {
+                // Backing off has not got it out (it rocks in a hollow, or sits on a rock): lift
+                // it out a little way on toward the goal
                 stuckEpisodes = 0
+                anchorDistance = .infinity
                 recoveries += 1
                 c.recover = true
+                if d > 12 { c.recoverAt = p + simd_normalize(goal.point - p) * min(25, d - 6) }
                 debug = "recover"
                 return c
             }

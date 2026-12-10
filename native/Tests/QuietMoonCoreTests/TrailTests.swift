@@ -201,7 +201,8 @@ final class TrailTests: XCTestCase {
             if c.recover {
                 recoveries += 1
                 let p = rover.position
-                rover.reset(spawn: RoverParking.spot(nearX: p.x, z: p.z) { sampler.height($0, $1) }, yaw: -rover.bearing)
+                let at = c.recoverAt ?? SIMD2(p.x, p.z)
+                rover.reset(spawn: RoverParking.spot(nearX: at.x, z: at.y) { sampler.height($0, $1) }, yaw: -rover.bearing)
                 _ = phase.recovered()
             }
             let limit = phase.speedLimit

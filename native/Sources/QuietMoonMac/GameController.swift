@@ -699,7 +699,16 @@ final class GameController: NSObject, MTKViewDelegate {
         if let trail {
             let c = trail.controls(rover: rover, throttle: throttle, steer: steer, brake: brake, dt: dt)
             (throttle, steer, brake) = (c.throttle, c.steer, c.brake)
-            if c.recover { recoverRover(); trail.recovered() }
+            if c.recover {
+                if let at = c.recoverAt {
+                    // The autopilot lifts it a little way on, past what held it
+                    let spot = RoverParking.spot(nearX: at.x, z: at.y) { [sampler] in sampler.height($0, $1) }
+                    placeRover(at: spot, yaw: -rover.bearing)
+                } else {
+                    recoverRover()
+                }
+                trail.recovered()
+            }
         }
         rover.throttle = throttle
         rover.steer = steer
