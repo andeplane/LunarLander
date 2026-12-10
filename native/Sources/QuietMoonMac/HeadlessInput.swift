@@ -26,6 +26,11 @@ extension Key {
         case "1": return one
         case "2": return two
         case "3": return three
+        case "4": return four
+        case "5": return five
+        case "f": return f
+        case "t": return t
+        case "z": return z
         case "a": return a
         case "c": return c
         case "d": return d
@@ -132,6 +137,10 @@ extension GameController {
                 HUDView(model: hud)
                 LanderScreensView(hud: hud, model: landerScreens)
                 HelpOverlay(model: front)
+                TrailHUDView(model: trailHUD)
+                OrbitHUDView(model: orbitHUD, front: front)
+                LowRoadHUDView(model: lowRoadHUD)
+                CampaignHUDView(model: campaign.hud)
                 FrontEndView(model: front)
                 PhotoOverlay(controller: self)
             }

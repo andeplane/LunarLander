@@ -97,7 +97,7 @@
 //                       and menus drawn over the scene, as the window would show them
 //   --keys SCRIPT       input on a timeline, to drive the menus and panels: SCRIPT is
 //                       T:key,T:key~S,T:blur,T:scroll=N,... where key is return, space, esc, tab,
-//                       shift, up, down, left, right, slash (the ? key), 1-3 or a letter the game
+//                       shift, up, down, left, right, slash (the ? key), 1-5 or a letter the game
 //                       uses; key~S holds it for S seconds; blur is the window losing focus;
 //                       scroll=N turns the wheel by N points. Prints a UI line whenever the screen,
 //                       highlight, panels or tip change, and FOCUS and SCROLL lines

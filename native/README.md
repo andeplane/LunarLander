@@ -11,7 +11,11 @@ purpose or still lacks something.
 
 - **Main menu** over a slow flight across the Moon from night into day: Play,
   Settings, Quit, then a mode page whose cards show their mode in the
-  background when hovered or highlighted.
+  background when hovered or highlighted. The mouse, the arrow keys with
+  Return, or the number keys choose.
+- **The Long Quiet**: a story campaign in four phases (orbital descent and a
+  hand landing, the trail by buggy, the Well, getting home), with checkpoints
+  and a save between launches.
 - **Explore**: free flight over the endless surface. It starts near the ground
   beside the landing site and remembers where you were for the rest of the run.
 - **Fly the Lander**: a mission picker, missions with a pad search, the web
@@ -19,16 +23,21 @@ purpose or still lacks something.
   camera, a briefing and a debrief with buttons, and the web game's instruments
   (below). The best score and stars of every mission are saved, and landing a
   mission unlocks the next.
+- **Orbital descent**: from an 18 km parking orbit down to the surface, the
+  port of the web game's `orbit.html` (below).
 - **Drive the Rover**: the Apollo LRV with the web game's vehicle model, solid
-  boulders, a chase camera and a driver's seat with a live instrument panel, and
-  a driving HUD (below). It is parked where you last were: under the Explore
-  camera, beside the landed lander, or else by the landing site.
+  boulders, tyre tracks and thrown dust, a chase camera and a driver's seat
+  with a live, faintly backlit instrument panel, and a driving HUD (below). It
+  is parked where you last were: under the Explore camera, beside the landed
+  lander, or else by the landing site.
 - **Pause** (Esc, or the window losing focus): Continue, Controls, Photo mode,
-  Settings, Main menu. The simulation, the sound and the tips stop.
-- **Photo mode** in every mode (below).
-- **Settings**, saved between launches: boulders, pebbles, render scale, sun
-  height, frame rate counter, mute, mouse sensitivity, inverted look, cockpit
-  mouse look, tips.
+  Settings, Main menu, and Restart from checkpoint in the campaign. The
+  simulation, the sound and the tips stop.
+- **Photo mode** in every mode but Orbital descent (below).
+- **Settings**, saved between launches: boulders, pebbles, render scale,
+  MetalFX upscaling, HDR and its brightness, eye adaptation, sun height, frame
+  rate counter, mute, mouse sensitivity, inverted look, cockpit mouse look,
+  tips.
 - **Sound**: the lander's engine, thrusters, touchdown and crash, synthesised
   as in the web game. There is no music, and the rover is silent.
 - **Controls panel** (`?`) in every mode, and three first-run tips per mode.
@@ -37,8 +46,7 @@ purpose or still lacks something.
   the sky with the Milky Way, Sun and Earth, bloom and ACES tone mapping, the
   Apollo LM and LRV models.
 
-Not in the Mac app: Orbital descent (the card is there, disabled) and Lunar
-Treasure Hunt. The parity list has the smaller gaps.
+Not in the Mac app: Lunar Treasure Hunt. The parity list has the smaller gaps.
 
 ## Layout
 
@@ -72,8 +80,9 @@ Or open `native/Package.swift` in Xcode and run the `QuietMoonMac` scheme.
 Press `?` while playing for the keys of the mode you are in, and `P` for photo mode.
 
 **Menus and pause.** Mouse, or ↑/↓ (or Tab) to move the highlight and Return to
-choose. Return or Space on the main menu is Play, 1-3 pick a mode on the mode
-page, Esc goes back. Esc while playing pauses.
+choose. Return or Space on the main menu is Play; on the mode page 1 to 5 pick
+Explore, Fly the Lander, Orbital descent, Drive the Rover or The Long Quiet;
+Esc goes back. Esc while playing pauses, and so does the window losing focus.
 
 **Explore.** Click to capture the mouse and look around; the arrow keys turn
 and tilt the head too. W/S fly forward and back along the heading, A/D strafe,
@@ -93,6 +102,8 @@ debrief offers Retry (R), Next Mission (Return, after a landing) and Missions.
 brake, C driver's seat or chase camera, drag to swing the chase camera round,
 move the mouse to look around from the seat, R puts the rover back on its
 wheels.
+
+**Orbital descent.** See its section below.
 
 ## Lander instruments
 
@@ -193,7 +204,7 @@ swift run -c release QuietMoonMac --offscreen 1920x1200 --no-audio --drive-at-ro
   --rover-orbit 250,14 --snapshot 20,25 --snapshot-dir .build/shots --quit-after 26
 # A 0.4-0.7 m stone under the right wheels instead: --drive-at-rock 0.4-0.7@0.915
 # The driver's seat with the panel reading the slalom: --drive --autoplay --camera cab@4
-#   (add --rover-bearing 70 for the dash in shadow, 250 for the dash in the sun)
+#   (add --rover-bearing 250 for the dash in shadow, 70 for the dash in the sun)
 # The panel artwork and the HUD (headless runs draw only the scene) as PNGs:
 #   --drive --rover-panel panel.png --rover-hud hud.png
 ```
@@ -387,7 +398,8 @@ baked) and the strengths on `SurfaceClipmap` (how the shader applies it).
 
 ## Not yet
 
-Orbital descent, Lunar Treasure Hunt, the ground-texture and rock-bump quality
-settings, wheel tracks and dust, the lander hitting boulders, and Explore's
-bouncing ball. [`docs/web-parity.md`](docs/web-parity.md) is the full list with
-the status of each.
+Lunar Treasure Hunt, the ground-texture and rock-bump quality settings, the
+lander hitting boulders, the "×n" label on the pad beacon, keyboard navigation
+inside Settings, and Explore's bouncing ball.
+[`docs/web-parity.md`](docs/web-parity.md) is the full list with the status of
+each.

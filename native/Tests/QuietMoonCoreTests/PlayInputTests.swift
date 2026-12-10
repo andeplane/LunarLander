@@ -39,6 +39,9 @@ final class PlayInputTests: XCTestCase {
         // Menus, pause and intro panels swallow it
         XCTAssertEqual(ScrollTarget.route(photo: false, blocked: true, exploring: true, driving: false), .nothing)
         XCTAssertEqual(ScrollTarget.route(photo: false, blocked: true, exploring: false, driving: false), .nothing)
+        // Orbital descent, the low road and the walk on foot have their own cameras
+        XCTAssertEqual(ScrollTarget.route(photo: false, blocked: false, exploring: false, driving: false, ownView: true), .nothing)
+        XCTAssertEqual(ScrollTarget.route(photo: false, blocked: false, exploring: true, driving: false, ownView: true), .nothing)
         // Photo mode blocks the game but keeps its own speed control, in every mode
         XCTAssertEqual(ScrollTarget.route(photo: true, blocked: true, exploring: false, driving: true), .photoSpeed)
         XCTAssertEqual(ScrollTarget.route(photo: true, blocked: true, exploring: true, driving: false), .photoSpeed)

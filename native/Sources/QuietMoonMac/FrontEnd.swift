@@ -636,7 +636,9 @@ struct HelpOverlay: View {
                         Text("?  controls    P  photo    Esc  menu").font(.system(size: 11)).foregroundColor(.white.opacity(0.45))
                     }
                 }
-                .padding(.bottom, model.mode == .orbit ? 300 : 44)  // the navball sits at the bottom centre in orbit
+                // The navball sits at the bottom centre in orbit; the rover's key strip reaches the
+                // centre in a narrow window
+                .padding(.bottom, model.mode == .orbit ? 300 : (model.mode == .rover ? 72 : 44))
                 .animation(.easeInOut(duration: 0.3), value: model.tip)
             }
         }

@@ -43,12 +43,15 @@ public enum ScrollTarget: Equatable, Sendable {
     case exploreSpeed
     /// The lander chase camera's distance.
     case chaseZoom
-    /// Nothing: a menu is up, or the rover is being driven (web RoverMode has no wheel handler).
+    /// Nothing: a menu is up, the rover is being driven (web RoverMode has no wheel handler),
+    /// or the mode has a view of its own that takes the wheel itself.
     case nothing
 
-    public static func route(photo: Bool, blocked: Bool, exploring: Bool, driving: Bool) -> ScrollTarget {
+    /// `ownView`: orbital descent, the low road or the walk on foot is on screen; their own
+    /// cameras handle the wheel (or ignore it), so nothing here may change.
+    public static func route(photo: Bool, blocked: Bool, exploring: Bool, driving: Bool, ownView: Bool = false) -> ScrollTarget {
         if photo { return .photoSpeed }
-        if blocked { return .nothing }
+        if blocked || ownView { return .nothing }
         if exploring { return .exploreSpeed }
         if driving { return .nothing }
         return .chaseZoom
@@ -57,7 +60,7 @@ public enum ScrollTarget: Equatable, Sendable {
 
 public enum ExploreSpeed {
     /// Base flight speed limits in m/s (web FlightController: 1 to 1000).
-    public static let range = 1.0...1000.0
+    public static let range = FreeFlight.speedRange
     /// Speed change per scroll point.
     public static let perPoint = 0.02
 

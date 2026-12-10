@@ -54,7 +54,8 @@ extension GameController {
     // MARK: Scroll wheel
 
     func scroll(deltaY: Double) {
-        let target = ScrollTarget.route(photo: photoActive, blocked: front.blocksGame, exploring: exploring, driving: driving)
+        let target = ScrollTarget.route(photo: photoActive, blocked: front.blocksGame, exploring: exploring, driving: driving,
+                                        ownView: orbiting || lowRoad != nil || onFoot != nil)
         switch target {
         case .photoSpeed: photoScroll(deltaY)
         case .exploreSpeed: exploreSpeed = ExploreSpeed.scrolled(exploreSpeed, by: deltaY)
