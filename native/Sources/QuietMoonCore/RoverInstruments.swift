@@ -86,3 +86,34 @@ public enum RoverHUDText {
         RoverPanelReading(speed: 0, bearingDegrees: bearingDegrees, trip: 0).headingText + "°"
     }
 }
+
+/// The faint instrument backlight behind the panel's readouts (needle, dial ticks and numerals,
+/// heading and distance digits), so they stay legible when the dash is in shadow.
+///
+/// The panel texture carries the backlight mask in its alpha byte, inverted: an ordinary opaque
+/// map (alpha 255) has no backlight, so the rover's other materials are unaffected.
+public enum RoverPanelBacklight {
+    /// Radiance of a fully backlit white mark, as a fraction of what a white surface facing the
+    /// sun reflects. Low enough to vanish beside sunlit paint and to stay far under the bloom.
+    public static let level = 0.08
+
+    /// The emissive radiance for a sun of this intensity (the renderer's light units).
+    public static func radiance(sunIntensity: Double) -> Float {
+        Float(level * sunIntensity / Double.pi)
+    }
+
+    /// The alpha byte that stores a mask value (0 = unlit ... 255 = fully backlit).
+    public static func alpha(mask: UInt8) -> UInt8 { 255 - mask }
+
+    /// What the shader makes of an alpha byte: the backlit fraction, 0 for an opaque texel.
+    public static func backlit(alpha: UInt8) -> Double { Double(255 - alpha) / 255 }
+
+    /// Writes the mask (one byte per pixel) into the fourth byte of each four-byte colour pixel.
+    /// Returns nil when the two do not describe the same number of pixels.
+    public static func encode(pixels: [UInt8], mask: [UInt8]) -> [UInt8]? {
+        guard pixels.count == mask.count * 4 else { return nil }
+        var out = pixels
+        for i in mask.indices { out[i * 4 + 3] = alpha(mask: mask[i]) }
+        return out
+    }
+}

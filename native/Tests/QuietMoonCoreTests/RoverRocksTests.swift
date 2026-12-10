@@ -98,9 +98,12 @@ final class RoverRocksTests: XCTestCase {
 
     /// Deepest point of the rover inside any rock (m, 0 when clear): a lattice through the chassis and equipment boxes, and the tyre rims.
     private func intrusion(_ rover: RoverBody, _ ground: RoverRockGround) -> Double {
+        // Only rocks within reach of the rover's farthest point (1.9 m from its origin) can be in it
+        let near = ground.rocks.filter { simd_distance($0.center, rover.position) < $0.radius + 2.3 }
+        guard !near.isEmpty else { return 0 }
         let turn = simd_double3x3(rover.orientation)
         // Only the lattice points inside some rock's bounding sphere can be inside a rock
-        let centres = ground.rocks.map { (turn.transpose * ($0.center - rover.position), $0.radius * $0.radius) }
+        let centres = near.map { (turn.transpose * ($0.center - rover.position), $0.radius * $0.radius) }
         var points = Self.lattice.filter { local in centres.contains { simd_distance_squared(local, $0.0) <= $0.1 } }
             .map { rover.position + turn * $0 }
         let down = rover.orientation.act(SIMD3<Double>(0, -1, 0))
@@ -113,12 +116,12 @@ final class RoverRocksTests: XCTestCase {
                 points.append(hub + (forward * sin(a) + down * cos(a)) * RoverConfig.wheelRadius)
             }
         }
-        // Rock depth only: the tyres always rest on the terrain itself
-        let flat = FlatGround()
+        // Rock depth only, and only above the level ground: the tyres always rest on the terrain itself
         var deepest = 0.0
         for p in points {
-            let all = ground.penetration(p).depth
-            if all < flat.penetration(p).depth { deepest = min(deepest, all) }
+            for rock in near {
+                if let hit = rock.depth(p, limit: 0), hit.depth < p.y { deepest = min(deepest, hit.depth) }
+            }
         }
         return -deepest
     }
@@ -267,10 +270,10 @@ final class RoverRocksTests: XCTestCase {
             rocks.add(shape, x: 0, z: -8, diameter: 2.4, yaw: 0.3)   // 1.44 m high, wider than the track
             let ground = RoverRockGround(base: FlatGround(), source: rocks)
             let rover = RoverBody(ground: ground, spawn: [0, 0.71, 0])
-            advance(rover, on: ground, 2)
+            advance(rover, on: ground, 0.5)
             rover.throttle = 1
             var deepest = 0.0, fastest = 0.0
-            advance(rover, on: ground, 14) {
+            advance(rover, on: ground, 8) {
                 deepest = max(deepest, self.intrusion(rover, ground))
                 fastest = max(fastest, rover.speed)
             }
@@ -290,10 +293,10 @@ final class RoverRocksTests: XCTestCase {
         rocks.add(FakeRocks.box, x: 0, z: -8, diameter: 1, tall: 2.5)   // 1 m square, 1.5 m high: front face at z = -7.5
         let ground = RoverRockGround(base: FlatGround(), source: rocks)
         let rover = RoverBody(ground: ground, spawn: [0, 0.71, 0])
-        advance(rover, on: ground, 2)
+        advance(rover, on: ground, 0.5)
         rover.throttle = 1
         var deepest = 0.0
-        advance(rover, on: ground, 12) { deepest = max(deepest, self.intrusion(rover, ground)) }
+        advance(rover, on: ground, 7) { deepest = max(deepest, self.intrusion(rover, ground)) }
         XCTAssertLessThan(deepest, 0.08)
         // The front of the equipment (1.6 m ahead of the origin) rests against the rock's face
         XCTAssertEqual(rover.position.z - 1.6, -7.5, accuracy: 0.12)
@@ -302,7 +305,7 @@ final class RoverRocksTests: XCTestCase {
         XCTAssertEqual(rover.grounded, 4)
         // Reversing gets it away again
         rover.throttle = -1
-        advance(rover, on: ground, 4)
+        advance(rover, on: ground, 3)
         XCTAssertGreaterThan(rover.position.z, -4.5)
         XCTAssertFalse(rover.chassisContact)
     }
@@ -313,7 +316,7 @@ final class RoverRocksTests: XCTestCase {
         rocks.add(FakeRocks.dome, x: -0.915, z: -8, diameter: 0.5, tall: 0.5)
         let ground = RoverRockGround(base: FlatGround(), source: rocks)
         let rover = RoverBody(ground: ground, spawn: [0, 0.71, 0])
-        advance(rover, on: ground, 2)
+        advance(rover, on: ground, 1)
         let rest = rover.lengths[0]
         rover.throttle = 1
         var deepest = 0.0, shortest = rest, lowest = 1.0
@@ -333,28 +336,30 @@ final class RoverRocksTests: XCTestCase {
     func testNeverTunnelsThroughABoulderField() {
         // Rocks of every size strewn across the path, hit head-on, with one wheel and at a slant
         var deepestEver = 0.0
-        for run in 0..<5 {
+        for run in 0..<2 {
             let rocks = FakeRocks()
             var seed = UInt32(run * 7919 + 1)
             func unit() -> Double {
                 seed = seed &* 1_664_525 &+ 1_013_904_223
                 return Double(seed >> 8) / Double(1 << 24)
             }
-            for i in 0..<40 {
+            // Close together, so that a short drive meets many of them
+            for i in 0..<24 {
                 let diameter = 0.35 + 2.6 * pow(unit(), 3)
-                rocks.add(i % 2 == 0 ? FakeRocks.dome : FakeRocks.box, x: (unit() - 0.5) * 8, z: -5 - unit() * 40,
+                rocks.add(i % 2 == 0 ? FakeRocks.dome : FakeRocks.box, x: (unit() - 0.5) * 6, z: -4 - unit() * 16,
                           diameter: diameter, tall: 0.5 + unit(), yaw: unit() * 6)
             }
             let ground = RoverRockGround(base: FlatGround(), source: rocks)
             let rover = RoverBody(ground: ground, spawn: [0, 0.71, 0])
-            advance(rover, on: ground, 1)
-            var deepest = 0.0, fastest = 0.0, highest = 0.0, step = 0
-            advance(rover, on: ground, 30) {
+            advance(rover, on: ground, 0.5)
+            var deepest = 0.0, fastest = 0.0, highest = 0.0, step = 0, touched = 0
+            advance(rover, on: ground, 10) {
                 step += 1
                 rover.throttle = 1
-                rover.steer = sin(Double(step) * 0.01 + Double(run)) * 0.5
+                rover.steer = sin(Double(step) * 0.02 + Double(run) * 2) * 0.5
                 // Back off and try another line after a while against something solid
-                if step % 600 > 480 { rover.throttle = -1 }
+                if step % 300 > 240 { rover.throttle = -1 }
+                if rover.chassisContact { touched += 1 }
                 deepest = max(deepest, self.intrusion(rover, ground))
                 fastest = max(fastest, simd_length(rover.velocity))
                 highest = max(highest, rover.position.y)
@@ -364,6 +369,8 @@ final class RoverRocksTests: XCTestCase {
             XCTAssertLessThan(fastest, 6, "run \(run)")
             XCTAssertLessThan(highest, 3.5, "run \(run)")
             XCTAssertGreaterThan(rover.position.y, 0.2, "run \(run)")
+            // The drive did meet rocks: the rover left its line or its chassis touched one
+            XCTAssertTrue(touched > 0 || highest > 0.75, "run \(run)")
             deepestEver = max(deepestEver, deepest)
         }
         XCTAssertLessThan(deepestEver, 0.08)

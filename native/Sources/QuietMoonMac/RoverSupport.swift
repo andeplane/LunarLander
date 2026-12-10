@@ -79,7 +79,7 @@ final class RoverSupport {
         guard renderer.terrain.isReady(at: p.x, p.z) else { return true }
         preparing = false
         if let spot = findParking(p.x, p.z) {
-            rover.reset(spawn: spot, yaw: -rover.bearing)
+            rover.reset(spawn: spot, yaw: -(options.roverBearingDeg.map { $0 * .pi / 180 } ?? rover.bearing))
             spawn = spot
         }
         return true
@@ -116,6 +116,9 @@ final class RoverSupport {
     private static func writePanel(to path: String) {
         let reading = RoverPanelReading(speed: 9.4 / 3.6, bearingDegrees: 47, trip: 123)
         if let image = RoverPanelArt.image(reading), writePNG(image, to: path) { print("ROVER-PANEL \(path)") }
+        // Beside it, what the instrument backlight lights (white on black)
+        let maskPath = (path as NSString).deletingPathExtension + "-backlight.png"
+        if let mask = RoverPanelArt.backlightMask(reading), writePNG(mask, to: maskPath) { print("ROVER-PANEL \(maskPath)") }
     }
 
     /// --rover-hud PATH: the driving HUD drawn without a window (headless runs draw only the scene),

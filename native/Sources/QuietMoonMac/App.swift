@@ -61,7 +61,9 @@
 //   --rover-orbit AZ,EL[@T];...
 //                       chase camera angles in degrees from run time T (azimuth 0 = behind the rover,
 //                       90 = on its right); the camera then stays where it is put
-//   --rover-panel PATH  with --drive: also write the instrument panel artwork to a PNG
+//   --rover-bearing DEG with --drive: park the rover facing this compass bearing
+//   --rover-panel PATH  with --drive: also write the instrument panel artwork to a PNG, and what its
+//                       backlight lights to PATH-backlight.png
 //   --rover-hud PATH    with --drive: also write the driving HUD (which headless runs do not draw) to a PNG
 //   --orbit             start in Orbital descent (18 km parking orbit); with --autoplay the guided
 //                       descent flies it down, --camera map[@T] opens the orbit map (map-lm also
@@ -167,6 +169,7 @@ struct LaunchOptions {
     var driveAtRock: RockAim?
     var roverOrbits: [(angles: SIMD2<Double>, from: Double)] = []
     var roverPanelPath: String?
+    var roverBearingDeg: Double?
     var roverHUDPath: String?
     /// --orbit: start in Orbital descent; --warp N requests a time warp there.
     var orbit = false
@@ -226,6 +229,7 @@ struct LaunchOptions {
                     return (SIMD2(v[0], v[1]) * .pi / 180, parts.count > 1 ? Double(parts[1]) ?? 0 : 0)
                 }
             case "--rover-panel": i += 1; o.roverPanelPath = args[safe: i]
+            case "--rover-bearing": i += 1; o.roverBearingDeg = args[safe: i].flatMap { Double($0) }
             case "--rover-hud": i += 1; o.roverHUDPath = args[safe: i]
             case "--orbit": o.orbit = true
             case "--warp": i += 1; o.warp = Double(args[safe: i] ?? "") ?? 1

@@ -178,7 +178,9 @@ camera and the mouse looks around from the seat.
 - **Instrument panel** (`QuietMoonCore/RoverInstruments.swift`,
   `QuietMoonRender/RoverPanel.swift`): the velocity needle and the heading and
   distance counters in the cab follow the drive, repainted only when a reading
-  changes.
+  changes. The needle, dial marks and counter digits carry a faint backlight
+  (a mask in the panel texture's alpha, added as emission by the rover shader),
+  so they stay readable when the dash is in shadow.
 - **HUD** (`QuietMoonMac/RoverHUD.swift`): speed, trip and heading, the keys,
   and "Preparing rover…" while the ground under a new rover streams in.
 
@@ -191,6 +193,7 @@ swift run -c release QuietMoonMac --offscreen 1920x1200 --no-audio --drive-at-ro
   --rover-orbit 250,14 --snapshot 20,25 --snapshot-dir .build/shots --quit-after 26
 # A 0.4-0.7 m stone under the right wheels instead: --drive-at-rock 0.4-0.7@0.915
 # The driver's seat with the panel reading the slalom: --drive --autoplay --camera cab@4
+#   (add --rover-bearing 70 for the dash in shadow, 250 for the dash in the sun)
 # The panel artwork and the HUD (headless runs draw only the scene) as PNGs:
 #   --drive --rover-panel panel.png --rover-hud hud.png
 ```

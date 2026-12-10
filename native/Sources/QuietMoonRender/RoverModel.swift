@@ -40,6 +40,7 @@ public struct RoverPose {
 struct RoverMaterialUniforms {
     var pbr: SIMD4<Float>      // metalness, roughness, alphaTest, has alpha map
     var repeats: SIMD4<Float>  // map repeat xy, alpha map repeat zw
+    var glow: SIMD4<Float> = .zero  // x = backlight radiance where the map's alpha is below 1 (the instrument panel)
 }
 
 struct RoverPart {
@@ -135,8 +136,10 @@ final class RoverModel {
             $0.mesh.indexCount == 6 && $0.map?.width == RoverPanelLayout.width && $0.map?.height == RoverPanelLayout.height
         }) {
             let baked = bodyParts[index]
+            var material = baked.material
+            material.glow.x = RoverPanelBacklight.radiance(sunIntensity: Lighting().sunIntensity)
             bodyParts[index] = RoverPart(mesh: baked.mesh, uvs: baked.uvs, color: baked.color, map: live.texture,
-                                         alphaMap: baked.alphaMap, material: baked.material)
+                                         alphaMap: baked.alphaMap, material: material)
             panel = live
             panelPart = index
         } else {
