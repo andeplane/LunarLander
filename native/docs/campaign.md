@@ -87,3 +87,51 @@ swift run -c release QuietMoonMac --trail --autoplay --offscreen 1920x1200 --no-
 
 `--trail [CHECKPOINT]` is `--campaign --campaign-phase 2 --campaign-at CHECKPOINT`;
 `--trail-shots` takes a snapshot as each clue card opens and once it has closed.
+
+## Phase 4: Getting home
+
+`QuietMoonMac/GettingHome/HomePhase.swift`, on top of the platform-free models in
+`QuietMoonCore/GettingHome` (story clock `HomeClock`, `DriveWest`, `MirrorSignal`, the
+low-road simulation `LowRoad` with `AscentGuidance` and `TwoBody`).
+
+| Stage | What the player does | Checkpoint |
+| --- | --- | --- |
+| Drive west | Chase-camera montage of the buggy; Heron's passes on the radio; at km 30 a card: drop three packs (the story) or keep six; the rollover at km 74 takes the transmitter. | (start) |
+| The Porch | On foot. E by the Plover pumps the packs (22 story minutes each, +40 kg). At L+108 Heron's window pass: look at the moving star so the mirror puts the Sun on it, three times. With three packs there is time to follow the prints west to her mother. Return by the Plover boards. | `porch` |
+| The low road | `LowRoadMode`: light on Teo's mark (Space), W/S pitch onto the green cue, 1–6 warp the coast, C the map. Heron plans its catch from wherever the engine stops. | `launch` |
+| First light | Ending captions, then the last card and the main menu. | |
+
+The Plover flies on the campaign's own propellant (`ploverPropellantKg`, stripped dry mass).
+A campaign that reaches phase 4 with a reading outside 60–92 starts from the story's 84.
+Physics notes: on 96 an optimal climb stops at about 1668 m/s and 16.1 km (the book's
+numbers), a coast of about 39 minutes before the ground; 95 gives about 13 minutes and 97 or
+more makes a real orbit, so the gauge reading matters to the minute.
+
+```bash
+swift run -c release QuietMoonMac --campaign --campaign-phase 4 [--campaign-at porch|launch] \
+  --autoplay --offscreen 1920x1200 --no-audio --hud-snapshot --snapshot 10,60 --snapshot-dir .build/home
+```
+
+## Phase 3: the Well
+
+Rules in `QuietMoonCore/Well` (pure Swift, tested in `WellTests.swift`), drawing in
+`QuietMoonRender/Well` plus the terrain hole (`WellHoleShaders.swift`, function constant 20),
+the Mac host in `QuietMoonMac/Well/WellPhaseHost.swift`.
+
+| File | What it is |
+| --- | --- |
+| `WellSite` | The pit: 50 m mouth, 105 m deep, shaft then bell, rubble cone on the floor, landmarks (camp, cache, listening post, tally wall, graves, cold-wall alcove), the analytic test for sunlight below the rim. Centred at `places["wellCentre"]` (phase 2), else 50 m west-north-west of `places["well"]` (the east-rim point where phase 2's cable comes in), else found near (3200, −1400). The crew's winch, rover and the buggy are on the east rim. |
+| `WellHoist` | The hoist: up to five packs clipped two metres apart under the arm; slow / medium / fast; a fast wheel swings them into the throat (two strikes crack a pack). |
+| `WellPhase` | Everything else: walking, the line and its knot, tasks with durations, the bottle (8 h, one real second is 30 story seconds), the buggy's battery and sleeping to charge it, Heron's passes, captions and reveals, objectives, success and failure. |
+| `WellAutopilot` | Plays the whole phase (tests, `--autoplay`). `WellStage` (`floor`, `hoist`, `loaded`) are the checkpoint ids; a restart replays the autopilot up to the stage. |
+
+Hands over to phase 4: `counts["fuelPacks"]` (intact 40 kg packs on the trailer),
+`counts["crackedPacks"]`, `oxygenBottles` (spares plus the one worn), `batteryPercent`,
+`clockHours`, flags `well.recording`, `well.teoHeardRecording`, `well.cores`, and
+`places["wellCentre"]`. The packs are not in the Plover's tanks yet; the HUD shows the CLIMB
+they would give.
+
+Keys: W/A/S/D (W/S on the line), Shift runs, mouse or ←/→ looks, E does what the prompt says,
+H runs the wheel, ↑/↓ its speed, L the lamp, B changes bottles and Z sleeps at the buggy. Headless, the whole phase
+plays with `--campaign --campaign-phase 3 --autoplay --warp 20` (the autopilot steps 20 times a
+frame); `--campaign-at floor|hoist|loaded` starts later.

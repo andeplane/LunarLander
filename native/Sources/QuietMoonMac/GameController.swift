@@ -169,7 +169,7 @@ final class GameController: NSObject, MTKViewDelegate {
     var roverTouchedOrbit = false
     private var roverCamera = SIMD3<Double>(repeating: 0)
     private var roverCameraSnap = true
-    private var viewAspect = 1.6
+    private(set) var viewAspect = 1.6
 
     /// Cockpit glance (V held): extra down-pitch, eased at 4/s.
     private var glance = 0.0
@@ -197,7 +197,11 @@ final class GameController: NSObject, MTKViewDelegate {
     /// Kaia on foot (campaign phases): the walker and its camera replace the mode's camera.
     var onFoot: OnFootWalker?
     /// Phases set this while on foot so a click captures the mouse for look.
-    var onFootLookEnabled: Bool { onFoot != nil && !front.blocksGame }
+    var onFootLookEnabled: Bool { onFoot != nil && lowRoad == nil && !front.blocksGame }
+    /// The Long Quiet's low road (phase 4, GettingHome/HomePhase.swift) while it flies: its own
+    /// instruments, and drags and scrolls turn its camera.
+    let lowRoadHUD = LowRoadHUDModel()
+    weak var lowRoad: LowRoadMode?
 
     // Orbit camera
     var orbitYawOffset = 0.0
@@ -228,6 +232,7 @@ final class GameController: NSObject, MTKViewDelegate {
         // After the renderer and the Sun options, so the lighting it restores later is the run's own
         if options.campaign != nil {
             campaign.autoCards = options.autoplay ? 1.5 : nil
+            campaign.logStory = options.offscreen || options.autoplay
             campaign.start(game: self, newGame: true, phase: options.campaignPhase, checkpoint: options.campaignCheckpoint)
             syncMode()
         }
@@ -619,6 +624,8 @@ final class GameController: NSObject, MTKViewDelegate {
         renderer.renderScale = Float(options.renderScale ?? (options.offscreen ? 1 : s.renderScale))
         renderer.upscaler = options.upscaler ?? (s.metalFXOn ? .metalFX : .bilinear)
         renderer.contactShading = !options.noContact
+        // Headless runs ignore the saved setting (on unless --no-adaptation), so stills are repeatable
+        renderer.viewAdaptation.enabled = !options.noAdaptation && (options.offscreen || s.eyeAdaptationOn)
         if front.screen != .menu && !campaign.ownsLighting {
             renderer.lighting.sunElevation = (options.sunElevationDeg ?? s.sunElevationDeg) * .pi / 180
         }
@@ -1145,6 +1152,9 @@ final class GameController: NSObject, MTKViewDelegate {
         return sign * (1 + mantissa / 1024) * Float(sign: .plus, exponent: exponent - 15, significand: 1)
     }
 
+    /// The --poses entry last drawn (a change resets the eye adaptation).
+    private var lastPoseIndex = -1
+
     /// The --poses entry for this run time: pose i covers the time up to snapshot i.
     private func currentPose(time: Double) -> CameraPose? {
         guard !options.poses.isEmpty else { return nil }
@@ -1243,6 +1253,9 @@ final class GameController: NSObject, MTKViewDelegate {
         let showOrbitHUD = orbiting && front.screen != .menu && !front.intro && !front.storyCard
         if orbitHUD.data.visible != showOrbitHUD { orbitHUD.data.visible = showOrbitHUD }
         if let pose = currentPose(time: time) {
+            // Each pose is a camera cut: stills show the view's own exposure, not one easing from the last pose
+            let poseIndex = options.snapshotTimes.count - pendingSnapshots.count
+            if poseIndex != lastPoseIndex { renderer.viewAdaptation.reset(); lastPoseIndex = poseIndex }
             var cam = Camera()
             cam.position = SIMD3(pose.x, sampler.height(pose.x, pose.z) + pose.height, pose.z)
             // three.js Euler order YXZ: yaw about +Y, then pitch about the camera's X

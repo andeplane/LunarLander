@@ -20,10 +20,12 @@ public struct RoverPose {
     public var spins: [Double]
     /// False in the cab view: the driver's own suit is not drawn (it still casts a shadow).
     public var drawCrew = true
+    /// False for a rover nobody is in: no crew drawn and none in its shadow.
+    public var crewAboard = true
     /// What the instrument panel shows (velocity needle, heading and distance counters).
     public var panel = RoverPanelReading.zero
     public init(position: SIMD3<Double>, orientation: simd_quatd, lengths: [Double], angles: [Double], spins: [Double],
-                drawCrew: Bool = true, panel: RoverPanelReading = .zero) {
+                drawCrew: Bool = true, panel: RoverPanelReading = .zero, crewAboard: Bool = true) {
         self.position = position
         self.orientation = orientation
         self.lengths = lengths
@@ -31,6 +33,7 @@ public struct RoverPose {
         self.spins = spins
         self.drawCrew = drawCrew
         self.panel = panel
+        self.crewAboard = crewAboard
     }
 }
 

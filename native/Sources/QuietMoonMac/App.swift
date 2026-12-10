@@ -74,6 +74,7 @@
 //                       to render, so snapshot times mean the same on a busy machine
 //   --fast-until T      with --fixed-step: frames before run time T advance 0.1 s each (skips ahead
 //                       to the part worth looking at; the physics step does not change)
+//   --no-adaptation     no eye adaptation (exposure and stars ignore where the camera looks)
 //   --no-contact        leave out contact shading (fine near shadow map and dust at the foot
 //                       of stones), for before/after shots
 //   --poses P1;P2;...   free camera for side-by-side checks with the web game. Each pose is
@@ -132,6 +133,8 @@ struct LaunchOptions {
     var fastUntil = 0.0
     /// --no-contact: the frame without contact shading (before/after comparisons).
     var noContact = false
+    /// --no-adaptation: exposure and stars ignore where the camera looks (before/after comparisons).
+    var noAdaptation = false
     /// --camera MODE[@T]: switch to cockpit/belly/orbit once the run time passes T (default 0).
     var camera: String?
     var cameraAt = 0.0
@@ -266,6 +269,7 @@ struct LaunchOptions {
             case "--fixed-step": i += 1; o.fixedStepHz = Double(args[safe: i] ?? "") ?? 0
             case "--fast-until": i += 1; o.fastUntil = Double(args[safe: i] ?? "") ?? 0
             case "--no-contact": o.noContact = true
+            case "--no-adaptation": o.noAdaptation = true
             case "--camera":
                 i += 1
                 let parts = (args[safe: i] ?? "").split(separator: "@")
@@ -373,6 +377,7 @@ struct QuietMoonApp: App {
                         TrailHUDView(model: controller.trailHUD)
                             .allowsHitTesting(false)
                         OrbitHUDView(model: controller.orbitHUD, front: controller.front)
+                        LowRoadHUDView(model: controller.lowRoadHUD)
                         CampaignHUDView(model: controller.campaign.hud)
                         FrontEndView(model: controller.front)
                         PhotoOverlay(controller: controller)
@@ -499,6 +504,10 @@ final class GameMTKView: MTKView {
         let k = CGFloat(settings.mouseSensitivity)
         let p = NSPoint(x: last.x + (raw.x - last.x) * k, y: last.y + (raw.y - last.y) * k * (settings.invertY ? -1 : 1))
         defer { lastDrag = raw }
+        if let lowRoad = controller.lowRoad {
+            lowRoad.drag(dx: Double(p.x - last.x), dy: -Double(p.y - last.y))
+            return
+        }
         if controller.onFoot != nil {
             // onFootLook applies the sensitivity and invert settings itself: pass the raw drag
             controller.onFootLook(dx: Double(raw.x - last.x) * 2, dy: -Double(raw.y - last.y) * 2)
@@ -526,6 +535,11 @@ final class GameMTKView: MTKView {
     override func scrollWheel(with event: NSEvent) {
         if let controller, controller.photoActive { controller.photoScroll(Double(event.scrollingDeltaY)); return }
         guard let controller, !controller.front.blocksGame else { return }
+        if let lowRoad = controller.lowRoad {
+            let delta = Double(event.scrollingDeltaY)
+            lowRoad.scroll(pixels: event.hasPreciseScrollingDeltas ? -delta : -delta * 16)
+            return
+        }
         if controller.orbiting {
             // Web wheel deltaY: scrolling up is negative and zooms in; a notched wheel reports lines
             let delta = Double(event.scrollingDeltaY)
