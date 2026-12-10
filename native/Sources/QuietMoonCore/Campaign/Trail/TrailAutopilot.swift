@@ -183,7 +183,7 @@ public final class TrailAutopilot {
     }
 
     /// Places for the second bearing, best first: in earshot of the stake, at least 40 m from the
-    /// first station, and seen from the stake 35 to 70 degrees away from it, so the two lines cross
+    /// first station, and seen from the stake 40 to 70 degrees away from it, so the two lines cross
     /// well over the 20 degrees a fix needs. The autopilot knows where the stake is; a player
     /// learns it by driving across the line.
     public static func secondStations(first: TrailBearing, stake: SIMD2<Double>,
