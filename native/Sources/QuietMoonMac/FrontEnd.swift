@@ -200,6 +200,8 @@ final class FrontEndModel: ObservableObject {
 
     func resetTips() {
         tipProgress.reset(modes: PlayMode.allCases.map(\.rawValue))
+        // A sequence still running would store its old count over the reset: it starts over
+        if let tipMode { tips.rewind(tipMode.tips) }
     }
 
     /// Advances the tip line; called every frame with the frame time. Paused, photo-mode and
@@ -433,6 +435,11 @@ struct ModeButton: View {
         .onHover { inside in
             hovered = inside
             if inside { model.hoverMode = mode } else if model.hoverMode == mode { model.hoverMode = nil }
+        }
+        // The mouse took over from the keyboard while the pointer rests on this card: no new
+        // hover event comes, so show this card's mode again
+        .onChange(of: model.menu.highlighted == nil) { _, mouseLeads in
+            if mouseLeads && hovered { model.hoverMode = mode }
         }
         .animation(.easeOut(duration: 0.15), value: lit)
     }

@@ -79,7 +79,7 @@ final class RoverSupport {
         guard renderer.terrain.isReady(at: p.x, p.z) else { return true }
         preparing = false
         if let spot = findParking(p.x, p.z) {
-            rover.reset(spawn: spot, yaw: -(options.roverBearingDeg.map { $0 * .pi / 180 } ?? rover.bearing))
+            rover.reset(spawn: spot, yaw: -rover.bearing)
             spawn = spot
         }
         return true

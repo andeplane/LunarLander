@@ -3,17 +3,54 @@
 // On the web one camera is shared by every mode, so Explore begins at the menu
 // camera, near the ground, and the rover is parked under the camera wherever the
 // player last was (ExploreMode.enter, RoverMode.enter). The Mac modes each have
-// their own camera, so the same rule is written out here from what the player
-// did last.
+// their own camera, so the same rule is written out here from where the player
+// has been since the rover was last parked (PlayerTrail).
 
 import Foundation
 import simd
 
-/// The mode the player was in most recently during this app run.
-public enum LastPlayed: Equatable, Sendable {
-    case nothing, explore, lander, rover
-    /// The Long Quiet: it drives a rover of its own and leaves it (and the lander) far away.
-    case campaign
+/// Where the player has been on the ground since the rover was last parked, and whose the
+/// lander on the ground is. A rover that already exists stays where it was left until the
+/// player has been somewhere else; then a new one is parked at the most recent such place.
+public struct PlayerTrail: Equatable, Sendable {
+    public enum Place: Equatable, Sendable {
+        /// Explore was entered (its camera is a place).
+        case explore
+        /// Fly the Lander was entered (a place only once the lander stands on the ground).
+        case lander
+        /// The Long Quiet ran: it drives a buggy of its own and leaves it, and the lander, far away.
+        case campaign
+    }
+
+    /// The places entered since the rover was last parked, the most recent last, each once.
+    public private(set) var sinceParking: [Place] = []
+    /// The lander on the ground is where the campaign left it, not a landing of the player's.
+    public private(set) var landerIsTheCampaigns = false
+
+    public init() {}
+
+    public mutating func entered(_ place: Place) {
+        sinceParking.removeAll { $0 == place }
+        sinceParking.append(place)
+        switch place {
+        case .lander: landerIsTheCampaigns = false   // a mission puts the lander back in the air
+        case .campaign: landerIsTheCampaigns = true
+        case .explore: break
+        }
+    }
+
+    /// The rover was parked (or kept) and driven from here: nothing before counts any more.
+    public mutating func parked() { sinceParking.removeAll() }
+
+    /// The lander counts as a place: it stands on the ground after a landing of the player's.
+    public func playersLander(onGround: Bool) -> Bool { onGround && !landerIsTheCampaigns }
+
+    /// True when a rover that already exists stays where it was left: since it was parked the
+    /// player has only opened Fly the Lander without landing. Explore, a landing or the
+    /// campaign since then move the rover to that place.
+    public func keepsRover(landerOnGround: Bool) -> Bool {
+        sinceParking.allSatisfy { $0 == .lander && !playersLander(onGround: landerOnGround) }
+    }
 }
 
 /// The pose Explore begins with the first time it is entered: near the ground beside the
@@ -98,37 +135,40 @@ public struct RoverStart: Equatable, Sendable {
         }
     }
 
-    /// True when a rover that already exists stays where it was left: the player has not been
-    /// anywhere else on the ground since they last drove it. Flying in Explore, or landing the
-    /// lander, moves the rover to that place; a lander left in the air does not.
-    public static func keepsRover(last: LastPlayed, landerOnGround: Bool) -> Bool {
-        switch last {
-        case .rover, .nothing: return true
-        case .explore, .campaign: return false
-        case .lander: return !landerOnGround
+    /// - Parameters:
+    ///   - trail: where the player has been since the rover was last parked
+    ///   - explorer: the Explore camera, nil if Explore has not been entered in this run
+    ///   - lander: the lander, nil unless it stands on the ground after a landing of the player's
+    ///   - pad: the landing site of the current mission
+    public static func choose(trail: PlayerTrail, explorer: Explorer?, lander: Lander?, pad: SIMD3<Double>) -> RoverStart {
+        // The most recent place the player has been since the rover was last parked
+        for place in trail.sinceParking.reversed() {
+            switch place {
+            case .explore:
+                // Under the camera, facing the way it looked (web RoverMode.enter)
+                if let explorer { return RoverStart(origin: explorer.position, offset: .zero, yaw: explorer.yaw) }
+            case .lander:
+                if let lander { return beside(lander) }
+            case .campaign:
+                // Its buggy and lander are far off on its own route: back to the landing site
+                return byThePad(pad)
+            }
         }
+        // Nothing new (the first rover of the run): beside the landed lander, else where the
+        // player explored, else by the landing site
+        if let lander { return beside(lander) }
+        if let explorer { return RoverStart(origin: explorer.position, offset: .zero, yaw: explorer.yaw) }
+        return byThePad(pad)
     }
 
-    /// - Parameters:
-    ///   - last: what the player did most recently
-    ///   - explorer: the Explore camera, nil if Explore has not been entered in this run
-    ///   - lander: the lander, nil unless it is on the ground
-    ///   - pad: the landing site of the current mission
-    public static func choose(last: LastPlayed, explorer: Explorer?, lander: Lander?, pad: SIMD3<Double>) -> RoverStart {
-        // Straight from Explore: under the camera, facing the way it looked (web RoverMode.enter)
-        if last == .explore, let explorer {
-            return RoverStart(origin: explorer.position, offset: .zero, yaw: explorer.yaw)
-        }
-        // Beside the landed lander, clear of its legs (not one the campaign left somewhere)
-        if last != .campaign, let lander {
-            let h = lander.heading
-            return RoverStart(origin: lander.position, offset: SIMD3(cos(h), 0, -sin(h)) * sideDistance, yaw: h)
-        }
-        // Explored earlier, then left a lander in the air: back to where they explored
-        if let explorer {
-            return RoverStart(origin: explorer.position, offset: .zero, yaw: explorer.yaw)
-        }
-        // Nothing to go by: beside the landing site, nose towards it
+    /// Beside the lander, clear of its legs.
+    private static func beside(_ lander: Lander) -> RoverStart {
+        let h = lander.heading
+        return RoverStart(origin: lander.position, offset: SIMD3(cos(h), 0, -sin(h)) * sideDistance, yaw: h)
+    }
+
+    /// Beside the landing site, nose towards it.
+    private static func byThePad(_ pad: SIMD3<Double>) -> RoverStart {
         let nose = SIMD3(sin(padBearing), 0, -cos(padBearing))
         return RoverStart(origin: pad, offset: -nose * sideDistance, yaw: -padBearing)
     }

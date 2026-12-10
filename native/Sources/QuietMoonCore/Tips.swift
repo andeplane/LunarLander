@@ -48,6 +48,14 @@ public struct TipSequence: Equatable, Sendable {
         return seen
     }
 
+    /// "Show tips again" while the sequence is still running: it starts over at the first tip,
+    /// so the seen count it hands back next counts from there. A finished sequence stays done
+    /// (the mode queues its tips afresh the next time it starts).
+    public mutating func rewind(_ tips: [String]) {
+        guard current != nil || !pending.isEmpty else { return }
+        queue(tips, seen: 0)
+    }
+
     /// Drops the tip on screen and the ones not yet shown (they stay unseen).
     public mutating func clear() {
         pending.removeAll()

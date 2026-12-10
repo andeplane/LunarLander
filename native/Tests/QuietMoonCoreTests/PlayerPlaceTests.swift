@@ -69,8 +69,14 @@ final class PlayerPlaceTests: XCTestCase {
     private let explorer = RoverStart.Explorer(position: [700, 140, -300], yaw: 1.2)
     private let lander = RoverStart.Lander(position: [2490, 103, -1795], heading: 0.4)
 
+    private func trail(_ places: PlayerTrail.Place...) -> PlayerTrail {
+        var t = PlayerTrail()
+        for p in places { t.entered(p) }
+        return t
+    }
+
     func testRoverWithNothingPlayedParksBesideTheLandingSite() {
-        let start = RoverStart.choose(last: .nothing, explorer: nil, lander: nil, pad: pad)
+        let start = RoverStart.choose(trail: PlayerTrail(), explorer: nil, lander: nil, pad: pad)
         XCTAssertEqual(start.origin, pad)
         XCTAssertEqual(simd_length(start.offset), RoverStart.sideDistance, accuracy: 1e-12)
         XCTAssertEqual(start.offset.y, 0)
@@ -82,14 +88,14 @@ final class PlayerPlaceTests: XCTestCase {
 
     func testRoverAfterExploreParksUnderTheCamera() {
         // Even with a landed lander elsewhere: Explore is where the player last was
-        let start = RoverStart.choose(last: .explore, explorer: explorer, lander: lander, pad: pad)
+        let start = RoverStart.choose(trail: trail(.lander, .explore), explorer: explorer, lander: lander, pad: pad)
         XCTAssertEqual(start.anchor, explorer.position)
         XCTAssertEqual(start.yaw, explorer.yaw)
     }
 
     func testRoverAfterALandingParksBesideTheLander() {
         // Explored earlier, landed since
-        let start = RoverStart.choose(last: .lander, explorer: explorer, lander: lander, pad: pad)
+        let start = RoverStart.choose(trail: trail(.explore, .lander), explorer: explorer, lander: lander, pad: pad)
         XCTAssertEqual(start.origin, lander.position)
         XCTAssertEqual(simd_length(start.offset), RoverStart.sideDistance, accuracy: 1e-12)
         XCTAssertEqual(start.yaw, lander.heading)
@@ -101,26 +107,58 @@ final class PlayerPlaceTests: XCTestCase {
 
     func testRoverWithTheLanderStillInTheAir() {
         // Never explored: the landing site, not the ground 500 m away under the mission spawn
-        XCTAssertEqual(RoverStart.choose(last: .lander, explorer: nil, lander: nil, pad: pad).origin, pad)
+        XCTAssertEqual(RoverStart.choose(trail: trail(.lander), explorer: nil, lander: nil, pad: pad).origin, pad)
         // Explored earlier: back to that spot
-        XCTAssertEqual(RoverStart.choose(last: .lander, explorer: explorer, lander: nil, pad: pad).anchor, explorer.position)
+        XCTAssertEqual(RoverStart.choose(trail: trail(.explore, .lander), explorer: explorer, lander: nil, pad: pad).anchor, explorer.position)
     }
 
     func testAnExistingRoverStaysUntilThePlayerHasBeenSomewhereElse() {
+        var t = PlayerTrail()
         for landed in [false, true] {
             // Straight back into the rover: it is where it was left
-            XCTAssertTrue(RoverStart.keepsRover(last: .rover, landerOnGround: landed))
-            // Explored since: it moves under the camera
-            XCTAssertFalse(RoverStart.keepsRover(last: .explore, landerOnGround: landed))
+            XCTAssertTrue(t.keepsRover(landerOnGround: landed))
         }
-        // Nothing played since the app started: whatever rover there is stays
-        XCTAssertTrue(RoverStart.keepsRover(last: .nothing, landerOnGround: false))
-        // After the campaign: never the campaign's buggy, wherever it was left
-        XCTAssertFalse(RoverStart.keepsRover(last: .campaign, landerOnGround: false))
-        XCTAssertFalse(RoverStart.keepsRover(last: .campaign, landerOnGround: true))
-        // Landed since: it moves beside the lander. A lander left in the air is nowhere to park
-        XCTAssertFalse(RoverStart.keepsRover(last: .lander, landerOnGround: true))
-        XCTAssertTrue(RoverStart.keepsRover(last: .lander, landerOnGround: false))
+        // Opened Fly the Lander but left the lander in the air: nowhere new to park
+        t.entered(.lander)
+        XCTAssertTrue(t.keepsRover(landerOnGround: false))
+        // Landed since: it moves beside the lander
+        XCTAssertFalse(t.keepsRover(landerOnGround: true))
+        // Explored since: it moves under the camera, even if Fly the Lander was opened after
+        t.parked()
+        t.entered(.explore)
+        t.entered(.lander)
+        XCTAssertFalse(t.keepsRover(landerOnGround: false))
+        XCTAssertEqual(RoverStart.choose(trail: t, explorer: explorer, lander: nil, pad: pad).anchor, explorer.position)
+        // Parked again: everything before it no longer counts
+        t.parked()
+        XCTAssertTrue(t.keepsRover(landerOnGround: false))
+        XCTAssertEqual(t.sinceParking, [])
+    }
+
+    func testTheCampaignsBuggyAndLanderAreNotThePlayers() {
+        // The Long Quiet, then Main menu, then Fly the Lander opened and left, then Drive the Rover
+        var t = trail(.campaign, .lander)
+        XCTAssertFalse(t.keepsRover(landerOnGround: false))
+        XCTAssertEqual(RoverStart.choose(trail: t, explorer: explorer, lander: nil, pad: pad).origin, pad)
+        // Straight from the campaign, with its lander on the ground somewhere far off
+        t = trail(.explore, .campaign)
+        XCTAssertFalse(t.playersLander(onGround: true))
+        XCTAssertFalse(t.keepsRover(landerOnGround: true))
+        let start = RoverStart.choose(trail: t, explorer: explorer,
+                                      lander: t.playersLander(onGround: true) ? lander : nil, pad: pad)
+        XCTAssertEqual(start.origin, pad)
+        // A mission flown since puts the lander back in the player's hands
+        t.entered(.lander)
+        XCTAssertTrue(t.playersLander(onGround: true))
+        XCTAssertEqual(RoverStart.choose(trail: t, explorer: explorer, lander: lander, pad: pad).origin, lander.position)
+        // Explore after the campaign: under the camera
+        t = trail(.campaign, .explore)
+        XCTAssertEqual(RoverStart.choose(trail: t, explorer: explorer, lander: nil, pad: pad).anchor, explorer.position)
+    }
+
+    func testEachPlaceIsRememberedOnceMostRecentLast() {
+        let t = trail(.explore, .lander, .explore)
+        XCTAssertEqual(t.sinceParking, [.lander, .explore])
     }
 
     func testANewTripStartsAtRestWithZeroDistanceWhereTheRoverStands() {

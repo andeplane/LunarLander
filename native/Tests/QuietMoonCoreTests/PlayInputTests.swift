@@ -112,4 +112,13 @@ final class PlayInputTests: XCTestCase {
         XCTAssertEqual(script.due(at: 1).map(\.action), [.scroll(5), .press("up"), .scroll(-5)])
         XCTAssertEqual(script.due(at: 3).map(\.action), [.release("up"), .focusLoss])
     }
+
+    func testShotNamesAreDistinctAndKeepTheOldShortForm() {
+        XCTAssertEqual(ShotNames.names(times: [6, 9.5, 12.25, 120]),
+                       ["ui_006.png", "ui_009.5.png", "ui_012.25.png", "ui_120.png"])
+        // Times that used to round to the same tenth, and an exact repeat
+        let names = ShotNames.names(times: [5.04, 5.06, 5.06])
+        XCTAssertEqual(names, ["ui_005.04.png", "ui_005.06.png", "ui_005.06_2.png"])
+        XCTAssertEqual(Set(names).count, names.count)
+    }
 }

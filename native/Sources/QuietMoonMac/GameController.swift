@@ -157,8 +157,11 @@ final class GameController: NSObject, MTKViewDelegate {
     private var exploreVelocity = SIMD3<Double>(repeating: 0)
     private(set) var explorePosition = SIMD3<Double>(0, 0, 0)
     private(set) var explorePlaced = false
-    /// The mode played most recently: decides where the rover is parked (RoverStart).
-    private(set) var lastPlayed: LastPlayed = .nothing
+    /// Where the player has been since the rover was last parked: decides whether the rover
+    /// stays and where a new one goes (PlayerTrail, RoverStart).
+    private(set) var playerTrail = PlayerTrail()
+    /// --rover-bearing, until the --drive rover it is for has been made.
+    private var launchBearingDeg: Double?
     private var exploreShownSpeed = 0.0, exploreShownAltitude = 0.0
 
     // Rover (web RoverMode): driving the Apollo LRV, started from the mode menu.
@@ -230,6 +233,8 @@ final class GameController: NSObject, MTKViewDelegate {
         if options.mission > 0 { game.startMission(options.mission) }
         exploring = options.explore
         super.init()
+        // --rover-bearing turns the --drive rover only, not one the campaign or the menu makes later
+        launchBearingDeg = options.drive ? options.roverBearingDeg : nil
         if options.drive { toggleDriving() }
         if options.orbit { _ = startOrbit() }
         setUpFrontEnd()
@@ -242,6 +247,7 @@ final class GameController: NSObject, MTKViewDelegate {
         if options.campaign != nil {
             campaign.autoCards = options.autoplay ? 1.5 : nil
             campaign.logStory = options.offscreen || options.autoplay
+            enterCampaign()
             campaign.start(game: self, newGame: true, phase: options.campaignPhase, checkpoint: options.campaignCheckpoint)
             syncMode()
         }
@@ -335,7 +341,7 @@ final class GameController: NSObject, MTKViewDelegate {
 
     private func setUpFrontEnd() {
         front.muted = audio.muted
-        lastPlayed = exploring ? .explore : (driving ? .rover : .nothing)
+        if exploring { playerTrail.entered(.explore) }
         // Scripted and headless runs go straight into play
         let scripted = options.autoplay || options.explore || options.drive || options.orbit || options.mission > 0 || options.offscreen
             || options.campaign != nil
@@ -366,7 +372,7 @@ final class GameController: NSObject, MTKViewDelegate {
             front.intro = false
             front.showControls = false
             front.clearTips()
-            campaign.stop(game: self)
+            leaveCampaign()
             exploring = false
             driving = false
             orbiting = false
@@ -387,8 +393,7 @@ final class GameController: NSObject, MTKViewDelegate {
             exploring = false
             driving = false
             orbiting = false
-            // The campaign parks its own rover; a later Drive the Rover starts afresh
-            lastPlayed = .campaign
+            enterCampaign()
             campaign.start(game: self, newGame: newGame)
             syncMode()
             focusGame()
@@ -413,7 +418,7 @@ final class GameController: NSObject, MTKViewDelegate {
     }
 
     private func startMode(_ mode: PlayMode) {
-        campaign.stop(game: self)
+        leaveCampaign()
         onFoot = nil
         setMouseCapture(false)
         front.hoverMode = nil
@@ -436,7 +441,7 @@ final class GameController: NSObject, MTKViewDelegate {
             exploring = true
             // The pose is kept from the last visit; only the momentum is dropped
             exploreVelocity = .zero
-            lastPlayed = .explore
+            playerTrail.entered(.explore)
             front.intro = true
         case .lander:
             exploring = false
@@ -444,17 +449,17 @@ final class GameController: NSObject, MTKViewDelegate {
             game.startMission(game.missionIndex)
             openMissionPicker(reset: false)
             renderer.effects.reset()
-            lastPlayed = .lander
+            playerTrail.entered(.lander)
             front.intro = false
             front.queueTips(for: .lander)
         case .rover:
             exploring = false
             // Back from somewhere else: the rover is parked afresh where the player last was
-            if !RoverStart.keepsRover(last: lastPlayed, landerOnGround: landerOnGround) { rover = nil; driving = false }
+            if !playerTrail.keepsRover(landerOnGround: landerOnGround) { rover = nil; driving = false }
             if !driving { toggleDriving() }
             // Every drive from the menu starts a new trip (the web builds a new rover each time)
             rover?.beginTrip()
-            lastPlayed = .rover
+            playerTrail.parked()
             roverCameraSnap = true
             front.intro = true
         }
@@ -663,9 +668,27 @@ final class GameController: NSObject, MTKViewDelegate {
             let p = start.origin, h = start.yaw
             let side = start.offset
             let spot = findParking(p.x + side.x, p.z + side.z) ?? SIMD3(p.x + side.x, sampler.height(p.x + side.x, p.z + side.z) + 0.9, p.z + side.z)
-            rover = RoverBody(ground: roverGround, spawn: spot, yaw: h)
+            let yaw = launchBearingDeg.map { -$0 * .pi / 180 } ?? h
+            launchBearingDeg = nil
+            rover = RoverBody(ground: roverGround, spawn: spot, yaw: yaw)
             roverSupport.placed(at: spot)
+            playerTrail.parked()
         }
+    }
+
+    /// The campaign drives a buggy of its own and leaves the lander on its own route: the
+    /// player's rover is dropped when it starts and the campaign's when it ends.
+    func enterCampaign() {
+        rover = nil
+        driving = false
+        playerTrail.entered(.campaign)
+    }
+
+    /// Stops the campaign if it runs (main menu, another mode).
+    private func leaveCampaign() {
+        let wasActive = campaign.active
+        campaign.stop(game: self)
+        if wasActive { enterCampaign() }
     }
 
     /// Drives (or stops driving) the rover, creating it beside the lander the first time.
@@ -1151,7 +1174,7 @@ final class GameController: NSObject, MTKViewDelegate {
     }
 
     /// IEEE half float to Float (Float16 is not available on every Mac architecture).
-    private func halfToFloat(_ h: UInt16) -> Float {
+    func halfToFloat(_ h: UInt16) -> Float {
         let sign: Float = h & 0x8000 != 0 ? -1 : 1
         let exponent = Int((h >> 10) & 0x1F), mantissa = Float(h & 0x3FF)
         if exponent == 0 { return sign * mantissa * 0x1p-24 }
@@ -1346,9 +1369,9 @@ final class GameController: NSObject, MTKViewDelegate {
             fflush(stdout)
         }
         if driving, let rover, now - lastLog < dt {
-            print(String(format: "ROVER pos=%.1f,%.1f,%.1f speed=%.2f wheels=%d chassis=%d dist=%.1f",
+            print(String(format: "ROVER pos=%.1f,%.1f,%.1f speed=%.2f wheels=%d chassis=%d dist=%.1f bearing=%.0f",
                          rover.position.x, rover.position.y, rover.position.z, rover.speed, rover.grounded,
-                         rover.chassisContact ? 1 : 0, rover.distance))
+                         rover.chassisContact ? 1 : 0, rover.distance, rover.bearing * 180 / .pi))
             fflush(stdout)
         }
         if now - lastHUD >= 0.1 || game.phase != hud.data.phase || exploring != hud.data.explore || (driving && !exploring) != hud.data.driving

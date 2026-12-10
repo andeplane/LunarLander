@@ -80,7 +80,8 @@ extension GameController {
     func exploreStart() -> ExploreStart {
         var subject = padCentre
         // Beside the landed lander, unless the campaign left it somewhere far off
-        if landerOnGround && lastPlayed != .campaign {
+        let besideLander = playerTrail.playersLander(onGround: landerOnGround)
+        if besideLander {
             let p = game.body.position
             subject = SIMD3(p.x, sampler.height(p.x, p.z), p.z)
         }
@@ -88,7 +89,7 @@ extension GameController {
         if options.offscreen {
             let p = start.position
             print(String(format: "EXPLORE start pos=%.1f,%.1f,%.1f agl=%.1f looksAt=%@ %.1f,%.1f,%.1f",
-                         p.x, p.y, p.z, p.y - sampler.height(p.x, p.z), landerOnGround ? "lander" : "pad",
+                         p.x, p.y, p.z, p.y - sampler.height(p.x, p.z), besideLander ? "lander" : "pad",
                          subject.x, subject.y, subject.z))
             fflush(stdout)
         }
@@ -98,16 +99,18 @@ extension GameController {
     /// Where a new rover is parked: where the player last was.
     func roverStart() -> RoverStart {
         let start = RoverStart.choose(
-            last: lastPlayed,
+            trail: playerTrail,
             explorer: explorePlaced ? RoverStart.Explorer(position: explorePosition, yaw: exploreYaw) : nil,
-            lander: landerOnGround ? RoverStart.Lander(position: game.body.position, heading: game.body.heading) : nil,
+            lander: playerTrail.playersLander(onGround: landerOnGround)
+                ? RoverStart.Lander(position: game.body.position, heading: game.body.heading) : nil,
             pad: padCentre)
         if options.offscreen {
             let a = start.anchor, e = explorePosition, l = game.body.position
-            print(String(format: "ROVER start last=%@ anchor=%.1f,%.1f pad=%.1f,%.1f explore=%@ lander=%.1f,%.1f %@",
-                         "\(lastPlayed)", a.x, a.z, game.pad.x, game.pad.z,
+            let since = playerTrail.sinceParking.map { "\($0)" }.joined(separator: ",")
+            print(String(format: "ROVER start since=%@ anchor=%.1f,%.1f pad=%.1f,%.1f explore=%@ lander=%.1f,%.1f %@",
+                         since.isEmpty ? "-" : since, a.x, a.z, game.pad.x, game.pad.z,
                          explorePlaced ? String(format: "%.1f,%.1f", e.x, e.z) : "-", l.x, l.z,
-                         landerOnGround ? "landed" : "in the air"))
+                         landerOnGround ? (playerTrail.landerIsTheCampaigns ? "landed by the campaign" : "landed") : "in the air"))
             fflush(stdout)
         }
         return start

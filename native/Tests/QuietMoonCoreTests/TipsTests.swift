@@ -125,4 +125,24 @@ final class TipsTests: XCTestCase {
         XCTAssertEqual(progress.seen(mode: "rover", total: 3), 0)
         XCTAssertFalse(store.flag(TipProgress.legacyKey("rover")))
     }
+
+    func testShowTipsAgainRestartsARunningSequence() {
+        var tips = TipSequence()
+        tips.queue(three, seen: 0)
+        XCTAssertEqual(run(&tips, seconds: 7), [1, 2])
+        // The player resets the tips with the second one on screen: the count starts over
+        tips.rewind(three)
+        XCTAssertNil(tips.current)
+        XCTAssertEqual(tips.seen, 0)
+        XCTAssertEqual(tips.advance(dt: frame, running: true), 1)
+        XCTAssertEqual(tips.current, "one")
+        // A finished sequence is left alone
+        var done = TipSequence()
+        done.queue(three, seen: 3)
+        run(&done, seconds: 1)
+        done.rewind(three)
+        XCTAssertNil(done.current)
+        XCTAssertEqual(done.seen, 3)
+        XCTAssertEqual(run(&done, seconds: 10), [])
+    }
 }

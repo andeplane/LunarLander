@@ -156,3 +156,21 @@ public struct InputScript: Equatable, Sendable {
 
     public var isFinished: Bool { events.isEmpty }
 }
+
+/// File names of headless shots (--ui-shot): `ui_TTT.png` with the run time in seconds and as
+/// many decimals as it needs (up to milliseconds), and `_2`, `_3` for times that would still
+/// give the same name.
+public enum ShotNames {
+    public static func names(prefix: String = "ui", times: [Double]) -> [String] {
+        var seen: [String: Int] = [:]
+        return times.map { time in
+            var stem = String(format: "%07.3f", time)
+            while stem.hasSuffix("0") { stem.removeLast() }
+            if stem.hasSuffix(".") { stem.removeLast() }
+            let base = "\(prefix)_\(stem)"
+            let n = (seen[base] ?? 0) + 1
+            seen[base] = n
+            return n == 1 ? base + ".png" : "\(base)_\(n).png"
+        }
+    }
+}

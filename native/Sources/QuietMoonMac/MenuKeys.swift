@@ -81,6 +81,9 @@ extension FrontEndModel {
         if MenuPointer.takesOver(fromX: rest.x, fromY: rest.y, toX: point.x, toY: point.y) {
             menuMouse = point
             menu.clear()
+            // The backdrop follows the pointer again: the card under it (if any) claims it back
+            // when its keyboard highlight goes (ModeButton)
+            if screen == .menu, menuPage == .modes { hoverMode = nil }
         }
     }
 }

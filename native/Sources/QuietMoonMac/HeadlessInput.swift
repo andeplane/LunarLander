@@ -53,7 +53,8 @@ extension Key {
 final class ScriptedInput {
     var started = false
     var script: InputScript?
-    var pendingShots: [Double] = []
+    /// Run time and file name of each --ui-shot still to write, earliest first.
+    var pendingShots: [(time: Double, name: String)] = []
     var lastState = ""
 }
 
@@ -63,7 +64,8 @@ extension GameController {
         let run = scripted
         if !run.started {
             run.started = true
-            run.pendingShots = options.uiShotTimes.sorted()
+            let times = options.uiShotTimes.sorted()
+            run.pendingShots = Array(zip(times, ShotNames.names(times: times))).map { (time: $0.0, name: $0.1) }
             if let text = options.keysScript {
                 run.script = InputScript(text)
                 if run.script == nil {
@@ -118,12 +120,12 @@ extension GameController {
 
     /// Called by `headlessFrame` after the scene is rendered into `target`.
     func writeUIShots(_ target: MTLTexture, time: Double) {
-        guard let next = scripted.pendingShots.first, time >= next else { return }
+        guard let next = scripted.pendingShots.first, time >= next.time else { return }
         scripted.pendingShots.removeFirst()
-        let name = next == next.rounded() ? String(format: "ui_%03.0f.png", next) : String(format: "ui_%05.1f.png", next)
+        let name = next.name
         let url = URL(fileURLWithPath: options.snapshotDir).appendingPathComponent(name)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard let backdrop = Self.image(of: target) else {
+        guard let backdrop = image(of: target) else {
             print("UISHOT failed (could not read the frame)")
             fflush(stdout)
             return
@@ -157,10 +159,32 @@ extension GameController {
         fflush(stdout)
     }
 
-    private static func image(of texture: MTLTexture) -> CGImage? {
+    /// The frame as an sRGB image. An --hdr target (rgba16Float, 1 = SDR white) is clipped at
+    /// SDR white, as the PNG of an HDR snapshot is.
+    private func image(of texture: MTLTexture) -> CGImage? {
         let w = texture.width, h = texture.height, rowBytes = w * 4
         var bytes = [UInt8](repeating: 0, count: rowBytes * h)
-        texture.getBytes(&bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        switch texture.pixelFormat {
+        case .bgra8Unorm_srgb, .bgra8Unorm:
+            texture.getBytes(&bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        case .rgba16Float:
+            var halfs = [UInt16](repeating: 0, count: w * h * 4)
+            texture.getBytes(&halfs, bytesPerRow: w * 8, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            func encode(_ linear: Float) -> UInt8 {
+                let c = min(max(linear, 0), 1)
+                let e = c <= 0.0031308 ? c * 12.92 : 1.055 * powf(c, 1 / 2.4) - 0.055
+                return UInt8((e * 255).rounded())
+            }
+            for i in 0..<(w * h) {
+                // RGBA halfs in, BGRX bytes out
+                bytes[i * 4] = encode(halfToFloat(halfs[i * 4 + 2]))
+                bytes[i * 4 + 1] = encode(halfToFloat(halfs[i * 4 + 1]))
+                bytes[i * 4 + 2] = encode(halfToFloat(halfs[i * 4]))
+            }
+        default:
+            print("UISHOT cannot read a \(texture.pixelFormat.rawValue) frame (pixel format)")
+            return nil
+        }
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes, space: space,
