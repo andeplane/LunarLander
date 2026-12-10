@@ -242,7 +242,7 @@ final class LowRoadMode {
         let s = road.plover
         let tanks = ClimbGauge.tanks(propellantKg: s.fuel, dryKg: road.config.ploverDryMass)
         d.climb = tanks
-        d.climbText = "\(Int(max(0, tanks).rounded(.down)))"
+        d.climbText = ClimbGauge.text(tanks)
         d.height = String(format: "%.1f km", road.heightAboveMean / 1000)
         d.speed = String(format: "%.0f m/s", road.speed)
         let radial = simd_dot(s.velocity, simd_normalize(s.position))

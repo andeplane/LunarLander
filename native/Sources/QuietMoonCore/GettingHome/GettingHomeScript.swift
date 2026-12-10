@@ -56,7 +56,7 @@ public enum GettingHomeScript {
         case .heronPass(let orbit) where orbit == 66:
             if let plan, plan.tanks >= 100 {
                 return [StoryLine(.teo, "Sixty-six. How's the road?"),
-                        StoryLine(.kaia, "Dark in the valleys. \(spoken(plan.packs).sentenceCased) packs. \(spoken(Int(plan.tanks.rounded(.down))).sentenceCased) at the Porch."),
+                        StoryLine(.kaia, "Dark in the valleys. \(spoken(plan.packs).sentenceCased) packs. \(spoken(ClimbGauge.reading(plan.tanks)).sentenceCased) at the Porch."),
                         StoryLine(.teo, "The ordinary road, then. Sixty-seven I come over high and we set clocks.", duration: 6)]
             }
             return [StoryLine(.teo, "Sixty-six. How's the road?"),
@@ -83,7 +83,7 @@ public enum GettingHomeScript {
     }
 
     private static func dropped(loaded: Int, kept: Int, tanks: Double) -> String {
-        let load = spoken(Int(tanks.rounded(.down)))
+        let load = spoken(ClimbGauge.reading(tanks))
         let gone = loaded - kept
         if gone <= 0 {
             return "Teo. \(spoken(loaded).sentenceCased) \(loaded == 1 ? "pack" : "packs") came out of the Well. I'll load \(load)."

@@ -348,4 +348,14 @@ final class GettingHomeTests: XCTestCase {
         let one = GettingHomeScript.drive(.dropped(packs: 1), plan: nil)
         XCTAssertEqual(one.first?.text.hasPrefix("One pack stands"), true)
     }
+
+    func testGaugeReadsWholePointsAfterTheRocketEquation() {
+        var state = CampaignState()
+        state.ploverDryKg = PloverSpec.strippedDryKg
+        state.setTanks(84)
+        XCTAssertEqual(ClimbGauge.reading(state.tanks), 84)
+        XCTAssertEqual(ClimbGauge.text(state.tanks), "84")
+        state.ploverPropellantKg += 3 * PloverSpec.packKg
+        XCTAssertEqual(ClimbGauge.reading(state.tanks), 96)
+    }
 }

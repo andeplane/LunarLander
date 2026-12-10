@@ -369,9 +369,9 @@ final class HomePhase: CampaignPhaseHost {
             slug: HomeClock.statusLine(hours: drive.hours, tanks: drive.tanksAtPorch),
             paragraphs: [
                 String(format: "Keep all %d: %.1f km/h. The Porch at %@, the last pack in at %@. CLIMB %.0f, a real climb, but not on the window. Heron's next pass is at L+110, and no time for anything but the pump.",
-                       all, HomeClock.buggySpeed(packs: all), clock(six.arrival), clock(six.fuelled), tanksWithAllPacks(all).rounded(.down)),
+                       all, HomeClock.buggySpeed(packs: all), clock(six.arrival), clock(six.fuelled), Double(ClimbGauge.reading(tanksWithAllPacks(all)))),
                 String(format: "Drop to three: 12.5 km/h. The Porch at %@, pumped by %@ for the window pass. CLIMB %.0f, and Jonah's pencil says ninety-five: the low road. And an hour at the Porch.",
-                       clock(three.arrival), clock(three.fuelled), tanksWithAllPacks(3).rounded(.down)),
+                       clock(three.arrival), clock(three.fuelled), Double(ClimbGauge.reading(tanksWithAllPacks(3)))),
             ],
             figure: String(format: "%.0f", drive.tanksAtPorch), figureCaption: "CLIMB IN THE PLOVER NOW",
             button: "DROP TO THREE", secondaryButton: "KEEP ALL \(all)", lockSeconds: 1.2)
