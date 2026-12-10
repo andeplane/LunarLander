@@ -41,6 +41,8 @@ code = code.replace('#include <metal_stdlib>', '#include "metal_stub.h"')
 # Vector constructors become variadic helpers; float literals get an f so they stay float
 code = re.sub(r'\b(float|int|uint|half)([234])\(', r'make_\1\2(', code)
 code = re.sub(r'\bpacked_float3\(', 'make_float3(', code)
+# Function constants are set when a pipeline is built: stand in with a value
+code = re.sub(r'(constant\s+bool\s+\w+)\s*\[\[function_constant\(\d+\)\]\];', r'\1 = false;', code)
 number = r'(?<![\w.])(\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+)(?![\w.])'
 code = re.sub(number, r'\1f', code)
 with tempfile.NamedTemporaryFile('w', suffix='.cpp', delete=False) as f:

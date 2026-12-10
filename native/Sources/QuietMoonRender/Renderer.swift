@@ -21,6 +21,8 @@ struct FrameUniforms {
     var params0: SIMD4<Float>
     var params1: SIMD4<Float>
     var skyRotation: SIMD4<Float>   // quaternion (ix, iy, iz, r): local sky -> world
+    /// A pit cut out of the terrain: axis x/z, mouth radius (0 = none). See WellHoleShaders.swift.
+    var hole: SIMD4<Float> = .zero
 }
 
 struct DrawUniforms {
@@ -45,6 +47,9 @@ public struct SceneState {
     public var impactPoint: SIMD3<Double>? = nil
     /// The Apollo rover, when driving.
     public var rover: RoverPose? = nil
+    /// More rovers standing still (another crew's, in the story). They share the rover's moving
+    /// shadow map when they are near it.
+    public var parkedRovers: [RoverPose] = []
     public var padRadius: Double = 10
     public var time: Double = 0
     /// True while the game is frozen (menu, pause): dust and tracks stop where they are.
@@ -53,6 +58,8 @@ public struct SceneState {
     public var orbit: OrbitScene? = nil
     /// Story props (stakes, cairns, the mirror, a shelter, another lander): see Props/PropRenderer.swift.
     public var props: [PropInstance] = []
+    /// The Well (The Long Quiet, phase 3): the pit, the crew's things, packs and lines.
+    public var well: WellScene? = nil
     public init() {}
 }
 
@@ -111,6 +118,9 @@ public final class Renderer {
     public let depthFormat: MTLPixelFormat = .depth32Float
 
     private let terrainPipeline: MTLRenderPipelineState
+    /// The same with the Well's mouth cut out (WELL_HOLE): only used while a pit is in the scene.
+    private let terrainHolePipeline: MTLRenderPipelineState
+    private var wellRenderer: WellRenderer?
     private let rockPipeline: MTLRenderPipelineState
     private(set) var rockLibrary: RockLibrary?
     private lazy var heroRocks = HeroRocks(device: device)
@@ -235,15 +245,16 @@ public final class Renderer {
         #else
         surface = SurfaceClipmap(device: device, terrain: terrainConfig)
         #endif
-        let lib = try device.makeLibrary(source: shaderSource + surfaceEffectsShaderSource, options: nil)
+        let lib = try device.makeLibrary(source: shaderSource + surfaceEffectsShaderSource + wellShaderSource, options: nil)
         library = lib
         effects = try SurfaceEffects(device: device, library: lib, colorFormat: hdrFormat, depthFormat: depthFormat,
                                      sampleCount: sampleCount)
 
-        func pipeline(_ vs: String, _ fs: String, blend: Bool = false, depth: Bool = true) throws -> MTLRenderPipelineState {
+        func pipeline(_ vs: String, _ fs: String, blend: Bool = false, depth: Bool = true,
+                      constants: MTLFunctionConstantValues? = nil) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = lib.makeFunction(name: vs)
-            d.fragmentFunction = lib.makeFunction(name: fs)
+            d.fragmentFunction = try constants.map { try lib.makeFunction(name: fs, constantValues: $0) } ?? lib.makeFunction(name: fs)
             d.colorAttachments[0].pixelFormat = .rgba16Float
             if blend {
                 let c = d.colorAttachments[0]!
@@ -258,7 +269,13 @@ public final class Renderer {
             d.rasterSampleCount = 4
             return try device.makeRenderPipelineState(descriptor: d)
         }
-        terrainPipeline = try pipeline("mesh_vertex", "terrain_fragment")
+        // terrain_fragment declares a function constant, so both variants are made with values for it
+        let holeOff = MTLFunctionConstantValues(), holeOn = MTLFunctionConstantValues()
+        var off = false, on = true
+        holeOff.setConstantValue(&off, type: .bool, index: 20)
+        holeOn.setConstantValue(&on, type: .bool, index: 20)
+        terrainPipeline = try pipeline("mesh_vertex", "terrain_fragment", constants: holeOff)
+        terrainHolePipeline = try pipeline("mesh_vertex", "terrain_fragment", constants: holeOn)
         meshPipeline = try pipeline("mesh_vertex", "mesh_fragment")
         rockPipeline = try pipeline("rock_vertex", "rock_fragment")
         modelPipeline = try pipeline("model_vertex", "model_fragment")
@@ -305,6 +322,8 @@ public final class Renderer {
         cylinder = SimpleMesh.cylinder(device: device)
         beaconMesh = SimpleMesh.cylinder(device: device, segments: 12, topRadius: 0.5 / 0.9)
         shadows.props = propRenderer
+        wellRenderer = try WellRenderer(device: device, library: lib, sampleCount: sampleCount, colorFormat: hdrFormat,
+                                        depthFormat: depthFormat)
     }
 
     /// Loads every game asset by file name (see QuietMoonAssets).
@@ -459,8 +478,10 @@ public final class Renderer {
         // Sun elevation relative to the local horizon (curvature tilts the sky as you travel)
         let fade = smoothstepD(-0.1, 0.1, sun.y)
         let adapted = viewAdaptation.output
-        let exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade) * adapted.exposureScale
-        return FrameUniforms(
+        var exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade) * adapted.exposureScale
+        // Eyes open to the dark at the bottom of the Well
+        if let well = scene.well { exposure *= well.exposureBoost }
+        var f = FrameUniforms(
             viewProj: viewProj,
             invViewProj: viewProj.inverse,
             cameraPos: SIMD4<Float>(cam.position.float3, 0),
@@ -470,6 +491,10 @@ public final class Renderer {
             params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness * adapted.starVisibility)],
             skyRotation: [Float(lighting.skyRotation.imag.x), Float(lighting.skyRotation.imag.y),
                           Float(lighting.skyRotation.imag.z), Float(lighting.skyRotation.real)])
+        if let well = scene.well {
+            f.hole = [Float(well.site.center.x), Float(well.site.center.y), Float(WellSite.mouthRadius), 0]
+        }
+        return f
     }
 
     /// Updates streaming and renders one frame into `drawable`.
@@ -558,12 +583,20 @@ public final class Renderer {
         }
         // The rover takes the moving shadow map while driving (the parked lander is far away).
         if surface, let rover = scene.rover, let model = roverModel {
-            let base = simd_float4x4(translation: (rover.position - scene.camera.position).float3) * simd_float4x4(rover.orientation.floatQuat)
-            landerShadow = (rover.position, model.instances(rover, includeCrew: true).map { ($0.0.mesh, base * $0.1) })
+            // Parked rovers close enough share the map (it covers 24 m), centred between them
+            let near = scene.parkedRovers.filter { simd_distance($0.position, rover.position) < 14 }
+            let center = (near.reduce(rover.position) { $0 + $1.position }) / Double(near.count + 1)
+            var casters: [(SimpleMesh, simd_float4x4)] = []
+            for pose in [rover] + near {
+                let base = simd_float4x4(translation: (pose.position - scene.camera.position).float3) * simd_float4x4(pose.orientation.floatQuat)
+                casters += model.instances(pose, includeCrew: pose.crewAboard).map { ($0.0.mesh, base * $0.1) }
+            }
+            landerShadow = (center, casters)
         }
         if surface { effects.update(scene: scene, terrain: terrain, sampler: terrainSampler, cmd: cmd) }
         propRenderer.update(surface ? scene.props : [])
         shadows.contactEnabled = contactShading
+        shadows.hole = scene.well.map { SIMD3($0.site.center.x, $0.site.center.y, WellSite.mouthRadius) }
         let shadowFrame = !surface ? ShadowFrame.neutral : shadows.update(cmd: cmd, cameraPosition: scene.camera.position,
                                          cameraForward: scene.camera.orientation.act(SIMD3<Double>(0, 0, -1)), groundHeight: groundHeight,
                                          sun: lighting.sunDirection, planetRadius: lighting.planetRadius,
@@ -782,7 +815,7 @@ public final class Renderer {
         enc.setFragmentSamplerState(detailSampler, index: 2)
 
         // Terrain
-        enc.setRenderPipelineState(terrainPipeline)
+        enc.setRenderPipelineState(scene.well == nil ? terrainPipeline : terrainHolePipeline)
         enc.setDepthStencilState(depthWrite)
         enc.setFrontFacing(.counterClockwise)
         enc.setCullMode(.back)
@@ -891,21 +924,23 @@ public final class Renderer {
             enc.setCullMode(.back)
         }
         // Rover
-        if let rover = scene.rover, let model = roverModel {
-            let base = simd_float4x4(translation: (rover.position - cam.position).float3) * simd_float4x4(rover.orientation.floatQuat)
+        if let model = roverModel, !(scene.rover == nil && scene.parkedRovers.isEmpty) {
             enc.setRenderPipelineState(roverPipeline)
             enc.setCullMode(.none)
-            for (part, local) in model.instances(rover, includeCrew: rover.drawCrew) {
-                var draw = DrawUniforms(model: base * local, color: part.color, emissive: .zero,
-                                        flags: [1, 0, part.map == nil ? 0 : 1, 0])
-                var material = part.material
-                enc.setFragmentBytes(&material, length: MemoryLayout<RoverMaterialUniforms>.stride, index: 5)
-                enc.setVertexBuffer(part.uvs, offset: 0, index: 6)
-                enc.setFragmentTexture(part.map, index: 8)
-                enc.setFragmentTexture(part.alphaMap, index: 9)
-                drawMesh(enc, part.mesh, &draw, &frame)
-                drawCalls += 1
-                triangles += part.mesh.indexCount / 3
+            for rover in (scene.rover.map { [$0] } ?? []) + scene.parkedRovers {
+                let base = simd_float4x4(translation: (rover.position - cam.position).float3) * simd_float4x4(rover.orientation.floatQuat)
+                for (part, local) in model.instances(rover, includeCrew: rover.drawCrew && rover.crewAboard) {
+                    var draw = DrawUniforms(model: base * local, color: part.color, emissive: .zero,
+                                            flags: [1, 0, part.map == nil ? 0 : 1, 0])
+                    var material = part.material
+                    enc.setFragmentBytes(&material, length: MemoryLayout<RoverMaterialUniforms>.stride, index: 5)
+                    enc.setVertexBuffer(part.uvs, offset: 0, index: 6)
+                    enc.setFragmentTexture(part.map, index: 8)
+                    enc.setFragmentTexture(part.alphaMap, index: 9)
+                    drawMesh(enc, part.mesh, &draw, &frame)
+                    drawCalls += 1
+                    triangles += part.mesh.indexCount / 3
+                }
             }
             enc.setCullMode(.back)
         }
@@ -914,6 +949,14 @@ public final class Renderer {
                                           rock: rockPipeline, model: modelPipeline)
         drawCalls += propStats.calls
         triangles += propStats.triangles
+        // The Well: walls, floor, the crew's things, packs and lines
+        if let well = scene.well, let wellRenderer {
+            let ts = terrainSampler
+            let stats = wellRenderer.draw(enc: enc, camera: cam.position, well: well, frame: &frame, time: scene.time,
+                                          depth: depthWrite, ground: { ts.height($0, $1) })
+            drawCalls += stats.calls
+            triangles += stats.triangles
+        }
         enc.setRenderPipelineState(meshPipeline)
         if let lp = scene.landerPosition, scene.drawLander {
             let base = simd_float4x4(translation: (lp - cam.position).float3) * simd_float4x4(scene.landerOrientation.floatQuat)

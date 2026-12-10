@@ -14,6 +14,7 @@ struct FrameUniforms {
     float4 params0;         // planetRadius, ambientFill, backscatter, oppositionSurge
     float4 params1;         // exposure, time, sunHorizonFade, starBrightness
     float4 skyRotation;     // quaternion: local sky -> world (curvature from travel)
+    float4 hole;            // a pit cut out of the terrain: xy = axis (world x/z), z = mouth radius (0 = none); see WellHoleShaders.swift
 };
 
 struct DrawUniforms {
@@ -38,6 +39,7 @@ struct ContactUniforms {
 struct ShadowPassUniforms {
     float4x4 lightViewProj; // camera-relative world -> light clip
     float4 warp;            // xy = curvature centre, z = 1/(2R)
+    float4 hole;            // the Well's mouth: xy = centre relative to the camera, z = radius (0 = none)
 };
 
 constant float3 MOON_SOIL_COLOR = float3(0.122, 0.110, 0.094);
@@ -392,12 +394,14 @@ static float3 moonCraterField(float2 p, float footprint, float2 cut) {
 #define CONTACT_ARGS constant ContactUniforms& cu [[buffer(6)]]
 
 \#(surfaceMapShaderSource)
+\#(wellHoleShaderSource)
 /// Terrain: fine regolith detail and broader relief, all anchored in world metres (TERRAIN_SURFACE).
 /// d.flags.z = vertex spacing of the mesh being drawn (m).
 fragment float4 terrain_fragment(VSOut in [[stage_in]], constant FrameUniforms& f [[buffer(2)]],
                                  constant DrawUniforms& d [[buffer(3)]], SHADOW_ARGS,
                                  texture2d<float> detailMap [[texture(6)]], sampler detailSampler [[sampler(2)]],
                                  SURFACE_MAP_ARGS) {
+    if (WELL_HOLE && wellInHole(f, in.rel.xz + f.cameraPos.xz)) discard_fragment();
     float3 meshNormal = normalize(in.normal);
     // World xz in metres (float keeps sub-millimetre precision within ~10 km of the origin)
     float2 groundPos = in.rel.xz + f.cameraPos.xz;
@@ -507,6 +511,8 @@ vertex RockVSOut rock_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.tint = r.color.rgb;
     o.footing = float2((float3(positions[vid]).y - r.color.a) * length(c1), 0.5 * (length(c0) + length(c2)));
     o.position = curvedClip(f, rel, d.flags.x, o.viewRel);
+    // Rocks standing over a pit's mouth fell in long ago: collapse the whole instance
+    if (wellInHole(f, m[3].xz + f.cameraPos.xz)) o.position = float4(2.0, 2.0, 2.0, 1.0);
     return o;
 }
 
@@ -515,7 +521,10 @@ vertex float4 rock_shadow_vertex(uint vid [[vertex_id]], uint iid [[instance_id]
                                  constant ShadowPassUniforms& s [[buffer(2)]],
                                  constant DrawUniforms& d [[buffer(3)]],
                                  const device RockInstance* rocks [[buffer(5)]]) {
-    float3 p = (d.model * (rocks[iid].model * float4(float3(positions[vid]), 1.0))).xyz;
+    float4x4 m = d.model * rocks[iid].model;
+    // Rocks over the Well's mouth are not drawn, so they cast nothing either
+    if (wellInHoleAt(s.hole, m[3].xz)) return float4(2.0, 2.0, 2.0, 1.0);
+    float3 p = (m * float4(float3(positions[vid]), 1.0)).xyz;
     float2 fc = p.xz - s.warp.xy;
     p.y -= dot(fc, fc) * s.warp.z;
     return s.lightViewProj * float4(p, 1.0);
@@ -637,6 +646,10 @@ vertex PebbleVSOut pebble_vertex(uint vid [[vertex_id]], uint iid [[instance_id]
     o.normal = n;
     o.chipSurface = surface;
     o.position = curvedClip(f, rel, d.flags.x, o.viewRel);
+    // Test the stone's centre, not the vertex: a stone cut in half by the outline would stretch
+    // its moved corners across the screen
+    const device float* stone = stones + iid * 15;
+    if (wellInHole(f, float2(stone[0], stone[2]))) o.position = float4(2.0, 2.0, 2.0, 1.0);
     return o;
 }
 
@@ -648,7 +661,9 @@ vertex float4 pebble_shadow_vertex(uint vid [[vertex_id]], uint iid [[instance_i
                                    const device float* stones [[buffer(5)]],
                                    constant PebbleUniforms& pu [[buffer(7)]]) {
     float3 n, surface;
-    float3 world = chipPosition(stones + iid * 15, float3(positions[vid]), float3(normals[vid]), pu, n, surface);
+    const device float* stone = stones + iid * 15;
+    if (wellInHoleAt(s.hole, float2(stone[0], stone[2]) + d.model[3].xz)) return float4(2.0, 2.0, 2.0, 1.0);
+    float3 world = chipPosition(stone, float3(positions[vid]), float3(normals[vid]), pu, n, surface);
     float3 p = world + d.model[3].xyz;   // model translation = -camera (camera-relative)
     float2 fc = p.xz - s.warp.xy;
     p.y -= dot(fc, fc) * s.warp.z;

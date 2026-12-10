@@ -34,7 +34,8 @@ enum CampaignPhases {
     static func make(_ id: CampaignPhaseID) -> CampaignPhaseHost? {
         switch id {
         case .descent: return DescentPhase()
-        case .trail, .well, .home: return nil
+        case .well: return WellPhaseHost()
+        case .trail, .home: return nil
         }
     }
 
