@@ -61,6 +61,15 @@ final class WellPhaseHost: CampaignPhaseHost {
         } else {
             site = WellSite.find(near: Self.defaultSearchPoint, ground: ground)
         }
+        // Without the trail behind it, the Plover as the trail leaves it at the Porch: stripped.
+        // The propellant the descent landed with stays (stripping alone turns its 78 into 84);
+        // with no landing either, the story's 84.
+        if !state.completed.contains(.trail), state.ploverDryKg != PloverSpec.strippedDryKg {
+            director.update { s in
+                s.ploverDryKg = PloverSpec.strippedDryKg
+                if !s.completed.contains(.descent) { s.setTanks(84) }
+            }
+        }
         // What she arrives with. A restart from a checkpoint begins from these again and replays
         // the phase to the checkpoint's stage (the saved state's clock and bottles are already spent).
         let start: (clock: Double, spares: Int, battery: Double)
