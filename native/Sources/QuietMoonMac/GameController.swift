@@ -388,7 +388,7 @@ final class GameController: NSObject, MTKViewDelegate {
             driving = false
             orbiting = false
             // The campaign parks its own rover; a later Drive the Rover starts afresh
-            lastPlayed = .nothing
+            lastPlayed = .campaign
             campaign.start(game: self, newGame: newGame)
             syncMode()
             focusGame()

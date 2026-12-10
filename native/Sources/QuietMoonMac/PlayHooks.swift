@@ -79,7 +79,8 @@ extension GameController {
     /// First Explore entry of the app run: beside the landing site, looking at it.
     func exploreStart() -> ExploreStart {
         var subject = padCentre
-        if landerOnGround {
+        // Beside the landed lander, unless the campaign left it somewhere far off
+        if landerOnGround && lastPlayed != .campaign {
             let p = game.body.position
             subject = SIMD3(p.x, sampler.height(p.x, p.z), p.z)
         }

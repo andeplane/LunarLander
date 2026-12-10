@@ -94,6 +94,9 @@ extension GameController {
             shift: keys.isDown(Key.shift) || keys.isDown(Key.rightShift),
             activate: pressed.contains(Key.returnKey) || pressed.contains(Key.space))
         guard front.menuKeys(now) else { return pressed }
+        // Return or Space chose a button: the game must not see them as held (Space is full
+        // thrust after Continue) until they are let go
+        keys.blockHeld()
         return pressed.subtracting([Key.returnKey, Key.space])
     }
 }

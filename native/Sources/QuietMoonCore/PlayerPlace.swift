@@ -12,6 +12,8 @@ import simd
 /// The mode the player was in most recently during this app run.
 public enum LastPlayed: Equatable, Sendable {
     case nothing, explore, lander, rover
+    /// The Long Quiet: it drives a rover of its own and leaves it (and the lander) far away.
+    case campaign
 }
 
 /// The pose Explore begins with the first time it is entered: near the ground beside the
@@ -102,7 +104,7 @@ public struct RoverStart: Equatable, Sendable {
     public static func keepsRover(last: LastPlayed, landerOnGround: Bool) -> Bool {
         switch last {
         case .rover, .nothing: return true
-        case .explore: return false
+        case .explore, .campaign: return false
         case .lander: return !landerOnGround
         }
     }
@@ -117,8 +119,8 @@ public struct RoverStart: Equatable, Sendable {
         if last == .explore, let explorer {
             return RoverStart(origin: explorer.position, offset: .zero, yaw: explorer.yaw)
         }
-        // Beside the landed lander, clear of its legs
-        if let lander {
+        // Beside the landed lander, clear of its legs (not one the campaign left somewhere)
+        if last != .campaign, let lander {
             let h = lander.heading
             return RoverStart(origin: lander.position, offset: SIMD3(cos(h), 0, -sin(h)) * sideDistance, yaw: h)
         }

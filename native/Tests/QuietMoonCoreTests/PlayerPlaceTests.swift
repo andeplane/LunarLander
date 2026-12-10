@@ -113,6 +113,11 @@ final class PlayerPlaceTests: XCTestCase {
             // Explored since: it moves under the camera
             XCTAssertFalse(RoverStart.keepsRover(last: .explore, landerOnGround: landed))
         }
+        // Nothing played since the app started: whatever rover there is stays
+        XCTAssertTrue(RoverStart.keepsRover(last: .nothing, landerOnGround: false))
+        // After the campaign: never the campaign's buggy, wherever it was left
+        XCTAssertFalse(RoverStart.keepsRover(last: .campaign, landerOnGround: false))
+        XCTAssertFalse(RoverStart.keepsRover(last: .campaign, landerOnGround: true))
         // Landed since: it moves beside the lander. A lander left in the air is nowhere to park
         XCTAssertFalse(RoverStart.keepsRover(last: .lander, landerOnGround: true))
         XCTAssertTrue(RoverStart.keepsRover(last: .lander, landerOnGround: false))

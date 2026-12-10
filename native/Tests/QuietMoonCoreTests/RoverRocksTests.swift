@@ -352,6 +352,7 @@ final class RoverRocksTests: XCTestCase {
             let ground = RoverRockGround(base: FlatGround(), source: rocks)
             let rover = RoverBody(ground: ground, spawn: [0, 0.71, 0])
             advance(rover, on: ground, 0.5)
+            let rest = rover.position.y
             var deepest = 0.0, fastest = 0.0, highest = 0.0, step = 0, touched = 0
             advance(rover, on: ground, 10) {
                 step += 1
@@ -370,7 +371,8 @@ final class RoverRocksTests: XCTestCase {
             XCTAssertLessThan(highest, 3.5, "run \(run)")
             XCTAssertGreaterThan(rover.position.y, 0.2, "run \(run)")
             // The drive did meet rocks: the rover left its line or its chassis touched one
-            XCTAssertTrue(touched > 0 || highest > 0.75, "run \(run)")
+            // (climbing one lifts the chassis well above its settled height on the flat)
+            XCTAssertTrue(touched > 0 || highest > rest + 0.25, "run \(run)")
             deepestEver = max(deepestEver, deepest)
         }
         XCTAssertLessThan(deepestEver, 0.08)
