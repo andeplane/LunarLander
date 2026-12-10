@@ -12,6 +12,7 @@ import type { TerrainColliderManager } from '../physics/TerrainColliderManager';
 import { DEFAULT_PLANET_RADIUS, MAX_PIXEL_RATIO, COMPOSER_MSAA_SAMPLES, MAX_FPS } from './EngineSettings';
 import type { CameraConfig } from '../types';
 import { exposureForSun } from '../rendering/exposure';
+import { ViewAdaptation } from '../rendering/viewAdaptation';
 import { SunShadows, type SunShadowFrameState } from '../rendering/SunShadows';
 
 /**
@@ -93,6 +94,10 @@ export class Engine {
   
   // Reusable vector for camera direction calculation
   private cameraForward: THREE.Vector3 = new THREE.Vector3();
+
+  // Eye adaptation to the view: darker towards the Sun and Earth, stars wash
+  // out while the eye is light adapted (see rendering/viewAdaptation.ts)
+  private readonly viewAdaptation = new ViewAdaptation();
 
   constructor(canvas: HTMLCanvasElement, cameraOptions?: Pick<CameraConfig, 'fov' | 'near' | 'far'>) {
     // Initialize renderer
@@ -412,6 +417,24 @@ export class Engine {
   }
 
   /**
+   * Turn eye adaptation (exposure and star field following the view) on or off.
+   */
+  /**
+   * Adapt straight to the next view instead of easing from the last one
+   * (after a camera cut such as a mode switch).
+   */
+  resetViewAdaptation(): void {
+    this.viewAdaptation.reset();
+    this.requestRender();
+  }
+
+  setViewAdaptationEnabled(enabled: boolean): void {
+    if (this.viewAdaptation.enabled === enabled) return;
+    this.viewAdaptation.enabled = enabled;
+    this.requestRender();
+  }
+
+  /**
    * Stop the render loop
    */
   stop(): void {
@@ -505,8 +528,22 @@ export class Engine {
         this.chunkManager.setSunDirection(sunDirection);
         this.chunkManager.setSunHorizonFade(sunHorizonFade);
 
-        const exposure = exposureForSun(sunDirection.y, sunHorizonFade);
-        if (Math.abs(exposure - this.renderer.toneMappingExposure) > 1e-3) {
+        this.camera.getWorldDirection(this.cameraForward);
+        const adapted = this.viewAdaptation.update(
+          {
+            forward: this.cameraForward,
+            fovY: THREE.MathUtils.degToRad(this.camera.fov),
+            aspect: this.camera.aspect,
+            sunDirection,
+            sunHorizonFade,
+            earthDirection: this.celestialSystem.getEarthDirectionForObserver(),
+          },
+          deltaTime
+        );
+        this.celestialSystem.setStarVisibility(adapted.starVisibility);
+        const exposure = exposureForSun(sunDirection.y, sunHorizonFade) * adapted.exposureScale;
+        // Small steps keep the render going while the eye is still adapting
+        if (Math.abs(exposure - this.renderer.toneMappingExposure) > 1e-4) {
           this.renderer.toneMappingExposure = exposure;
           this.requestRender();
         }

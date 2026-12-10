@@ -33,7 +33,7 @@ protocol CampaignPhaseHost: AnyObject {
 enum CampaignPhases {
     static func make(_ id: CampaignPhaseID) -> CampaignPhaseHost? {
         switch id {
-        case .descent: return nil
+        case .descent: return DescentPhase()
         case .well: return WellPhaseHost()
         case .trail, .home: return nil
         }
@@ -108,6 +108,8 @@ final class CampaignController {
 
     /// Unattended runs (--campaign with --autoplay): cards press themselves after this many seconds.
     var autoCards: Double?
+    /// Print story lines and cards (headless and autoplay runs).
+    var logStory = false
 
     /// Starts the campaign: a new game from phase 1, or the saved one where it was left.
     /// `phase` and `checkpoint` jump there instead (headless checks).
@@ -191,6 +193,7 @@ final class CampaignController {
 
     /// Shows a card; `action(primary)` runs when the player presses its button.
     func showCard(_ card: CampaignCard, action: @escaping (Bool) -> Void) {
+        if logStory { print("CAMPAIGN card \(card.kicker) / \(card.title)\(card.figure.map { " figure=\($0)" } ?? "") tanks=\(String(format: "%.1f", director.state.tanks)) objective=\(director.objectives.current?.id ?? "-")"); fflush(stdout) }
         hud.data.card = card
         cardAction = action
         cardShownAt = time
@@ -225,7 +228,11 @@ final class CampaignController {
         if let wait = autoCards, hud.data.card != nil, time - cardShownAt >= wait { pressCard(primary: true) }
         let cardFrozen = frozen || hud.data.card != nil
         prompt = nil
-        if !cardFrozen { _ = director.tick(dt: dt) }
+        if !cardFrozen, let line = director.tick(dt: dt), logStory {
+            // Headless runs read the story from the log
+            print("CAMPAIGN \(CampaignState.clockText(director.state.clockHours)) \(line.speaker.rawValue.isEmpty ? "-" : line.speaker.rawValue): \(line.text)")
+            fflush(stdout)
+        }
         phase?.update(game: game, director: director, scene: &scene, dt: cardFrozen ? 0 : dt, frozen: cardFrozen)
         if director.phaseComplete, phase != nil, hud.data.card == nil, cardAction == nil {
             // A phase that finished without its own end card moves straight on

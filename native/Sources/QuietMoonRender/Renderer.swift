@@ -147,6 +147,14 @@ public final class Renderer {
         t.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &texel, bytesPerRow: 4)
         return t
     }()
+    /// Black 1x1 texel for Earth maps that are missing (no city lights, clouds or water).
+    private lazy var flatBlack: MTLTexture = {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        let t = device.makeTexture(descriptor: d)!
+        var texel: [UInt8] = [0, 0, 0, 255]
+        t.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &texel, bytesPerRow: 4)
+        return t
+    }()
     /// Draw the boulder fields (when the prototype library is loaded).
     public var drawRocks = true
     private let meshPipeline: MTLRenderPipelineState
@@ -165,6 +173,12 @@ public final class Renderer {
 
     private var starsTexture: MTLTexture?
     private var earthTexture: MTLTexture?
+    /// Surface sky: the Milky Way with its stars removed, the stars as points, Earth's other maps.
+    private var skyGlowTexture: MTLTexture?
+    private var earthNightTexture: MTLTexture?
+    private var earthCloudsTexture: MTLTexture?
+    private var earthWaterTexture: MTLTexture?
+    private var starField: StarField?
     private let box: SimpleMesh
     private let cylinder: SimpleMesh
     private let propRenderer: PropRenderer
@@ -215,6 +229,12 @@ public final class Renderer {
     public private(set) var orbitRenderer: OrbitRenderer?
     /// Tone mapping exposure while SceneState.orbit is set.
     public var orbitExposure: Float = 1.0
+
+    /// Eye adaptation to the view (QuietMoonCore/ViewAdaptation): darker towards the Sun and
+    /// Earth, stars washed out while the eye is light adapted. Set `viewAdaptation.enabled`
+    /// to turn it off. Eased on SceneState.time once per frame, from the head camera.
+    public var viewAdaptation = ViewAdaptation()
+    private var lastAdaptationTime: Double?
 
     public init(device: MTLDevice, terrainConfig: TerrainConfig = .default) throws {
         self.device = device
@@ -309,6 +329,8 @@ public final class Renderer {
     /// Loads every game asset by file name (see QuietMoonAssets).
     public func loadStandardAssets(_ url: (String) -> URL?, rocks: Bool = true, pebbles: Bool = true) {
         loadTextures(stars: url("8k_stars_milky_way.jpg"), earth: url("2k_earth_daymap.jpg"))
+        loadSkyAssets(glow: url("milky-way-glow.jpg"), stars: url("star-points.bin"), earthNight: url("2k_earth_nightmap.jpg"),
+                      earthClouds: url("2k_earth_clouds.jpg"), earthWater: url("2k_earth_specular_map.jpg"))
         loadDetailMaps(regolith: url("regolith-detail.bin"), stone: url("stone-detail.bin"))
         loadLanderModel(url: url("apollo-lm.glb"))
         loadRoverModel(url: url("rover.json"))
@@ -323,6 +345,23 @@ public final class Renderer {
                                                     .textureStorageMode: MTLStorageMode.private.rawValue]
         if let stars { starsTexture = try? loader.newTexture(URL: stars, options: opts) }
         if let earth { earthTexture = try? loader.newTexture(URL: earth, options: opts) }
+    }
+
+    /// Loads the surface sky (see StarField and sky_fragment): Milky Way glow, point stars and
+    /// Earth's night, cloud and water maps. Without them the sky falls back to the photo's stars.
+    public func loadSkyAssets(glow: URL?, stars: URL?, earthNight: URL?, earthClouds: URL?, earthWater: URL?) {
+        let loader = MTKTextureLoader(device: device)
+        let opts: [MTKTextureLoader.Option: Any] = [.SRGB: false, .generateMipmaps: true,
+                                                    .textureStorageMode: MTLStorageMode.private.rawValue]
+        func load(_ url: URL?) -> MTLTexture? { url.flatMap { try? loader.newTexture(URL: $0, options: opts) } }
+        earthNightTexture = load(earthNight)
+        earthCloudsTexture = load(earthClouds)
+        earthWaterTexture = load(earthWater)
+        if let stars, let field = StarField(device: device, url: stars, colorFormat: hdrFormat, depthFormat: depthFormat,
+                                            sampleCount: sampleCount) {
+            starField = field
+            skyGlowTexture = load(glow)
+        }
     }
 
     /// Loads the regolith and stone detail maps baked by scripts/bake-detail.ts.
@@ -415,13 +454,32 @@ public final class Renderer {
         return try device.makeRenderPipelineState(descriptor: d)
     }
 
+    /// Eases the eye adaptation towards what the head camera sees (src/rendering/viewAdaptation.ts).
+    private func updateViewAdaptation(scene: SceneState, aspect: Double) {
+        let sun = lighting.sunDirection
+        // A clock that jumps back (a restarted run, the next Vision preview) or far ahead (a stall),
+        // or the first surface frame after orbit, is a cut: adapt to this view at once
+        var dt = 0.0
+        if let last = lastAdaptationTime, scene.time >= last, scene.time - last < 1 {
+            dt = scene.time - last
+        } else {
+            viewAdaptation.reset()
+        }
+        lastAdaptationTime = scene.time
+        viewAdaptation.update(ViewAdaptation.View(forward: scene.camera.forward, fovY: scene.camera.fovYRadians, aspect: aspect,
+                                                  sunDirection: sun, sunHorizonFade: smoothstepD(-0.1, 0.1, sun.y),
+                                                  earthDirection: lighting.earthDirection), dt: dt)
+    }
+
     private func frameUniforms(scene: SceneState, aspect: Float) -> FrameUniforms {
         let cam = scene.camera
         let viewProj = cam.projection(aspect: aspect) * cam.viewRotation
         let sun = lighting.sunDirection
         // Sun elevation relative to the local horizon (curvature tilts the sky as you travel)
         let fade = smoothstepD(-0.1, 0.1, sun.y)
-        var exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade)
+        let adapted = viewAdaptation.output
+        var exposure = exposureForSun(sunElevationSin: sun.y, sunHorizonFade: fade) * adapted.exposureScale
+        // Eyes open to the dark at the bottom of the Well
         if let well = scene.well { exposure *= well.exposureBoost }
         var f = FrameUniforms(
             viewProj: viewProj,
@@ -430,7 +488,7 @@ public final class Renderer {
             sunDir: SIMD4<Float>(sun.float3, Float(lighting.sunIntensity * fade)),
             earthDir: SIMD4<Float>(lighting.earthDirection.float3, Float(lighting.sunIntensity * lighting.earthshineMultiplier)),
             params0: [Float(lighting.planetRadius), Float(lighting.ambientFill), Float(lighting.backscatter), Float(lighting.oppositionSurge)],
-            params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness)],
+            params1: [Float(exposure), Float(scene.time), Float(fade), Float(lighting.starBrightness * adapted.starVisibility)],
             skyRotation: [Float(lighting.skyRotation.imag.x), Float(lighting.skyRotation.imag.y),
                           Float(lighting.skyRotation.imag.z), Float(lighting.skyRotation.real)])
         if let well = scene.well {
@@ -499,6 +557,11 @@ public final class Renderer {
         }
         if surface, let rocks = rockLibrary, drawRocks {
             heroRocks.update(camera: scene.camera, viewportHeight: lodHeight, terrain: terrain, library: rocks)
+        }
+        if surface {
+            updateViewAdaptation(scene: scene, aspect: Double(first.color.width) / Double(max(first.color.height, 1)))
+        } else {
+            lastAdaptationTime = nil
         }
         ensureTargets(width: width, height: height)
         if tonemapPipeline == nil || tonemapFormat != first.color.pixelFormat {
@@ -723,11 +786,21 @@ public final class Renderer {
         enc.setRenderPipelineState(skyPipeline)
         enc.setDepthStencilState(depthOff)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 2)
-        enc.setFragmentTexture(starsTexture, index: 0)
+        // The Milky Way glow when the point stars are there to go with it, else the photo with its stars
+        enc.setFragmentTexture(skyGlowTexture ?? starsTexture, index: 0)
         enc.setFragmentTexture(earthTexture, index: 1)
+        enc.setFragmentTexture(earthNightTexture ?? flatBlack, index: 2)
+        enc.setFragmentTexture(earthCloudsTexture ?? flatBlack, index: 3)
+        enc.setFragmentTexture(earthWaterTexture ?? flatBlack, index: 4)
         enc.setFragmentSamplerState(sampler, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         drawCalls += 1
+        if let starField, skyGlowTexture != nil {
+            starField.draw(enc, viewProj: frame.viewProj, skyRotation: frame.skyRotation,
+                           earthDirection: SIMD3<Float>(frame.earthDir.x, frame.earthDir.y, frame.earthDir.z), earthAngularRadius: StarField.earthAngularRadius,
+                           visibility: frame.params1.w / StarField.referenceBrightness, renderHeight: hdrResolved?.height ?? 900)
+            drawCalls += 1
+        }
 
         // Shadow maps for every lit pass
         enc.setFragmentBytes(&shadow, length: MemoryLayout<ShadowFrame>.stride, index: 4)
