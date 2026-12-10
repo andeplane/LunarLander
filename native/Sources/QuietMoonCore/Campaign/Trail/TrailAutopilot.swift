@@ -133,7 +133,7 @@ public final class TrailAutopilot {
         // Watchdog: no progress for a while means a rock or a hole. Back off and turn first; only
         // when that fails twice in a row put the buggy back on its wheels (it costs story time).
         // Episodes only reset after real progress (10 m closer) or on a new goal.
-        let d = simd_distance(p, goal.point)
+        let d = goal.remaining
         if simd_distance(goal.point, lastGoalPoint) > 20 {
             anchorDistance = .infinity
             lastGoalDistance = .infinity
@@ -159,7 +159,8 @@ public final class TrailAutopilot {
                 anchorDistance = .infinity
                 recoveries += 1
                 c.recover = true
-                if d > 12 { c.recoverAt = p + simd_normalize(goal.point - p) * min(25, d - 6) }
+                let ahead = simd_distance(p, goal.point)
+                if ahead > 12 { c.recoverAt = p + simd_normalize(goal.point - p) * min(25, ahead - 6) }
                 debug = "recover"
                 return c
             }
@@ -214,7 +215,15 @@ public final class TrailAutopilot {
         return phase.isActive("rest") && phase.hours < last.set
     }
 
-    fileprivate struct Goal { var point: SIMD2<Double>; var speed: Double; var stop: Bool; var label = "" }
+    fileprivate struct Goal {
+        var point: SIMD2<Double>
+        var speed: Double
+        var stop: Bool
+        var label = ""
+        /// How far there is still to go (along the line while following it), for the stuck
+        /// watchdog: the steering point itself runs ahead of the buggy at the same distance.
+        var remaining = 0.0
+    }
 
     private func goal(phase: TrailPhase, rover: TrailRover) -> Goal? {
         let p = rover.ground
@@ -225,10 +234,11 @@ public final class TrailAutopilot {
             // Follow the line while the target is further along it; leave it for the last stretch
             let here = route.project(p).distance
             let there = route.project(target).distance
-            if simd_distance(p, target) < 70 || there <= here + lookahead {
-                return Goal(point: target, speed: simd_distance(p, target) < 12 ? 1.2 : cruise, stop: false)
+            let direct = simd_distance(p, target)
+            if direct < 70 || there <= here + lookahead {
+                return Goal(point: target, speed: direct < 12 ? 1.2 : cruise, stop: false, remaining: direct)
             }
-            return Goal(point: route.point(at: here + lookahead), speed: cruise, stop: false)
+            return Goal(point: route.point(at: here + lookahead), speed: cruise, stop: false, remaining: there - here + 70)
         }
         func arrive(_ target: SIMD2<Double>, within r: Double, speed: Double = cruise) -> Goal {
             if simd_distance(p, target) <= r { return Goal(point: target, speed: 0, stop: true) }

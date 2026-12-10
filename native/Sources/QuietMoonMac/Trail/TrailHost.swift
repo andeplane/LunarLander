@@ -159,6 +159,8 @@ final class TrailPhaseHost: CampaignPhaseHost {
             state.counts["fenderNotes"] = phase.progress.notes.count
         }
         director.completePhase()
+        // --trail-shots: the result card too
+        if game.options.offscreen, game.options.trailShots { game.queueSnapshot(at: game.runTime + 0.6) }
         let supplies = phase.progress.supplies
         game.campaign.showCard(CampaignCard(
             style: .result, kicker: "PHASE 2 COMPLETE", title: "THE RIM OF THE WELL",
