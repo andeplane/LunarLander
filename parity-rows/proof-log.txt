@@ -1,0 +1,136 @@
+Headless proof runs for the remaining web-parity rows, on main 4294f44 plus the work on
+claude/project-thread-3gtqnn (2026-12-10). 1920x1200 offscreen, no audio, no window
+(each process owned 0 windows). ui_* are the SwiftUI layers over the scene (--ui-shot).
+~/Library/Preferences/QuietMoonMac.plist had the same date, size and sha1 before and after.
+
+Run A (01, 02, 04-09): menus by keyboard, first Explore start, focus loss, rover after Explore
+  QuietMoonMac --offscreen 1920x1200 --no-audio --menu --quit-after 39 \
+    --keys "4:esc,5:down,6:return,6.5:down,6.8:down,9:return,11.5:return,14:scroll=400,14.2:scroll=400,14.4:scroll=400,14.8:scroll=-2000,15:scroll=200,15.2:w~2,17.5:blur,19:up,19.5:return,20.5:return,21.5:4,24:return,25:w~1.5,27:c,30:esc,30.5:up,31:return,32:return,33:1,34.5:return,36:blur" \
+    --ui-shot 5.5,8.5,10.5,13,18.5,23,26,29,35.5,37
+Run B (03, 10-13): campaign by keyboard, campaign pause, rover by the landing site, orbit, lander in flight
+  QuietMoonMac --offscreen 1920x1200 --no-audio --menu --quit-after 56 \
+    --keys "5:down,6:return,7:down,8:down,8.3:down,8.6:down,10:1,12:return,14:scroll=400,...,16:blur,17.5:down,18.5:up,19:return,20:return,21:4,23:return,24:w~4,25:scroll=80,29:blur,30:esc,31:esc,31.5:up,32:return,33:return,34:3,37:return,39:blur,41:up,41.5:return,42.5:return,43.5:2,45:return,46.5:return,50:blur" \
+    --ui-shot 5.5,7.5,9.2,11.5,13.5,17,18,22.5,28,36,40,44.5,46,52
+  (run B was made before the scroll rule learned about orbit: its SCROLL lines in orbit say
+  chaseZoom; run C shows target=nothing there now)
+Run C (14): a campaign story card is not paused by focus loss; the descent after it is
+  QuietMoonMac --offscreen 1920x1200 --no-audio --menu --quit-after 14 --keys "4:5,6:blur,8:return,10:blur,11:scroll=300" --ui-shot 7,12
+Cab panel (20-23): --drive --autoplay --camera cab@4 --rover-bearing 250 (dash in shadow) or 70
+  (dash in the sun), --snapshot 9, without and with --hdr 4
+
+================ Run A log ================
+HEADLESS 1920x1200 snapshots=[]
+UI t=0.76 screen=menu page=modes mode=lander intro=0 highlight=- controls=0 gameHUD=shown tip=-
+OUTPUT hdr=off render=1920x1200 upscaler=none headroom=1.00
+UI t=0.77 screen=menu page=modes mode=lander intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=4.07 screen=menu page=main mode=lander intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=5.07 screen=menu page=main mode=lander intro=0 highlight=play controls=0 gameHUD=hidden tip=-
+UISHOT proof2/ui_005.5.png screen=menu page=main mode=lander intro=0 highlight=play controls=0 gameHUD=hidden tip=-
+UI t=6.05 screen=menu page=modes mode=lander intro=0 highlight=play controls=0 gameHUD=hidden tip=-
+UI t=6.08 screen=menu page=modes mode=lander intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=6.54 screen=menu page=modes mode=lander intro=0 highlight=campaign controls=0 gameHUD=hidden tip=-
+UI t=6.91 screen=menu page=modes mode=lander intro=0 highlight=mode(QuietMoonMac.PlayMode.explore) controls=0 gameHUD=hidden tip=-
+UISHOT proof2/ui_008.5.png screen=menu page=modes mode=lander intro=0 highlight=mode(QuietMoonMac.PlayMode.explore) controls=0 gameHUD=hidden tip=-
+EXPLORE start pos=583.0,3.7,-2741.4 agl=6.0 looksAt=pad 608.1,-3.6,-2761.3
+UI t=9.07 screen=playing mode=explore intro=1 highlight=mode(QuietMoonMac.PlayMode.explore) controls=0 gameHUD=hidden tip=- exploreSpeed=50 explorePos=583.0,3.7,-2741.4 yaw=-0.900 pitch=-0.179
+UI t=9.09 screen=playing mode=explore intro=1 highlight=- controls=0 gameHUD=hidden tip=- exploreSpeed=50 explorePos=583.0,3.7,-2741.4 yaw=-0.900 pitch=-0.179
+UISHOT proof2/ui_010.5.png screen=playing mode=explore intro=1 highlight=- controls=0 gameHUD=hidden tip=- exploreSpeed=50 explorePos=583.0,3.7,-2741.4 yaw=-0.900 pitch=-0.179
+UI t=11.55 screen=playing mode=explore intro=0 highlight=- controls=0 gameHUD=shown tip="The mouse now steers you…" exploreSpeed=50
+UISHOT proof2/ui_013.png screen=playing mode=explore intro=0 highlight=- controls=0 gameHUD=shown tip="The mouse now steers you…" exploreSpeed=50
+SCROLL +400 target=exploreSpeed exploreSpeed=450.0 chaseDistance=16.00
+UI t=14.02 screen=playing mode=explore intro=0 highlight=- controls=0 gameHUD=shown tip="The mouse now steers you…" exploreSpeed=450
+SCROLL +400 target=exploreSpeed exploreSpeed=1000.0 chaseDistance=16.00
+UI t=14.23 screen=playing mode=explore intro=0 highlight=- controls=0 gameHUD=shown tip="The mouse now steers you…" exploreSpeed=1000
+SCROLL +400 target=exploreSpeed exploreSpeed=1000.0 chaseDistance=16.00
+SCROLL -2000 target=exploreSpeed exploreSpeed=1.0 chaseDistance=16.00
+UI t=14.83 screen=playing mode=explore intro=0 highlight=- controls=0 gameHUD=shown tip="The mouse now steers you…" exploreSpeed=1
+SCROLL +200 target=exploreSpeed exploreSpeed=5.0 chaseDistance=16.00
+UI t=15.02 screen=playing mode=explore intro=0 highlight=- controls=0 gameHUD=shown tip="The mouse now steers you…" exploreSpeed=5
+FOCUS lost paused screen=paused
+UI t=17.52 screen=paused mode=explore intro=0 highlight=- controls=0 gameHUD=hidden tip="The mouse now steers you…" exploreSpeed=5 explorePos=584.1,3.7,-2742.3 yaw=-0.900 pitch=-0.179
+UISHOT proof2/ui_018.5.png screen=paused mode=explore intro=0 highlight=- controls=0 gameHUD=hidden tip="The mouse now steers you…" exploreSpeed=5 explorePos=584.1,3.7,-2742.3 yaw=-0.900 pitch=-0.179
+UI t=19.03 screen=paused mode=explore intro=0 highlight=mainMenu controls=0 gameHUD=hidden tip="The mouse now steers you…" exploreSpeed=5 explorePos=584.1,3.7,-2742.3 yaw=-0.900 pitch=-0.179
+UI t=19.58 screen=menu page=main mode=explore intro=0 highlight=mainMenu controls=0 gameHUD=hidden tip=-
+UI t=19.62 screen=menu page=main mode=explore intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=20.54 screen=menu page=modes mode=explore intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+ROVER start last=explore anchor=584.1,-2742.3 pad=608.1,-2761.3 explore=584.1,-2742.3 lander=677.6,-2274.9 in the air
+UI t=21.57 screen=playing mode=rover intro=1 highlight=- controls=0 gameHUD=hidden tip=- roverPos=584.1,-2742.3 trip=0.0
+UISHOT proof2/ui_023.png screen=playing mode=rover intro=1 highlight=- controls=0 gameHUD=hidden tip=- roverPos=584.1,-2742.3 trip=0.0
+UI t=24.02 screen=playing mode=rover intro=0 highlight=- controls=0 gameHUD=shown tip="W drives, A and D steer,…"
+UISHOT proof2/ui_026.png screen=playing mode=rover intro=0 highlight=- controls=0 gameHUD=shown tip="W drives, A and D steer,…"
+UISHOT proof2/ui_029.png screen=playing mode=rover intro=0 highlight=- controls=0 gameHUD=shown tip="W drives, A and D steer,…"
+UI t=30.04 screen=paused mode=rover intro=0 highlight=- controls=0 gameHUD=hidden tip="W drives, A and D steer,…" roverPos=588.4,-2745.7 trip=5.6
+UI t=30.53 screen=paused mode=rover intro=0 highlight=mainMenu controls=0 gameHUD=hidden tip="W drives, A and D steer,…" roverPos=588.4,-2745.7 trip=5.6
+UI t=31.06 screen=menu page=main mode=rover intro=0 highlight=mainMenu controls=0 gameHUD=hidden tip=-
+UI t=31.08 screen=menu page=main mode=rover intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=32.02 screen=menu page=modes mode=rover intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=33.17 screen=playing mode=explore intro=1 highlight=- controls=0 gameHUD=hidden tip=- exploreSpeed=5 explorePos=584.1,3.7,-2742.3 yaw=-0.900 pitch=-0.179
+UI t=34.52 screen=playing mode=explore intro=0 highlight=- controls=0 gameHUD=shown tip="Hold Shift to boost and …" exploreSpeed=5
+UISHOT proof2/ui_035.5.png screen=playing mode=explore intro=0 highlight=- controls=0 gameHUD=shown tip="Hold Shift to boost and …" exploreSpeed=5
+FOCUS lost paused screen=paused
+UI t=36.02 screen=paused mode=explore intro=0 highlight=- controls=0 gameHUD=hidden tip="Hold Shift to boost and …" exploreSpeed=5 explorePos=584.1,3.7,-2742.3 yaw=-0.900 pitch=-0.179
+UISHOT proof2/ui_037.png screen=paused mode=explore intro=0 highlight=- controls=0 gameHUD=hidden tip="Hold Shift to boost and …" exploreSpeed=5 explorePos=584.1,3.7,-2742.3 yaw=-0.900 pitch=-0.179
+
+================ Run B log ================
+HEADLESS 1920x1200 snapshots=[]
+UI t=0.72 screen=menu page=modes mode=lander intro=0 highlight=- controls=0 gameHUD=shown tip=-
+OUTPUT hdr=off render=1920x1200 upscaler=none headroom=1.00
+UI t=0.74 screen=menu page=modes mode=lander intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=5.04 screen=menu page=modes mode=lander intro=0 highlight=campaign controls=0 gameHUD=hidden tip=-
+UISHOT proof1/ui_005.5.png screen=menu page=modes mode=lander intro=0 highlight=campaign controls=0 gameHUD=hidden tip=-
+UI t=6.17 screen=playing mode=lander intro=0 highlight=campaign controls=0 gameHUD=hidden tip=-
+UI t=6.19 screen=playing mode=lander intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UISHOT proof1/ui_007.5.png screen=playing mode=lander intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UISHOT proof1/ui_009.2.png screen=playing mode=lander intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UISHOT proof1/ui_011.5.png screen=playing mode=lander intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=12.32 screen=playing mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+ORBIT t=0.1 alt=18000 clearance=20644.2 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+UISHOT proof1/ui_013.5.png screen=playing mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+SCROLL +400 target=chaseZoom exploreSpeed=50.0 chaseDistance=6.00
+SCROLL +400 target=chaseZoom exploreSpeed=50.0 chaseDistance=6.00
+ORBIT t=2.1 alt=18000 clearance=20107.8 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+SCROLL +400 target=chaseZoom exploreSpeed=50.0 chaseDistance=6.00
+SCROLL -2000 target=chaseZoom exploreSpeed=50.0 chaseDistance=126.00
+SCROLL +200 target=chaseZoom exploreSpeed=50.0 chaseDistance=6.00
+FOCUS lost paused screen=paused
+UI t=16.02 screen=paused mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UISHOT proof1/ui_017.png screen=paused mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=17.51 screen=paused mode=orbit intro=0 highlight=resume controls=0 gameHUD=hidden tip=-
+UISHOT proof1/ui_018.png screen=paused mode=orbit intro=0 highlight=resume controls=0 gameHUD=hidden tip=-
+UI t=18.52 screen=paused mode=orbit intro=0 highlight=mainMenu controls=0 gameHUD=hidden tip=-
+UI t=19.04 screen=menu page=main mode=orbit intro=0 highlight=mainMenu controls=0 gameHUD=hidden tip=-
+UI t=19.05 screen=menu page=main mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=20.03 screen=menu page=modes mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+ROVER start last=nothing anchor=594.2,-2763.1 pad=608.1,-2761.3 explore=- lander=677.6,-2274.9 in the air
+UI t=21.07 screen=playing mode=rover intro=1 highlight=- controls=0 gameHUD=hidden tip=- roverPos=597.2,-2763.1 trip=0.0
+UISHOT proof1/ui_022.5.png screen=playing mode=rover intro=1 highlight=- controls=0 gameHUD=hidden tip=- roverPos=597.2,-2763.1 trip=0.0
+UI t=23.02 screen=playing mode=rover intro=0 highlight=- controls=0 gameHUD=shown tip="W drives, A and D steer,…"
+SCROLL +80 target=nothing exploreSpeed=50.0 chaseDistance=6.00
+UISHOT proof1/ui_028.png screen=playing mode=rover intro=0 highlight=- controls=0 gameHUD=shown tip="W drives, A and D steer,…"
+FOCUS lost paused screen=paused
+UI t=29.02 screen=paused mode=rover intro=0 highlight=- controls=0 gameHUD=hidden tip="W drives, A and D steer,…" roverPos=607.5,-2761.8 trip=10.3
+UI t=30.03 screen=playing mode=rover intro=0 highlight=- controls=0 gameHUD=shown tip="W drives, A and D steer,…"
+UI t=30.12 screen=playing mode=rover intro=0 highlight=- controls=0 gameHUD=shown tip="Press C to sit in the dr…"
+UI t=31.04 screen=paused mode=rover intro=0 highlight=- controls=0 gameHUD=hidden tip="Press C to sit in the dr…" roverPos=610.6,-2761.4 trip=13.5
+UI t=31.53 screen=paused mode=rover intro=0 highlight=mainMenu controls=0 gameHUD=hidden tip="Press C to sit in the dr…" roverPos=610.6,-2761.4 trip=13.5
+UI t=32.09 screen=menu page=main mode=rover intro=0 highlight=mainMenu controls=0 gameHUD=hidden tip=-
+UI t=32.14 screen=menu page=main mode=rover intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=33.02 screen=menu page=modes mode=rover intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=34.02 screen=playing mode=orbit intro=1 highlight=- controls=0 gameHUD=hidden tip=-
+UISHOT proof1/ui_036.png screen=playing mode=orbit intro=1 highlight=- controls=0 gameHUD=hidden tip=-
+ORBIT t=0.0 alt=18000 clearance=20668.3 v_r=0.00 v_t=1671.57 fuel=8300 warp=1 status=flying
+UI t=37.02 screen=playing mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip="You are in an 18 km park…"
+FOCUS lost paused screen=paused
+UI t=39.01 screen=paused mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip="You are in an 18 km park…"
+UISHOT proof1/ui_040.png screen=paused mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip="You are in an 18 km park…"
+UI t=41.02 screen=paused mode=orbit intro=0 highlight=mainMenu controls=0 gameHUD=hidden tip="You are in an 18 km park…"
+UI t=41.56 screen=menu page=main mode=orbit intro=0 highlight=mainMenu controls=0 gameHUD=hidden tip=-
+UI t=41.61 screen=menu page=main mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=42.53 screen=menu page=modes mode=orbit intro=0 highlight=- controls=0 gameHUD=hidden tip=-
+UI t=43.77 screen=playing mode=lander intro=0 highlight=- controls=0 gameHUD=shown tip=-
+UISHOT proof1/ui_044.5.png screen=playing mode=lander intro=0 highlight=- controls=0 gameHUD=shown tip=-
+UI t=45.10 screen=playing mode=lander intro=0 highlight=- controls=0 gameHUD=shown tip="Throttle with ↑ and ↓. T…"
+UISHOT proof1/ui_046.png screen=playing mode=lander intro=0 highlight=- controls=0 gameHUD=shown tip="Throttle with ↑ and ↓. T…"
+FOCUS lost paused screen=paused
+UI t=50.01 screen=paused mode=lander intro=0 highlight=- controls=0 gameHUD=hidden tip="Throttle with ↑ and ↓. T…"
+UISHOT proof1/ui_052.png screen=paused mode=lander intro=0 highlight=- controls=0 gameHUD=hidden tip="Throttle with ↑ and ↓. T…"
