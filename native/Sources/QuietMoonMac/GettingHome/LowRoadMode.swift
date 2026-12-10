@@ -66,6 +66,10 @@ final class LowRoadMode {
     var autopilot = false
     /// Not part of the campaign: the HUD draws its own captions.
     var standalone = true
+    /// Set when a campaign card covers the screen: the result panel would sit under its kicker.
+    var hideOverlay = false {
+        didSet { if hideOverlay { hud.data.overlayTitle = ""; hud.data.overlayBody = "" } }
+    }
     /// Each line of radio and narration as it happens (the campaign forwards them to its captions).
     var onLine: (StoryLine) -> Void = { _ in }
     /// Fired once when the run ends: home, impacted, crashed or gone round.
@@ -295,6 +299,10 @@ final class LowRoadMode {
             d.overlayTitle = "NO FLAME"
             d.overlayBody = "Teo goes round again. Light the engine on his mark."
         default:
+            d.overlayTitle = ""
+            d.overlayBody = ""
+        }
+        if hideOverlay {
             d.overlayTitle = ""
             d.overlayBody = ""
         }

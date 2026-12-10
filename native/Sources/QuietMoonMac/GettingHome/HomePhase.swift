@@ -779,10 +779,12 @@ final class HomePhase: CampaignPhaseHost {
             if stage == .launch, stageTime - ended > 3, !director.speaking {
                 stage = .finished
                 let title = game.lowRoadHUD.data.overlayTitle.isEmpty ? "LOST" : game.lowRoadHUD.data.overlayTitle
+                let body = game.lowRoadHUD.data.overlayBody
+                lowRoad.hideOverlay = true
                 game.campaign.showCard(CampaignCard(
                     style: .warning, kicker: "THE LOW ROAD", title: title,
                     slug: HomeClock.statusLine(hours: HomeClock.lowRoad, tanks: director.checkpointState.tanks, lowRoad: true),
-                    paragraphs: [game.lowRoadHUD.data.overlayBody,
+                    paragraphs: [body,
                                  "Keep the nose on the green cue. Light on Teo's mark."],
                     button: "FLY IT AGAIN")) { [weak self, weak director] _ in
                     guard let self, let director else { return }
@@ -799,6 +801,7 @@ final class HomePhase: CampaignPhaseHost {
     private func finish(game: GameController, director: CampaignDirector, caught: Double?) {
         stage = .finished
         director.completePhase()
+        lowRoad?.hideOverlay = true
         var paragraphs = ["Three days out, Earth ahead. Twenty-six days later, on the very rim of the Moon, a point of light where no star is."]
         if let caught { paragraphs.insert(String(format: "Heron caught the Plover %.0f minutes after engine stop.", caught), at: 0) }
         if walkedWest { paragraphs.append("You told Teo where she was sitting, and which way she faced.") }
