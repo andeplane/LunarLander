@@ -94,6 +94,8 @@ public final class CampaignDirector {
     /// Lines still to come plus the one on screen.
     public var speaking: Bool { !captions.isIdle }
     public var caption: StoryLine? { captions.showing }
+    /// Lines waiting behind the one on screen.
+    public var captionsQueued: Int { captions.queuedCount }
     public func skipCaption() { captions.skip() }
     public func clearCaptions() { captions.clear() }
 

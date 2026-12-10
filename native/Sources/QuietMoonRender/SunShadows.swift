@@ -42,6 +42,7 @@ extension ShadowFrame {
 struct ShadowPassUniforms {
     var lightViewProj: simd_float4x4
     var warp: SIMD4<Float>
+    var hole: SIMD4<Float> = .zero
 }
 
 final class SunShadows {
@@ -90,6 +91,18 @@ final class SunShadows {
     }
 
     private var cascades = [Cascade](repeating: Cascade(), count: 3)
+    /// The Well's mouth (world x, z and radius): rocks and pebbles over it cast no shadow. A change redraws the maps.
+    var hole: SIMD3<Double>? {
+        didSet {
+            guard hole != oldValue else { return }
+            for i in cascades.indices { cascades[i].rendered = false }
+            contact.rendered = false
+        }
+    }
+    private func holeUniform(_ cam: SIMD3<Double>) -> SIMD4<Float> {
+        guard let h = hole else { return .zero }
+        return [Float(h.x - cam.x), Float(h.y - cam.z), Float(h.z), 0]
+    }
     private var contact = Cascade()
     private var contactPebbleRevision = -1
     private var contactRockRevision = -1
@@ -303,7 +316,8 @@ final class SunShadows {
             let depthRange = relief[i] + h * 1.5 + h * h * invTwoR
             let centerRel = focus - cam
             let m = matrices(centerRel: centerRel, sun: sun, halfExtent: h, depthRange: depthRange)
-            var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0])
+            var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0],
+                                          hole: holeUniform(cam))
             encodePass(cmd: cmd, target: maps[i]) { enc in
                 enc.setVertexBytes(&pass, length: MemoryLayout<ShadowPassUniforms>.stride, index: 2)
                 // Pebbles only matter in the nearest cascade (NEAR_SHADOW_CASTER_LAYER)
@@ -348,7 +362,8 @@ final class SunShadows {
             contactRockRevision = heroRocks?.revision ?? -1
             let centerRel = contact.center - cam
             let m = matrices(centerRel: centerRel, sun: sun, halfExtent: h, halfExtentV: hv, depthRange: depthRange)
-            var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0])
+            var pass = ShadowPassUniforms(lightViewProj: m.clip, warp: [Float(centerRel.x), Float(centerRel.z), Float(invTwoR), 0],
+                                          hole: holeUniform(cam))
             // Only chunks in the strip of ground between the map and the sun can cast into it
             let flat = SIMD2(sun.x, sun.z)
             let along = simd_length(flat) > 1e-6 ? simd_normalize(flat) : SIMD2<Double>(1, 0)

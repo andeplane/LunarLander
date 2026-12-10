@@ -330,7 +330,7 @@ final class GettingHomeTests: XCTestCase {
         XCTAssertEqual(GettingHomeScript.spoken(96), "ninety-six")
         XCTAssertEqual(GettingHomeScript.spoken(108), "a hundred and eight")
         XCTAssertEqual(GettingHomeScript.spokenSpeed(11.5), "eleven and a half")
-        XCTAssertEqual("six packs".capitalizedFirst, "Six packs")
+        XCTAssertEqual("six packs".sentenceCased, "Six packs")
     }
 
     func testNoIgnitionBeforeTheMark() {

@@ -169,6 +169,8 @@ const debugEnabled =
 let drivingColliders: TerrainColliderManager | undefined;
 const modeManager = new ModeManager(inputManager, (mode) => {
   const isExplore = mode === exploreMode;
+  // A new mode is a camera cut: no easing from the previous view's exposure
+  engine.resetViewAdaptation();
   if (drivingColliders) drivingColliders.surfaceDriving = mode instanceof RoverMode;
   // Debug UI and the O/I/C debug keys all require ?debug=true
   engine.setStatsVisible(debugEnabled && isExplore);
@@ -187,6 +189,7 @@ function applyVideoSettings(): void {
   rockManager.getMaterial().setParam('rockBump', settings.rockBump);
   engine.getSunShadows().setRoverShadowQuality(settings.shadowQuality);
   engine.setRenderScale(settings.renderScale);
+  engine.setViewAdaptationEnabled(settings.eyeAdaptation);
   engine.requestRender();
 }
 applyVideoSettings();
@@ -372,9 +375,13 @@ const celestialSystem = new CelestialSystem(
 celestialSystem.setCamera(engine.getCamera());
 engine.setCelestialSystem(celestialSystem);
 
-// Load skybox texture (now handled by CelestialSystem as a mesh)
+// Load the sky: the Milky Way glow (stars removed) and the stars as points
+celestialSystem.loadStarField(
+  `${import.meta.env.BASE_URL}textures/star-points.bin`,
+  `${import.meta.env.BASE_URL}textures/8k_stars_milky_way.jpg`
+);
 celestialSystem.loadSkyboxTexture(
-  `${import.meta.env.BASE_URL}textures/8k_stars_milky_way.jpg`,
+  `${import.meta.env.BASE_URL}textures/milky-way-glow.jpg`,
   () => {
     loadingManager.onTextureLoaded();
   },

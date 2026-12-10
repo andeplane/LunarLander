@@ -42,21 +42,21 @@ public enum GettingHomeScript {
         switch event {
         case .heronPass(let orbit) where orbit == 64:
             return [StoryLine(.teo, "Sixty-four. Kaia. Where are you?"),
-                    StoryLine(.kaia, "Rolling. \(where_) \(spoken(loaded).capitalizedFirst) \(packWord(loaded))."),
+                    StoryLine(.kaia, "Rolling. \(where_) \(spoken(loaded).sentenceCased) \(packWord(loaded))."),
                     StoryLine(.teo, "Kaia, listen. If you're late there's a thing I can do with—", duration: 4)]
         case .heronPass(let orbit) where orbit == 65:
             if let plan, plan.tanks >= 100 {
                 return [StoryLine(.teo, "Sixty-five. Tell me something good."),
-                        StoryLine(.kaia, "\(spokenSpeed(HomeClock.buggySpeed(packs: plan.packs)).capitalizedFirst). All \(spoken(plan.packs)) on the trailer."),
+                        StoryLine(.kaia, "\(spokenSpeed(HomeClock.buggySpeed(packs: plan.packs)).sentenceCased). All \(spoken(plan.packs)) on the trailer."),
                         StoryLine(.teo, "Then I trim out of my reserve and the window moves one rev. Sixty-eight. L plus one-ten. Be late, Kaia.", duration: 7)]
             }
             return [StoryLine(.teo, "Sixty-five. Tell me something good."),
-                    StoryLine(.kaia, "\(spokenSpeed(HomeClock.buggySpeed(packs: plan?.packs ?? 3)).capitalizedFirst). \(where_) I'll make the window."),
+                    StoryLine(.kaia, "\(spokenSpeed(HomeClock.buggySpeed(packs: plan?.packs ?? 3)).sentenceCased). \(where_) I'll make the window."),
                     StoryLine(.teo, "Good. Good. Sixty-seven, then. I'll have the door open.")]
         case .heronPass(let orbit) where orbit == 66:
             if let plan, plan.tanks >= 100 {
                 return [StoryLine(.teo, "Sixty-six. How's the road?"),
-                        StoryLine(.kaia, "Dark in the valleys. \(spoken(plan.packs).capitalizedFirst) packs. \(spoken(Int(plan.tanks.rounded(.down))).capitalizedFirst) at the Porch."),
+                        StoryLine(.kaia, "Dark in the valleys. \(spoken(plan.packs).sentenceCased) packs. \(spoken(Int(plan.tanks.rounded(.down))).sentenceCased) at the Porch."),
                         StoryLine(.teo, "The ordinary road, then. Sixty-seven I come over high and we set clocks.", duration: 6)]
             }
             return [StoryLine(.teo, "Sixty-six. How's the road?"),
@@ -67,9 +67,9 @@ public enum GettingHomeScript {
         case .heronPass:
             return []
         case .choice:
-            return [StoryLine(.narration, "\(spoken(loaded).capitalizedFirst) packs: a real climb, ready after the window. Three packs: ready on the minute, one point over the pencil.", duration: 8)]
+            return [StoryLine(.narration, "\(spoken(loaded).sentenceCased) packs: a real climb, ready after the window. Three packs: ready on the minute, one point over the pencil.", duration: 8)]
         case .dropped(let n):
-            return [StoryLine(.narration, "\(spoken(n).capitalizedFirst) \(packWord(n)) \(n == 1 ? "stands" : "stand") on the crest, fittings up. FOR WHOEVER'S SHORT.", duration: 6)]
+            return [StoryLine(.narration, "\(spoken(n).sentenceCased) \(packWord(n)) \(n == 1 ? "stands" : "stand") on the crest, fittings up. FOR WHOEVER'S SHORT.", duration: 6)]
         case .recording:
             return [StoryLine(.narration, "The rest of the recording. A stool, footsteps, a hatch. The winch, nine minutes of it.", duration: 6),
                     StoryLine(.halla, "Heron, Survey. Teo. It's Halla. We're here. We're all here. Go home. Then come back.", duration: 8),
@@ -86,7 +86,7 @@ public enum GettingHomeScript {
         let load = spoken(Int(tanks.rounded(.down)))
         let gone = loaded - kept
         if gone <= 0 {
-            return "Teo. \(spoken(loaded).capitalizedFirst) \(loaded == 1 ? "pack" : "packs") came out of the Well. I'll load \(load)."
+            return "Teo. \(spoken(loaded).sentenceCased) \(loaded == 1 ? "pack" : "packs") came out of the Well. I'll load \(load)."
         }
         return "Teo. I dropped \(spoken(gone)) \(gone == 1 ? "pack" : "packs") at kilometre thirty. I'll load \(load)."
     }
@@ -240,5 +240,5 @@ public enum GettingHomeScript {
 
 public extension String {
     /// "Six packs": the first letter upper-cased.
-    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+    var sentenceCased: String { prefix(1).uppercased() + dropFirst() }
 }

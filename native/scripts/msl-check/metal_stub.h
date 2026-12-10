@@ -14,6 +14,8 @@ typedef uint uint4 __attribute__((ext_vector_type(4)));
 typedef float half;
 typedef float2 half2; typedef float3 half3; typedef float4 half4;
 typedef float3 packed_float3;
+typedef float4 packed_float4;
+#define is_function_constant_defined(x) true
 typedef float2 packed_float2;
 
 #define constant const

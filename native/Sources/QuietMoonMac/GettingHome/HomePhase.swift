@@ -100,7 +100,7 @@ final class HomePhase: CampaignPhaseHost {
             return CampaignCard(style: .title, kicker: id.kicker, title: "GETTING HOME",
                                 slug: HomeClock.statusLine(hours: HomeClock.leaveWell, tanks: tanks),
                                 paragraphs: ["The Sun is a degree off the ground and the dark is coming west faster than a person can walk.",
-                                             "Eighty kilometres to the Porch. \(GettingHomeScript.spoken(Self.packsFromTheWell(state)).capitalizedFirst) transfer packs on the trailer, forty kilograms each, four points of CLIMB in every one. Heron's window is at L+108."],
+                                             "Eighty kilometres to the Porch. \(GettingHomeScript.spoken(Self.packsFromTheWell(state)).sentenceCased) transfer packs on the trailer, forty kilograms each, four points of CLIMB in every one. Heron's window is at L+108."],
                                 button: "DRIVE")
         }
     }
@@ -829,7 +829,9 @@ final class HomePhase: CampaignPhaseHost {
         // The Plover
         out.append(PropInstance(.lander, at: porch - SIMD3(0, 0.05, 0), orientation: yaw(porchYaw)))
         // The mirror: four foil panels on a frame, tipped up toward the west
-        let mirrorBase = ground(-14, -10)
+        // Where phase 1 put the mirror, if it did
+        var mirrorBase = ground(-14, -10)
+        if let m = director?.state.places["mirror"] { mirrorBase = SIMD3(m.x, s.height(m.x, m.z), m.z) }
         for i in 0..<4 {
             let dx = (Double(i) - 1.5) * 1.25
             out.append(PropInstance(.box, at: mirrorBase + SIMD3(0, 1.3, dx), orientation: yaw(.pi / 2) * simd_quatd(angle: -0.45, axis: [1, 0, 0]),
