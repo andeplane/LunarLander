@@ -169,7 +169,7 @@ final class GameController: NSObject, MTKViewDelegate {
     var roverTouchedOrbit = false
     private var roverCamera = SIMD3<Double>(repeating: 0)
     private var roverCameraSnap = true
-    private var viewAspect = 1.6
+    private(set) var viewAspect = 1.6
 
     /// Cockpit glance (V held): extra down-pitch, eased at 4/s.
     private var glance = 0.0
@@ -193,7 +193,11 @@ final class GameController: NSObject, MTKViewDelegate {
     /// Kaia on foot (campaign phases): the walker and its camera replace the mode's camera.
     var onFoot: OnFootWalker?
     /// Phases set this while on foot so a click captures the mouse for look.
-    var onFootLookEnabled: Bool { onFoot != nil && !front.blocksGame }
+    var onFootLookEnabled: Bool { onFoot != nil && lowRoad == nil && !front.blocksGame }
+    /// The Long Quiet's low road (phase 4, GettingHome/HomePhase.swift) while it flies: its own
+    /// instruments, and drags and scrolls turn its camera.
+    let lowRoadHUD = LowRoadHUDModel()
+    weak var lowRoad: LowRoadMode?
 
     // Orbit camera
     var orbitYawOffset = 0.0

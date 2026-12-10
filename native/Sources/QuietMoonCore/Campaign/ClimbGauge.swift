@@ -45,5 +45,9 @@ public enum ClimbGauge {
     }
 
     /// "78", "104": the gauge as the story reads it (whole points, never negative).
-    public static func text(_ tanks: Double) -> String { "\(Int(max(0, tanks).rounded(.down)))" }
+    public static func text(_ tanks: Double) -> String { "\(reading(tanks))" }
+
+    /// The whole-point reading. A hair of slack keeps a load set to exactly 84 (which comes back
+    /// from the rocket equation as 83.99999...) reading 84, not 83.
+    public static func reading(_ tanks: Double) -> Int { Int((max(0, tanks) + 1e-6).rounded(.down)) }
 }

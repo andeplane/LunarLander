@@ -35,7 +35,8 @@ enum CampaignPhases {
         switch id {
         case .descent: return DescentPhase()
         case .well: return WellPhaseHost()
-        case .trail, .home: return nil
+        case .home: return HomePhase()
+        case .trail: return nil
         }
     }
 
