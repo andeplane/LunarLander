@@ -59,6 +59,8 @@ final class AppModel {
     private(set) var panel: Panel?
     var status = MoonStatus()
     private(set) var controllerName: String?
+    /// Hands can play here: hand tracking is supported and the player has not refused it.
+    private(set) var handsAvailable = MoonHands.isSupported
 
     @ObservationIgnored private var actions: SceneActions?
     @ObservationIgnored var menuOpen = false {
@@ -90,6 +92,15 @@ final class AppModel {
             }
         }
         loadPreviews()
+        refreshHands()
+    }
+
+    /// Checks again whether the player allowed hand tracking (the app asks when the Moon first opens).
+    func refreshHands() {
+        Task { [weak self] in
+            let available = await MoonHands.available()
+            self?.handsAvailable = available
+        }
     }
 
     func bind(_ actions: SceneActions) {
@@ -184,6 +195,7 @@ final class AppModel {
         if launch.autoplay { NSLog("QuietMoon show panel %@ in phase %@", "\(panel)", "\(phase)") }
         self.panel = panel
         session.setHeld(true)
+        refreshHands()
         if !panelOpen { actions?.openWindow(id: SceneID.panel) }
     }
 

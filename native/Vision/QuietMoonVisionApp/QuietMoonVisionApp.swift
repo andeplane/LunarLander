@@ -27,5 +27,7 @@ struct QuietMoonVisionApp: App {
             QuietMoonImmersiveContent(session: model.session)
         }
         .immersionStyle(selection: $immersion, in: .full)
+        // The player's own hands stay visible over the Moon: they hold the controls
+        .upperLimbVisibility(.visible)
     }
 }

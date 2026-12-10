@@ -167,6 +167,8 @@ private struct PausePanel: View {
             Spacer(minLength: 16)
             Text(model.status.controllerConnected || model.controllerName != nil
                  ? "Menu on the controller resumes"
+                 : model.status.handGestures
+                 ? "Pinch twice quickly while playing to come back here"
                  : "Look anywhere on the Moon and pinch to come back here")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -191,6 +193,18 @@ private struct IntroPanel: View {
         }
     }
 
+    /// Without a controller, on a device that tracks hands, the tips teach the hand gestures
+    /// (also on a `-fake-hands` run: the simulator can report the Mac's controller as connected).
+    private var handsFirst: Bool {
+        (model.controllerName == nil || MoonHands.scripted) && model.settings.handControls && model.handsAvailable
+    }
+
+    private var tips: [String] {
+        handsFirst
+            ? mode.handTips(steering: model.settings.handSteering, swapHands: model.settings.swapHands)
+            : mode.controllerTips
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.preview(mode) != nil {
@@ -213,7 +227,7 @@ private struct IntroPanel: View {
                 .padding(.top, 10)
 
             VStack(alignment: .leading, spacing: 18) {
-                ForEach(Array(mode.controllerTips.enumerated()), id: \.offset) { index, tip in
+                ForEach(Array(tips.enumerated()), id: \.offset) { index, tip in
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
                         Image(systemName: "\(index + 1).circle.fill")
                             .font(.title3)
@@ -244,9 +258,11 @@ private struct IntroPanel: View {
                 }
                 .buttonStyle(.borderless)
                 Spacer()
-                Text("or press A")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                if !handsFirst {
+                    Text("or press A")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(.top, 14)
         }

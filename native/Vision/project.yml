@@ -26,6 +26,7 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: YES
         INFOPLIST_KEY_GCSupportsControllerUserInteraction: YES
+        INFOPLIST_KEY_NSHandsTrackingUsageDescription: Quiet Moon follows your hands so you can fly the lander, explore and drive the rover by pinching.
         CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "5.0"
 schemes:

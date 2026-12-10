@@ -33,6 +33,12 @@ public struct GameSettings: Codable, Equatable, Sendable {
     public var flightSpeed = 20.0
     /// Rover: start in the chase view behind the rover instead of the driver's seat.
     public var roverChaseView = false
+    /// Fly, steer and drive with pinch gestures (needs hand tracking; works next to a game controller).
+    public var handControls = true
+    /// How the steering hand tilts the lander.
+    public var handSteering = HandSteering.tilt
+    /// Left-handed play: steer with the left hand, throttle and turn with the right.
+    public var swapHands = false
 
     public static let sunElevationRange = 5.0...75.0
     public static let flightSpeedRange = 2.0...400.0
@@ -43,6 +49,7 @@ public struct GameSettings: Codable, Equatable, Sendable {
         case drawRocks, drawPebbles, sunElevationDeg, showTips, invertY
         case renderScale, showFPS, mouseSensitivity, cockpitLook
         case snapTurn, flightSpeed, roverChaseView
+        case handControls, handSteering, swapHands
     }
 
     public init(from decoder: Decoder) throws {
@@ -60,6 +67,10 @@ public struct GameSettings: Codable, Equatable, Sendable {
         snapTurn = try c.decodeIfPresent(Bool.self, forKey: .snapTurn) ?? d.snapTurn
         flightSpeed = try c.decodeIfPresent(Double.self, forKey: .flightSpeed) ?? d.flightSpeed
         roverChaseView = try c.decodeIfPresent(Bool.self, forKey: .roverChaseView) ?? d.roverChaseView
+        handControls = try c.decodeIfPresent(Bool.self, forKey: .handControls) ?? d.handControls
+        // An unknown steering name (a newer build's) falls back to the default instead of failing the load
+        handSteering = (try? c.decodeIfPresent(HandSteering.self, forKey: .handSteering)) ?? d.handSteering
+        swapHands = try c.decodeIfPresent(Bool.self, forKey: .swapHands) ?? d.swapHands
         sunElevationDeg = min(max(sunElevationDeg, Self.sunElevationRange.lowerBound), Self.sunElevationRange.upperBound)
         flightSpeed = min(max(flightSpeed, Self.flightSpeedRange.lowerBound), Self.flightSpeedRange.upperBound)
     }
