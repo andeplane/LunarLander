@@ -1,11 +1,44 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { HOLD_RATE } from './attitude';
-import { advanceFlight, type FlightControls, killRotation, launch } from './flight';
+import {
+  advanceFlight,
+  type FlightControls,
+  type FlightState,
+  killRotation,
+  launch,
+} from './flight';
 import { RCS_CAPACITY } from './RCS';
 import { RCSJets } from './RCSJets';
 
 const free: FlightControls = { attitude: 'inertial', lever: 0 };
+
+function expectBalancedThrust(jets: RCSJets, bodyAxis: Vector3, sign: number) {
+  const net = new Vector3();
+  const torque = new Vector3();
+  let fired = 0;
+  for (const nozzle of jets.group.children) {
+    if (!nozzle.visible) continue;
+    fired++;
+    const force = new Vector3(0, -1, 0).applyQuaternion(nozzle.quaternion);
+    net.add(force);
+    torque.add(nozzle.position.clone().cross(force));
+  }
+  expect(fired).toBe(4);
+  expect(net.length()).toBeLessThan(1e-10);
+  expect(torque.normalize().dot(bodyAxis) * sign).toBeGreaterThan(0.99);
+}
+
+function accelerateAndCoast(s: FlightState) {
+  const initialMain = s.fuel;
+  advanceFlight(s, { ...free, pitchInput: 1 }, 0.6);
+  const accelerating = s.rcsFiring.slice();
+  const spent = RCS_CAPACITY - s.rcsFuel;
+  advanceFlight(s, free, 0.4);
+  expect(s.rcsFiring.every((duty) => duty === 0)).toBe(true);
+  expect(s.rcsFuel).toBe(RCS_CAPACITY - spent);
+  return { initialMain, accelerating, spent };
+}
 
 describe('reaction control system', () => {
   it.each([
@@ -18,19 +51,7 @@ describe('reaction control system', () => {
       const jets = new RCSJets();
       advanceFlight(s, { ...free, [axis]: sign }, 0.1);
       jets.update(s);
-      const net = new Vector3();
-      const torque = new Vector3();
-      let fired = 0;
-      for (const nozzle of jets.group.children) {
-        if (!nozzle.visible) continue;
-        fired++;
-        const force = new Vector3(0, -1, 0).applyQuaternion(nozzle.quaternion);
-        net.add(force);
-        torque.add(nozzle.position.clone().cross(force));
-      }
-      expect(fired).toBe(4);
-      expect(net.length()).toBeLessThan(1e-10);
-      expect(torque.normalize().dot(bodyAxis) * sign).toBeGreaterThan(0.99);
+      expectBalancedThrust(jets, bodyAxis, sign);
       expect(s.angularVelocity.dot(bodyAxis) * sign).toBeCloseTo(0.055, 8);
       expect(s.rcsFuel).toBeLessThan(RCS_CAPACITY);
       advanceFlight(s, free, 0.1);
@@ -42,13 +63,7 @@ describe('reaction control system', () => {
 
   it('coasts without consumption and brakes with the opposite jets and separate propellant', () => {
     const s = launch();
-    const initialMain = s.fuel;
-    advanceFlight(s, { ...free, pitchInput: 1 }, 0.6);
-    const accelerating = s.rcsFiring.slice();
-    const spent = RCS_CAPACITY - s.rcsFuel;
-    advanceFlight(s, free, 0.4);
-    expect(s.rcsFiring.every((duty) => duty === 0)).toBe(true);
-    expect(s.rcsFuel).toBe(RCS_CAPACITY - spent);
+    const { initialMain, accelerating, spent } = accelerateAndCoast(s);
     killRotation(s);
     expect(s.arrestingSpin).toBe(true);
     advanceFlight(s, free, 0.1);
