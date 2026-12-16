@@ -177,7 +177,8 @@ export function* generateFarTerrainGrid(
       const index = row * size + col;
       const slopeX =
         (heights[row * size + right] - heights[row * size + left]) / ((right - left) * spacing);
-      const slopeZ = (heights[down * size + col] - heights[up * size + col]) / ((down - up) * spacing);
+      const slopeZ =
+        (heights[down * size + col] - heights[up * size + col]) / ((down - up) * spacing);
       const inverseLength = 1 / Math.sqrt(slopeX * slopeX + slopeZ * slopeZ + 1);
 
       positions[index * 3] = xs[col];
@@ -248,16 +249,20 @@ export function writeFarTerrainIndices(
     indices[count++] = top1 + lowered;
     indices[count++] = top0 + lowered;
   };
+  function writeCellWalls(row: number, col: number): void {
+    const cell = row * cellsPerSide + col;
+    if (covered[cell] === 1) return;
+    const v00 = row * size + col;
+    const v01 = v00 + size;
+    if (row > 0 && covered[cell - cellsPerSide] === 1) wall(v00, v00 + 1);
+    if (row < cellsPerSide - 1 && covered[cell + cellsPerSide] === 1) wall(v01 + 1, v01);
+    if (col > 0 && covered[cell - 1] === 1) wall(v01, v00);
+    if (col < cellsPerSide - 1 && covered[cell + 1] === 1) wall(v00 + 1, v01 + 1);
+  }
+
   for (let row = 0; row < cellsPerSide; row++) {
     for (let col = 0; col < cellsPerSide; col++) {
-      const cell = row * cellsPerSide + col;
-      if (covered[cell] === 1) continue;
-      const v00 = row * size + col;
-      const v01 = v00 + size;
-      if (row > 0 && covered[cell - cellsPerSide] === 1) wall(v00, v00 + 1);
-      if (row < cellsPerSide - 1 && covered[cell + cellsPerSide] === 1) wall(v01 + 1, v01);
-      if (col > 0 && covered[cell - 1] === 1) wall(v01, v00);
-      if (col < cellsPerSide - 1 && covered[cell + 1] === 1) wall(v00 + 1, v01 + 1);
+      writeCellWalls(row, col);
     }
   }
   return count;

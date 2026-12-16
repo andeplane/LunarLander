@@ -65,25 +65,54 @@ export class Excavations {
       const length = cut ? Math.hypot(nx, base[2], nz) : 1;
       normals.setXYZ(i, nx / length, base[2] / length, nz / length);
     };
-    for (let j = firstZ; j <= lastZ && firstX <= lastX; j++) {
-      for (let i = firstX; i <= lastX; i++) write(j * side + i);
-      for (const attr of [positions, normals])
-        attr.addUpdateRange((j * side + firstX) * 3, (lastX - firstX + 1) * 3);
-    }
-    if (
-      (firstX === 0 || firstZ === 0 || lastX === resolution || lastZ === resolution) &&
-      hasSkirtVertices(positions.count, resolution)
-    ) {
-      for (let k = 0; k < 4 * resolution; k++) {
-        const top = skirtRingVertex(k, resolution);
-        const x = top % side,
-          z = Math.floor(top / side);
-        if (x < firstX || x > lastX || z < firstZ || z > lastZ) continue;
-        const i = side * side + k;
-        write(i);
-        for (const attr of [positions, normals]) attr.addUpdateRange(i * 3, 3);
-      }
+    const bounds = { firstX, lastX, firstZ, lastZ };
+    const attributes = [positions, normals];
+    writeRows(side, bounds, attributes, write);
+    if (hasSkirtVertices(positions.count, resolution)) {
+      writeSkirt(resolution, bounds, attributes, write);
     }
     positions.needsUpdate = normals.needsUpdate = true;
+  }
+}
+
+interface GridBounds {
+  firstX: number;
+  lastX: number;
+  firstZ: number;
+  lastZ: number;
+}
+
+function writeRows(
+  side: number,
+  { firstX, lastX, firstZ, lastZ }: GridBounds,
+  attributes: BufferAttribute[],
+  write: (index: number) => void
+) {
+  if (firstX > lastX) return;
+  for (let j = firstZ; j <= lastZ; j++) {
+    for (let i = firstX; i <= lastX; i++) write(j * side + i);
+    for (const attr of attributes) {
+      attr.addUpdateRange((j * side + firstX) * 3, (lastX - firstX + 1) * 3);
+    }
+  }
+}
+
+// Skirt vertices duplicate the perimeter and need the same cut as the grid above them.
+function writeSkirt(
+  resolution: number,
+  { firstX, lastX, firstZ, lastZ }: GridBounds,
+  attributes: BufferAttribute[],
+  write: (index: number) => void
+) {
+  if (firstX !== 0 && firstZ !== 0 && lastX !== resolution && lastZ !== resolution) return;
+  const side = resolution + 1;
+  for (let k = 0; k < 4 * resolution; k++) {
+    const top = skirtRingVertex(k, resolution);
+    const x = top % side;
+    const z = Math.floor(top / side);
+    if (x < firstX || x > lastX || z < firstZ || z > lastZ) continue;
+    const i = side * side + k;
+    write(i);
+    for (const attr of attributes) attr.addUpdateRange(i * 3, 3);
   }
 }
