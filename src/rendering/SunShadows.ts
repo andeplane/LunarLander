@@ -1,15 +1,15 @@
 import {
   BackSide,
   type Camera,
+  DepthTexture,
   DoubleSide,
+  LessEqualCompare,
+  LinearFilter,
+  Matrix4,
   Mesh,
   MeshDepthMaterial,
   type MeshStandardMaterial,
   type Object3D,
-  DepthTexture,
-  LessEqualCompare,
-  LinearFilter,
-  Matrix4,
   OrthographicCamera,
   RedFormat,
   Scene,
@@ -19,9 +19,13 @@ import {
   Vector3,
   WebGLRenderTarget,
 } from 'three';
-import { DEFAULT_SHADOW_QUALITY, roverShadowSizes, type ShadowQuality } from '../core/PlayerSettings';
-import { rockScreenVertex, rockViewUniforms } from '../environment/rockScreenLod';
 import { NEAR_SHADOW_CASTER_LAYER, SHADOW_CASTER_LAYER } from '../core/layers';
+import {
+  DEFAULT_SHADOW_QUALITY,
+  roverShadowSizes,
+  type ShadowQuality,
+} from '../core/PlayerSettings';
+import { rockScreenVertex, rockViewUniforms } from '../environment/rockScreenLod';
 
 /**
  * Cascaded sun shadows for the lunar surface.
@@ -350,8 +354,12 @@ function shadowTarget(size: number): WebGLRenderTarget {
   depthTexture.compareFunction = LessEqualCompare;
   depthTexture.magFilter = depthTexture.minFilter = LinearFilter;
   return new WebGLRenderTarget(size, size, {
-    depthTexture, depthBuffer: true, stencilBuffer: false, format: RedFormat,
-    type: UnsignedByteType, generateMipmaps: false,
+    depthTexture,
+    depthBuffer: true,
+    stencilBuffer: false,
+    format: RedFormat,
+    type: UnsignedByteType,
+    generateMipmaps: false,
   });
 }
 
@@ -365,16 +373,21 @@ class MovingShadow {
   private readonly meshes: { source: Mesh; depth: Mesh }[] = [];
   private readonly materials = new Map<MeshStandardMaterial, MeshDepthMaterial>();
 
-  constructor(private readonly root: Object3D, size: number) {
+  constructor(
+    private readonly root: Object3D,
+    size: number
+  ) {
     this.target = shadowTarget(size);
-    root.traverse(source => {
+    root.traverse((source) => {
       if (!(source instanceof Mesh)) return;
       const surface = source.material as MeshStandardMaterial;
       let material = this.materials.get(surface);
       if (!material) {
         material = new MeshDepthMaterial({
-          side: DoubleSide, colorWrite: false,
-          alphaMap: surface.alphaMap, alphaTest: surface.alphaTest,
+          side: DoubleSide,
+          colorWrite: false,
+          alphaMap: surface.alphaMap,
+          alphaTest: surface.alphaTest,
         });
         this.materials.set(surface, material);
       }
@@ -433,10 +446,22 @@ export class SunShadows {
   private readonly focus = new Vector3();
   private readonly expectedSun = new Vector3();
   private readonly biasMatrix = new Matrix4().set(
-    0.5, 0, 0, 0.5,
-    0, 0.5, 0, 0.5,
-    0, 0, 0.5, 0.5,
-    0, 0, 0, 1
+    0.5,
+    0,
+    0,
+    0.5,
+    0,
+    0.5,
+    0,
+    0.5,
+    0,
+    0,
+    0.5,
+    0.5,
+    0,
+    0,
+    0,
+    1
   );
 
   private frameIndex = 0;
@@ -465,7 +490,8 @@ export class SunShadows {
     this.movingShadow = root ? new MovingShadow(root, this.movingMapSize) : null;
     this.movingPassPending = false;
     this.uniforms.uMovingShadowActive.value = 0;
-    this.uniforms.uMovingShadowMap.value = this.movingShadow?.target.depthTexture ?? this.uniforms.uSunShadowMap0.value;
+    this.uniforms.uMovingShadowMap.value =
+      this.movingShadow?.target.depthTexture ?? this.uniforms.uSunShadowMap0.value;
   }
 
   constructor(renderer: ShadowPassRenderer, options: Partial<SunShadowOptions> = {}) {
@@ -523,6 +549,30 @@ export class SunShadows {
     return this.renderCount;
   }
 
+  private isStale(
+    i: number,
+    state: SunShadowFrameState,
+    halfExtent: number,
+    invTwoRadius: number
+  ): boolean {
+    const { options } = this;
+    const cascade = this.cascades[i];
+    if (
+      !cascade.valid ||
+      cascade.halfExtent !== halfExtent ||
+      cascade.invTwoRadius !== invTwoRadius
+    )
+      return true;
+    const dx = state.cameraPosition.x - cascade.cameraX;
+    const dz = state.cameraPosition.z - cascade.cameraZ;
+    const travelled = Math.sqrt(dx * dx + dz * dz);
+    const expected = transportSunDirection(cascade.sun, dx, dz, invTwoRadius, this.expectedSun);
+    return (
+      travelled > options.recenterFraction * halfExtent ||
+      Math.abs(state.groundHeight - cascade.focusY) > options.relief[i] * 0.5 ||
+      expected.angleTo(state.sunDirection) > options.sunTolerance
+    );
+  }
   /**
    * Decide whether a cascade must be re-rendered this frame. Cheap; call once
    * per frame. Returns true when `renderPending()` has work to do.
@@ -544,19 +594,8 @@ export class SunShadows {
     let chosen = -1;
     for (let i = 0; i < SUN_SHADOW_CASCADES; i++) {
       const cascade = this.cascades[i];
-      const halfExtent = extents[i];
-      let stale = !cascade.valid || cascade.halfExtent !== halfExtent || cascade.invTwoRadius !== invTwoRadius;
-      if (!stale) {
-        const dx = state.cameraPosition.x - cascade.cameraX;
-        const dz = state.cameraPosition.z - cascade.cameraZ;
-        const travelled = Math.sqrt(dx * dx + dz * dz);
-        const expected = transportSunDirection(cascade.sun, dx, dz, invTwoRadius, this.expectedSun);
-        stale =
-          travelled > options.recenterFraction * halfExtent ||
-          Math.abs(state.groundHeight - cascade.focusY) > options.relief[i] * 0.5 ||
-          expected.angleTo(state.sunDirection) > options.sunTolerance;
-      }
-      if (stale) {
+
+      if (this.isStale(i, state, extents[i], invTwoRadius)) {
         // Geometry-independent staleness always wins: nearest cascade first
         chosen = i;
         break;
@@ -591,8 +630,10 @@ export class SunShadows {
     this.movingPassPending = false;
     if (drawMoving) {
       moving.render(this.renderer, this.movingSun);
-      this.uniforms.uMovingShadowMatrix.value.copy(this.biasMatrix)
-        .multiply(moving.camera.projectionMatrix).multiply(moving.camera.matrixWorldInverse);
+      this.uniforms.uMovingShadowMatrix.value
+        .copy(this.biasMatrix)
+        .multiply(moving.camera.projectionMatrix)
+        .multiply(moving.camera.matrixWorldInverse);
       this.uniforms.uMovingShadowActive.value = 1;
     }
     if (index < 0 || !state) return drawMoving;
@@ -645,7 +686,10 @@ export class SunShadows {
       .multiply(camera.projectionMatrix)
       .multiply(camera.matrixWorldInverse);
     this.uniforms.uSunShadowWarp.value[index].copy(warp);
-    this.uniforms.uSunShadowTexel.value.setComponent(index, (2 * frame.halfWidth) / options.mapSize);
+    this.uniforms.uSunShadowTexel.value.setComponent(
+      index,
+      (2 * frame.halfWidth) / options.mapSize
+    );
     this.uniforms.uSunShadowActive.value.setComponent(index, 1);
 
     cascade.valid = true;

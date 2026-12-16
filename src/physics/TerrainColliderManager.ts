@@ -1,21 +1,22 @@
 /**
  * TerrainColliderManager - Manages Rapier heightfield colliders for terrain chunks
- * 
+ *
  * Handles:
  * - Creating heightfield colliders from visible LOD meshes
  * - Tracking which chunks have active colliders
  * - Updating colliders when chunks enter/leave physics range or LOD changes
  * - Proper height extraction from mesh geometry (handles negative heights in craters)
  */
-import { hasSkirtVertices } from '../terrain/chunkSkirt';
+
 import RAPIER from '@dimforge/rapier3d-compat';
-import type { Vector3, Mesh as ThreeMesh } from 'three';
-import type { ChunkManager } from '../terrain/ChunkManager';
-import { parseGridKey } from '../terrain/LodUtils';
+import type { Mesh as ThreeMesh, Vector3 } from 'three';
 import type { Chunk } from '../terrain/Chunk';
+import type { ChunkManager } from '../terrain/ChunkManager';
+import { hasSkirtVertices } from '../terrain/chunkSkirt';
+import { parseGridKey } from '../terrain/LodUtils';
 import {
-  PHYSICS_RESOLUTION_CAP,
   effectivePhysicsResolution,
+  PHYSICS_RESOLUTION_CAP,
   sampleHeightfield,
   selectPhysicsSourceLod,
 } from './HeightfieldUtils';
@@ -83,60 +84,69 @@ export class TerrainColliderManager {
 
     // Create/update colliders for nearby chunks
     for (const chunk of nearbyChunks) {
-      // Sample from the coarsest built mesh at/above the physics cap (all such
-      // meshes produce bit-identical heightfields), NOT the displayed LOD:
-      // neighbors then agree exactly along shared edges even when their visual
-      // LODs differ, so balls can't catch or fall at chunk borders.
-      // A wheel is only 81 cm across. Keep sub-metre height samples in the
-      // occupied chunk and across approaching borders while surface driving.
-      let cap = PHYSICS_RESOLUTION_CAP;
-      if (this.surfaceDriving) {
-        const [gx, gz] = parseGridKey(chunk.gridKey);
-        const nearX = Math.abs(cameraPosition.x - gx * this.chunkWidth) < this.chunkWidth / 2 + 18;
-        const nearZ = Math.abs(cameraPosition.z - gz * this.chunkDepth) < this.chunkDepth / 2 + 18;
-        if (nearX && nearZ) cap = 512;
-      }
-      const sourceLod = selectPhysicsSourceLod(chunk.builtLevels, this.lodLevels, cap);
-      const mesh = sourceLod !== null ? chunk.getTerrainMesh(sourceLod) : null;
-      if (sourceLod === null || !mesh) {
-        continue; // Chunk not ready yet
-      }
-
-      const existing = this.colliders.get(chunk.gridKey);
-      // The collider downsamples the mesh to a capped physics resolution, so a
-      // source change only requires a rebuild if the effective resolution
-      // differs (e.g. 1024 <-> 512 both sample the same 128-cell heightfield).
-      const meshResolution = this.lodLevels[sourceLod] ?? this.lodLevels[0];
-      const physicsResolution = effectivePhysicsResolution(meshResolution, cap);
-      const needsRebuild =
-        !existing || existing.physicsResolution !== physicsResolution || existing.excavationRevision !== chunk.excavationRevision;
-
-      if (needsRebuild) {
-        // Build-then-swap: only replace the old collider once the new one is
-        // valid, so a failed rebuild never leaves the chunk colliderless
-        const collider = this.createHeightfieldCollider(chunk, mesh, sourceLod, physicsResolution);
-        if (collider) {
-          if (existing) {
-            this.removeChunkCollider(existing);
-          }
-          this.colliders.set(chunk.gridKey, collider);
-        }
-        // On failure the previous collider (if any) is kept so balls don't
-        // fall through; the rebuild retries once the mesh becomes valid.
-      } else if (existing.lodLevel !== sourceLod) {
-        // Same effective heightfield, just track the new source LOD level
-        existing.lodLevel = sourceLod;
-      }
+      this.updateChunkCollider(chunk, cameraPosition);
     }
 
     // Remove colliders for chunks that left physics range
-    const nearbyKeys = new Set(nearbyChunks.map(c => c.gridKey));
+    const nearbyKeys = new Set(nearbyChunks.map((c) => c.gridKey));
     for (const [gridKey, colliderData] of this.colliders.entries()) {
       if (!nearbyKeys.has(gridKey)) {
         this.removeChunkCollider(colliderData);
         this.colliders.delete(gridKey);
       }
     }
+  }
+
+  private physicsCap(chunk: Chunk, cameraPosition: Vector3): number {
+    // A wheel is only 81 cm across. Keep sub-metre height samples in the
+    // occupied chunk and across approaching borders while surface driving.
+    if (!this.surfaceDriving) return PHYSICS_RESOLUTION_CAP;
+    const borderMargin = 18;
+    const drivingResolution = 512;
+    const [gx, gz] = parseGridKey(chunk.gridKey);
+    const nearX =
+      Math.abs(cameraPosition.x - gx * this.chunkWidth) < this.chunkWidth / 2 + borderMargin;
+    const nearZ =
+      Math.abs(cameraPosition.z - gz * this.chunkDepth) < this.chunkDepth / 2 + borderMargin;
+    return nearX && nearZ ? drivingResolution : PHYSICS_RESOLUTION_CAP;
+  }
+
+  private updateChunkCollider(chunk: Chunk, cameraPosition: Vector3): void {
+    // Sample from the coarsest built mesh at/above the physics cap (all such
+    // meshes produce bit-identical heightfields), NOT the displayed LOD:
+    // neighbors then agree exactly along shared edges even when their visual
+    // LODs differ, so balls can't catch or fall at chunk borders.
+
+    const cap = this.physicsCap(chunk, cameraPosition);
+    const sourceLod = selectPhysicsSourceLod(chunk.builtLevels, this.lodLevels, cap);
+    const mesh = sourceLod !== null ? chunk.getTerrainMesh(sourceLod) : null;
+    if (sourceLod === null || !mesh) {
+      return; // Chunk not ready yet
+    }
+
+    const existing = this.colliders.get(chunk.gridKey);
+    // The collider downsamples the mesh to a capped physics resolution, so a
+    // source change only requires a rebuild if the effective resolution
+    // differs (e.g. 1024 <-> 512 both sample the same 128-cell heightfield).
+    const meshResolution = this.lodLevels[sourceLod] ?? this.lodLevels[0];
+    const physicsResolution = effectivePhysicsResolution(meshResolution, cap);
+    const needsRebuild =
+      !existing ||
+      existing.physicsResolution !== physicsResolution ||
+      existing.excavationRevision !== chunk.excavationRevision;
+
+    if (!needsRebuild) {
+      // The heightfield is unchanged, but the source LOD can still change.
+      if (existing.lodLevel !== sourceLod) existing.lodLevel = sourceLod;
+      return;
+    }
+
+    // Build before swapping so an invalid mesh keeps its current collider.
+    // The next update retries once the mesh becomes valid.
+    const collider = this.createHeightfieldCollider(chunk, mesh, sourceLod, physicsResolution);
+    if (!collider) return;
+    if (existing) this.removeChunkCollider(existing);
+    this.colliders.set(chunk.gridKey, collider);
   }
 
   /**
@@ -166,7 +176,7 @@ export class TerrainColliderManager {
         const gridX = camGridX + dx;
         const gridZ = camGridZ + dz;
         const gridKey = `${gridX},${gridZ}`;
-        
+
         const chunk = this.chunkManager.getChunk(gridKey);
         if (chunk) {
           chunks.push(chunk);
@@ -213,11 +223,7 @@ export class TerrainColliderManager {
 
     // Sample the visual mesh down to the capped physics resolution
     // (Rapier can't handle 1M+ heights; 129x129 vertices is manageable)
-    const sample = sampleHeightfield(
-      (i) => positions.getY(i),
-      meshResolution,
-      numCells
-    );
+    const sample = sampleHeightfield((i) => positions.getY(i), meshResolution, numCells);
 
     if (!sample) {
       console.error(
@@ -243,12 +249,17 @@ export class TerrainColliderManager {
     try {
       colliderDesc = RAPIER.ColliderDesc.heightfield(numCells, numCells, heights, scale);
     } catch (e) {
-      console.error(`[TerrainCollider] Exception creating heightfield for chunk ${chunk.gridKey}:`, e);
+      console.error(
+        `[TerrainCollider] Exception creating heightfield for chunk ${chunk.gridKey}:`,
+        e
+      );
       return null;
     }
-    
+
     if (!colliderDesc) {
-      console.error(`[TerrainCollider] Failed to create heightfield collider for chunk ${chunk.gridKey}`);
+      console.error(
+        `[TerrainCollider] Failed to create heightfield collider for chunk ${chunk.gridKey}`
+      );
       return null;
     }
 
@@ -262,25 +273,24 @@ export class TerrainColliderManager {
     const [gridX, gridZ] = parseGridKey(chunk.gridKey);
     const worldX = gridX * this.chunkWidth;
     const worldZ = gridZ * this.chunkDepth;
-    
+
     // Rapier heightfield is CENTERED on rigid body position (see demo-rapier-three)
     // Mesh vertices are in local space, centered at origin (range: [-width/2, width/2])
     // Chunk center in world = (worldX, worldZ), so rigid body goes at center
-    const offsetX = worldX;  // Center of chunk
-    const offsetZ = worldZ;  // Center of chunk
+    const offsetX = worldX; // Center of chunk
+    const offsetZ = worldZ; // Center of chunk
 
     // Create rigid body at the correct position (like BallManager does)
-    const rigidBodyDesc = RAPIER.RigidBodyDesc.fixed()
-      .setTranslation(offsetX, 0, offsetZ);
+    const rigidBodyDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(offsetX, 0, offsetZ);
     const rigidBody = this.world.createRigidBody(rigidBodyDesc);
-    
+
     if (!rigidBody) {
       console.error(`[TerrainCollider] Failed to create rigid body for chunk ${chunk.gridKey}`);
       return null;
     }
 
     const collider = this.world.createCollider(colliderDesc, rigidBody);
-    
+
     if (!collider) {
       console.error(`[TerrainCollider] Failed to create collider for chunk ${chunk.gridKey}`);
       this.world.removeRigidBody(rigidBody);

@@ -6,11 +6,12 @@
  */
 
 import {
-  runTerrainBenchmark,
-  runRockBenchmark,
-  runChunkBenchmark,
-  runAllBenchmarks,
   type BenchmarkResult,
+  type ProgressCallback,
+  runAllBenchmarks,
+  runChunkBenchmark,
+  runRockBenchmark,
+  runTerrainBenchmark,
 } from './BenchmarkRunner';
 import { sanitizeIterations } from './stats';
 
@@ -115,7 +116,7 @@ function initElements(): BenchmarkElements | null {
 
 function getSelectedValues(container: HTMLDivElement): number[] {
   const checkboxes = container.querySelectorAll('input[type="checkbox"]:checked');
-  return Array.from(checkboxes).map(cb => parseInt((cb as HTMLInputElement).value, 10));
+  return Array.from(checkboxes).map((cb) => parseInt((cb as HTMLInputElement).value, 10));
 }
 
 function readIterations(input: HTMLInputElement): number {
@@ -153,10 +154,14 @@ function getTimeClass(ms: number, category: string): string {
 
 function getCategoryLabel(category: string): string {
   switch (category) {
-    case 'terrain': return 'Terrain';
-    case 'rock': return 'Rock';
-    case 'chunk': return 'Chunk';
-    default: return category;
+    case 'terrain':
+      return 'Terrain';
+    case 'rock':
+      return 'Rock';
+    case 'chunk':
+      return 'Chunk';
+    default:
+      return category;
   }
 }
 
@@ -164,11 +169,100 @@ function getCategoryLabel(category: string): string {
 // Page Wiring
 // ============================================================================
 
+type SortOrder = 'time' | 'category';
+
+function renderResults(elements: BenchmarkElements, results: BenchmarkResult[], sortBy: SortOrder) {
+  if (results.length === 0) {
+    elements.resultsBody.innerHTML = `
+        <tr>
+          <td colspan="8">
+            <div class="empty-state">
+              <div class="empty-state-icon">⏱</div>
+              <div>Run a benchmark to see results</div>
+            </div>
+          </td>
+        </tr>
+      `;
+    return;
+  }
+
+  // Sort results
+  const sorted = [...results];
+  if (sortBy === 'time') {
+    sorted.sort((a, b) => a.mean - b.mean);
+  } else {
+    // Sort by category, then by config
+    sorted.sort((a, b) => {
+      if (a.category !== b.category) {
+        const order = { terrain: 0, rock: 1, chunk: 2 };
+        return (order[a.category] ?? 99) - (order[b.category] ?? 99);
+      }
+      return a.config.localeCompare(b.config, undefined, { numeric: true });
+    });
+  }
+
+  elements.resultsBody.innerHTML = sorted
+    .map(
+      (r) => `
+      <tr>
+        <td class="category">${getCategoryLabel(r.category)}</td>
+        <td>${r.config}</td>
+        <td class="number ${getTimeClass(r.mean, r.category)}">${formatTime(r.mean)}</td>
+        <td class="number">${formatTime(r.min)}</td>
+        <td class="number">${formatTime(r.max)}</td>
+        <td class="number">${r.vertices > 0 ? formatNumber(r.vertices) : '—'}</td>
+        <td class="number">${r.triangles > 0 ? formatNumber(r.triangles) : '—'}</td>
+        <td>${r.throughput}</td>
+      </tr>
+    `
+    )
+    .join('');
+}
+
+function exportResults(results: BenchmarkResult[]) {
+  if (results.length === 0) {
+    alert('No results to export');
+    return;
+  }
+
+  const data = {
+    timestamp: new Date().toISOString(),
+    userAgent: navigator.userAgent,
+    results: results.map((r) => ({
+      ...r,
+      // Include all timing data
+    })),
+  };
+
+  const json = JSON.stringify(data, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `benchmark-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function setupCheckboxes() {
+  // Checkbox toggle styling
+  document.querySelectorAll('.checkbox-item').forEach((item) => {
+    const checkbox = item.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (checkbox) {
+      checkbox.addEventListener('change', () => {
+        item.classList.toggle('selected', checkbox.checked);
+      });
+    }
+  });
+}
 function initBenchmarkPage(elements: BenchmarkElements): void {
   // --- State ---
   let results: BenchmarkResult[] = [];
   let isRunning = false;
-  let sortBy: 'time' | 'category' = 'category';
+  let sortBy: SortOrder = 'category';
 
   // --- UI helpers ---
 
@@ -195,56 +289,81 @@ function initBenchmarkPage(elements: BenchmarkElements): void {
     elements.runAll.disabled = disabled;
   }
 
-  // --- Render ---
-
-  function renderResults() {
-    if (results.length === 0) {
-      elements.resultsBody.innerHTML = `
-        <tr>
-          <td colspan="8">
-            <div class="empty-state">
-              <div class="empty-state-icon">⏱</div>
-              <div>Run a benchmark to see results</div>
-            </div>
-          </td>
-        </tr>
-      `;
-      return;
-    }
-
-    // Sort results
-    const sorted = [...results];
-    if (sortBy === 'time') {
-      sorted.sort((a, b) => a.mean - b.mean);
-    } else {
-      // Sort by category, then by config
-      sorted.sort((a, b) => {
-        if (a.category !== b.category) {
-          const order = { terrain: 0, rock: 1, chunk: 2 };
-          return (order[a.category] ?? 99) - (order[b.category] ?? 99);
-        }
-        return a.config.localeCompare(b.config, undefined, { numeric: true });
-      });
-    }
-
-    elements.resultsBody.innerHTML = sorted.map(r => `
-      <tr>
-        <td class="category">${getCategoryLabel(r.category)}</td>
-        <td>${r.config}</td>
-        <td class="number ${getTimeClass(r.mean, r.category)}">${formatTime(r.mean)}</td>
-        <td class="number">${formatTime(r.min)}</td>
-        <td class="number">${formatTime(r.max)}</td>
-        <td class="number">${r.vertices > 0 ? formatNumber(r.vertices) : '—'}</td>
-        <td class="number">${r.triangles > 0 ? formatNumber(r.triangles) : '—'}</td>
-        <td>${r.throughput}</td>
-      </tr>
-    `).join('');
+  function refresh() {
+    renderResults(elements, results, sortBy);
   }
 
-  // --- Benchmark runners ---
+  async function run(
+    category: BenchmarkResult['category'] | 'all',
+    benchmark: (progress: ProgressCallback) => Promise<BenchmarkResult[]>
+  ) {
+    const all = category === 'all';
+    const label = all ? 'all benchmarks' : `${category} benchmark`;
+    isRunning = true;
+    setButtonsDisabled(true);
+    setStatus(`Running ${label}...`, 'running');
+    showProgress(true);
+    setProgress(0, 1);
+    try {
+      const newResults = await benchmark((current, total, message) => {
+        setProgress(current, total);
+        setStatus(message, 'running');
+      });
+      if (all) {
+        results = newResults;
+      } else {
+        results = results.filter((r) => r.category !== category);
+        results.push(...newResults);
+      }
+      refresh();
+      const quantity = all ? 'benchmarks' : `${category} benchmarks`;
+      setStatus(`Completed ${newResults.length} ${quantity}`, 'complete');
+    } catch (error) {
+      console.error(
+        all ? 'Benchmarks failed:' : `${getCategoryLabel(category)} benchmark failed:`,
+        error
+      );
+      setStatus('Benchmark failed!', 'ready');
+    } finally {
+      isRunning = false;
+      setButtonsDisabled(false);
+      showProgress(false);
+    }
+  }
+  function clearResultsUI() {
+    results = [];
+    refresh();
+    setStatus('Ready', 'ready');
+  }
 
+  setupCheckboxes();
+  bindBenchmarkButtons(elements, run, () => isRunning);
+  // Action buttons
+  elements.clearResults.addEventListener('click', clearResultsUI);
+  elements.exportResults.addEventListener('click', () => exportResults(results));
+
+  // Sort buttons
+  elements.sortByTime.addEventListener('click', () => {
+    sortBy = 'time';
+    refresh();
+  });
+
+  elements.sortByCategory.addEventListener('click', () => {
+    sortBy = 'category';
+    refresh();
+  });
+}
+
+function bindBenchmarkButtons(
+  elements: BenchmarkElements,
+  run: (
+    category: BenchmarkResult['category'] | 'all',
+    benchmark: (progress: ProgressCallback) => Promise<BenchmarkResult[]>
+  ) => Promise<void>,
+  isRunning: () => boolean
+) {
   async function runTerrainBenchmarkUI() {
-    if (isRunning) return;
+    if (isRunning()) return;
 
     const resolutions = getSelectedValues(elements.terrainResolutions);
     const iterations = readIterations(elements.terrainIterations);
@@ -254,36 +373,10 @@ function initBenchmarkPage(elements: BenchmarkElements): void {
       return;
     }
 
-    isRunning = true;
-    setButtonsDisabled(true);
-    setStatus('Running terrain benchmark...', 'running');
-    showProgress(true);
-    setProgress(0, 1);
-
-    try {
-      const newResults = await runTerrainBenchmark(resolutions, iterations, (current, total, message) => {
-        setProgress(current, total);
-        setStatus(message, 'running');
-      });
-
-      // Remove old terrain results and add new ones
-      results = results.filter(r => r.category !== 'terrain');
-      results.push(...newResults);
-      renderResults();
-
-      setStatus(`Completed ${newResults.length} terrain benchmarks`, 'complete');
-    } catch (error) {
-      console.error('Terrain benchmark failed:', error);
-      setStatus('Benchmark failed!', 'ready');
-    } finally {
-      isRunning = false;
-      setButtonsDisabled(false);
-      showProgress(false);
-    }
+    return run('terrain', (progress) => runTerrainBenchmark(resolutions, iterations, progress));
   }
-
   async function runRockBenchmarkUI() {
-    if (isRunning) return;
+    if (isRunning()) return;
 
     const details = getSelectedValues(elements.rockDetails);
     const librarySize = parseInt(elements.rockLibrarySize.value, 10) || 30;
@@ -294,36 +387,10 @@ function initBenchmarkPage(elements: BenchmarkElements): void {
       return;
     }
 
-    isRunning = true;
-    setButtonsDisabled(true);
-    setStatus('Running rock benchmark...', 'running');
-    showProgress(true);
-    setProgress(0, 1);
-
-    try {
-      const newResults = await runRockBenchmark(details, librarySize, iterations, (current, total, message) => {
-        setProgress(current, total);
-        setStatus(message, 'running');
-      });
-
-      // Remove old rock results and add new ones
-      results = results.filter(r => r.category !== 'rock');
-      results.push(...newResults);
-      renderResults();
-
-      setStatus(`Completed ${newResults.length} rock benchmarks`, 'complete');
-    } catch (error) {
-      console.error('Rock benchmark failed:', error);
-      setStatus('Benchmark failed!', 'ready');
-    } finally {
-      isRunning = false;
-      setButtonsDisabled(false);
-      showProgress(false);
-    }
+    return run('rock', (progress) => runRockBenchmark(details, librarySize, iterations, progress));
   }
-
   async function runChunkBenchmarkUI() {
-    if (isRunning) return;
+    if (isRunning()) return;
 
     const lods = getSelectedValues(elements.chunkLods);
     const iterations = readIterations(elements.chunkIterations);
@@ -333,36 +400,10 @@ function initBenchmarkPage(elements: BenchmarkElements): void {
       return;
     }
 
-    isRunning = true;
-    setButtonsDisabled(true);
-    setStatus('Running chunk benchmark...', 'running');
-    showProgress(true);
-    setProgress(0, 1);
-
-    try {
-      const newResults = await runChunkBenchmark(lods, iterations, (current, total, message) => {
-        setProgress(current, total);
-        setStatus(message, 'running');
-      });
-
-      // Remove old chunk results and add new ones
-      results = results.filter(r => r.category !== 'chunk');
-      results.push(...newResults);
-      renderResults();
-
-      setStatus(`Completed ${newResults.length} chunk benchmarks`, 'complete');
-    } catch (error) {
-      console.error('Chunk benchmark failed:', error);
-      setStatus('Benchmark failed!', 'ready');
-    } finally {
-      isRunning = false;
-      setButtonsDisabled(false);
-      showProgress(false);
-    }
+    return run('chunk', (progress) => runChunkBenchmark(lods, iterations, progress));
   }
-
   async function runAllBenchmarksUI() {
-    if (isRunning) return;
+    if (isRunning()) return;
 
     const terrainResolutions = getSelectedValues(elements.terrainResolutions);
     const terrainIterations = readIterations(elements.terrainIterations);
@@ -377,14 +418,8 @@ function initBenchmarkPage(elements: BenchmarkElements): void {
       return;
     }
 
-    isRunning = true;
-    setButtonsDisabled(true);
-    setStatus('Running all benchmarks...', 'running');
-    showProgress(true);
-    setProgress(0, 1);
-
-    try {
-      const newResults = await runAllBenchmarks(
+    return run('all', (progress) =>
+      runAllBenchmarks(
         terrainResolutions,
         terrainIterations,
         rockDetails,
@@ -392,92 +427,15 @@ function initBenchmarkPage(elements: BenchmarkElements): void {
         rockIterations,
         chunkLods,
         chunkIterations,
-        (current, total, message) => {
-          setProgress(current, total);
-          setStatus(message, 'running');
-        }
-      );
-
-      results = newResults;
-      renderResults();
-
-      setStatus(`Completed ${newResults.length} benchmarks`, 'complete');
-    } catch (error) {
-      console.error('Benchmarks failed:', error);
-      setStatus('Benchmark failed!', 'ready');
-    } finally {
-      isRunning = false;
-      setButtonsDisabled(false);
-      showProgress(false);
-    }
+        progress
+      )
+    );
   }
-
-  function clearResultsUI() {
-    results = [];
-    renderResults();
-    setStatus('Ready', 'ready');
-  }
-
-  function exportResultsUI() {
-    if (results.length === 0) {
-      alert('No results to export');
-      return;
-    }
-
-    const data = {
-      timestamp: new Date().toISOString(),
-      userAgent: navigator.userAgent,
-      results: results.map(r => ({
-        ...r,
-        // Include all timing data
-      })),
-    };
-
-    const json = JSON.stringify(data, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `benchmark-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }
-
-  // --- Event listeners ---
-
-  // Checkbox toggle styling
-  document.querySelectorAll('.checkbox-item').forEach(item => {
-    const checkbox = item.querySelector<HTMLInputElement>('input[type="checkbox"]');
-    if (checkbox) {
-      checkbox.addEventListener('change', () => {
-        item.classList.toggle('selected', checkbox.checked);
-      });
-    }
-  });
-
   // Run buttons
   elements.runTerrain.addEventListener('click', runTerrainBenchmarkUI);
   elements.runRocks.addEventListener('click', runRockBenchmarkUI);
   elements.runChunks.addEventListener('click', runChunkBenchmarkUI);
   elements.runAll.addEventListener('click', runAllBenchmarksUI);
-
-  // Action buttons
-  elements.clearResults.addEventListener('click', clearResultsUI);
-  elements.exportResults.addEventListener('click', exportResultsUI);
-
-  // Sort buttons
-  elements.sortByTime.addEventListener('click', () => {
-    sortBy = 'time';
-    renderResults();
-  });
-
-  elements.sortByCategory.addEventListener('click', () => {
-    sortBy = 'category';
-    renderResults();
-  });
 }
 
 // ============================================================================

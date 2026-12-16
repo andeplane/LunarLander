@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import type { CameraConfig } from '../types';
 import type { InputManager } from '../core/InputManager';
 import type { ChunkManager } from '../terrain/ChunkManager';
+import type { CameraConfig } from '../types';
 import { movementAmount } from '../utils/input';
 
 /** Height (m) over which the ground-speed factor rises toward full speed. */
@@ -36,24 +36,24 @@ export class FlightController {
   private inputManager: InputManager;
   private config: CameraConfig;
   private chunkManager: ChunkManager | null = null;
-  
+
   // Current velocity in world space
   private velocity: THREE.Vector3 = new THREE.Vector3();
-  
+
   // Current speed multiplier (adjusted by scroll wheel)
   private speedMultiplier: number = 1.0;
-  
+
   // Shift key speed boost multiplier
   private readonly shiftSpeedMultiplier: number = 3.0;
 
   // Speed factor from the last altitude we could measure (kept while the
   // terrain under the camera is still loading; reset by syncFromCamera)
   private altitudeSpeedFactor: number = 1.0;
-  
+
   // Euler angles for rotation (pitch, yaw only - no roll)
   private pitch: number = 0; // Up/down rotation
-  private yaw: number = 0;   // Left/right rotation
-  
+  private yaw: number = 0; // Left/right rotation
+
   // Reusable vectors to avoid per-frame allocations
   private readonly moveDirection: THREE.Vector3 = new THREE.Vector3();
   private readonly forward: THREE.Vector3 = new THREE.Vector3();
@@ -66,8 +66,8 @@ export class FlightController {
   private readonly rotationEuler: THREE.Euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   constructor(
-    camera: THREE.PerspectiveCamera, 
-    inputManager: InputManager, 
+    camera: THREE.PerspectiveCamera,
+    inputManager: InputManager,
     config: CameraConfig,
     chunkManager?: ChunkManager
   ) {
@@ -75,7 +75,7 @@ export class FlightController {
     this.inputManager = inputManager;
     this.config = config;
     this.chunkManager = chunkManager ?? null;
-    
+
     // Initialize rotation from camera's current orientation
     const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
     this.yaw = euler.y;
@@ -133,7 +133,7 @@ export class FlightController {
       this.yaw -= touchDelta.x * this.config.mouseSensitivity;
       this.pitch -= touchDelta.y * this.config.mouseSensitivity;
     }
-    
+
     // Clamp pitch to prevent flipping (slightly less than 90 degrees)
     const maxPitch = Math.PI / 2 - 0.01;
     this.pitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch));
@@ -145,12 +145,12 @@ export class FlightController {
    */
   private handleSpeedAdjustment(): void {
     const scrollDelta = this.inputManager.getScrollDelta();
-    
+
     if (scrollDelta !== 0) {
       // Scroll up (negative deltaY) increases speed, scroll down decreases
       const scrollFactor = 1.0 - scrollDelta * 0.001;
       this.speedMultiplier *= scrollFactor;
-      
+
       // Clamp to min/max speed range
       const minMultiplier = this.config.minSpeed / this.config.baseSpeed;
       const maxMultiplier = this.config.maxSpeed / this.config.baseSpeed;
@@ -167,22 +167,11 @@ export class FlightController {
     this.speedMultiplier = Math.max(minMultiplier, Math.min(maxMultiplier, multiplier));
   }
 
-  /**
-   * Handle movement input (keyboard and/or touch)
-   */
-  private handleMovement(deltaTime: number): void {
+  private readMovementDirection(): void {
     // Calculate forward and right vectors from yaw only (ignore pitch for movement)
-    this.forward.set(
-      -Math.sin(this.yaw),
-      0,
-      -Math.cos(this.yaw)
-    ).normalize();
-    
-    this.right.set(
-      Math.cos(this.yaw),
-      0,
-      -Math.sin(this.yaw)
-    ).normalize();
+    this.forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
+
+    this.right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
 
     // Build movement direction from input
     this.moveDirection.set(0, 0, 0);
@@ -194,31 +183,49 @@ export class FlightController {
     const verticalInput = this.inputManager.getVerticalInput();
 
     // Forward/backward (W/S or touch joystick Y)
-    const forwardAmount = movementAmount(this.inputManager.isKeyPressed('w'), Math.max(touchMove.y, 0));
+    const forwardAmount = movementAmount(
+      this.inputManager.isKeyPressed('w'),
+      Math.max(touchMove.y, 0)
+    );
     if (forwardAmount > 0) {
       this.moveDirection.addScaledVector(this.forward, forwardAmount);
     }
-    const backwardAmount = movementAmount(this.inputManager.isKeyPressed('s'), Math.max(-touchMove.y, 0));
+    const backwardAmount = movementAmount(
+      this.inputManager.isKeyPressed('s'),
+      Math.max(-touchMove.y, 0)
+    );
     if (backwardAmount > 0) {
       this.moveDirection.addScaledVector(this.forward, -backwardAmount);
     }
 
     // Strafe left/right (A/D or touch joystick X)
-    const leftAmount = movementAmount(this.inputManager.isKeyPressed('a'), Math.max(-touchMove.x, 0));
+    const leftAmount = movementAmount(
+      this.inputManager.isKeyPressed('a'),
+      Math.max(-touchMove.x, 0)
+    );
     if (leftAmount > 0) {
       this.moveDirection.addScaledVector(this.right, -leftAmount);
     }
-    const rightAmount = movementAmount(this.inputManager.isKeyPressed('d'), Math.max(touchMove.x, 0));
+    const rightAmount = movementAmount(
+      this.inputManager.isKeyPressed('d'),
+      Math.max(touchMove.x, 0)
+    );
     if (rightAmount > 0) {
       this.moveDirection.addScaledVector(this.right, rightAmount);
     }
 
     // Up/down (E for up, Q for down, or touch buttons)
-    const upAmount = movementAmount(this.inputManager.isKeyPressed('e'), Math.max(verticalInput, 0));
+    const upAmount = movementAmount(
+      this.inputManager.isKeyPressed('e'),
+      Math.max(verticalInput, 0)
+    );
     if (upAmount > 0) {
       this.moveDirection.addScaledVector(this.up, upAmount);
     }
-    const downAmount = movementAmount(this.inputManager.isKeyPressed('q'), Math.max(-verticalInput, 0));
+    const downAmount = movementAmount(
+      this.inputManager.isKeyPressed('q'),
+      Math.max(-verticalInput, 0)
+    );
     if (downAmount > 0) {
       this.moveDirection.addScaledVector(this.up, -downAmount);
     }
@@ -227,7 +234,70 @@ export class FlightController {
     if (this.moveDirection.lengthSq() > 0) {
       this.moveDirection.normalize();
     }
+  }
 
+  private descentSpeedFactor(altitudeAGL: number): number {
+    // Custom smooth slowdown curve (breakpoints intentionally hardcoded;
+    // the floor is the configured minimum altitude, minAltitudeAGL):
+    // 50m -> 5m: 100% -> 50%
+    // 5m -> 1m: 50% -> 25%
+    // 1m -> minAltitudeAGL: 25% -> 0%
+    const minAltitude = this.config.minAltitudeAGL;
+    if (altitudeAGL <= minAltitude) {
+      return 0.0;
+    } else if (altitudeAGL <= 1.0) {
+      // 1.0m to minAltitudeAGL: maps 25% to 0%
+      const t = (altitudeAGL - minAltitude) / (1.0 - minAltitude);
+      return THREE.MathUtils.lerp(0.0, 0.25, t);
+    } else if (altitudeAGL <= 5.0) {
+      // 5.0m to 1.0m: maps 50% to 25%
+      const t = (altitudeAGL - 1.0) / (5.0 - 1.0);
+      return THREE.MathUtils.lerp(0.25, 0.5, t);
+    } else if (altitudeAGL <= 50.0) {
+      // 50m to 5.0m: maps 100% to 50%
+      const t = (altitudeAGL - 5.0) / (50.0 - 5.0);
+      return THREE.MathUtils.lerp(0.5, 1.0, t);
+    }
+
+    return 1;
+  }
+
+  private constrainToTerrain(terrainHeight: number | null): void {
+    if (!this.chunkManager) return;
+    // 1. Ensure current altitude is respected (prevents sinking if terrain loads under us)
+    // (the camera has not moved since terrainHeight was sampled)
+    if (terrainHeight !== null) {
+      const minHeight = terrainHeight + this.config.minAltitudeAGL;
+      if (this.camera.position.y < minHeight) {
+        this.camera.position.y = minHeight;
+        // Sync targetPosition if we were forced up
+        this.targetPosition.y = Math.max(this.targetPosition.y, minHeight);
+      }
+    }
+
+    // 2. Check target position for future collision
+    const targetTerrainHeight = this.chunkManager.getHeightAt(
+      this.targetPosition.x,
+      this.targetPosition.z
+    );
+    if (targetTerrainHeight !== null) {
+      const minHeight = targetTerrainHeight + this.config.minAltitudeAGL;
+      if (this.targetPosition.y < minHeight) {
+        this.targetPosition.y = minHeight;
+
+        // Zero out downward velocity component if we hit the floor
+        if (this.velocity.y < 0) {
+          this.velocity.y = 0;
+        }
+      }
+    }
+  }
+
+  /**
+   * Handle movement input (keyboard and/or touch)
+   */
+  private handleMovement(deltaTime: number): void {
+    this.readMovementDirection();
     // Calculate target velocity with shift speed boost
     const shiftBoost = this.inputManager.isKeyPressed('shift') ? this.shiftSpeedMultiplier : 1.0;
     const baseTargetSpeed = this.config.baseSpeed * this.speedMultiplier * shiftBoost;
@@ -237,33 +307,14 @@ export class FlightController {
     //   travel is kept, so W+E or W+Q still flies the same angle)
     // - descending slows further approaching the minimum altitude
     let ySpeedFactor = 1.0;
-    const terrainHeight = this.chunkManager?.getHeightAt(this.camera.position.x, this.camera.position.z) ?? null;
+    const terrainHeight =
+      this.chunkManager?.getHeightAt(this.camera.position.x, this.camera.position.z) ?? null;
     if (terrainHeight !== null) {
       const altitudeAGL = this.camera.position.y - terrainHeight;
       this.altitudeSpeedFactor = groundSpeedFactor(altitudeAGL);
 
       if (this.moveDirection.y < 0) {
-        // Custom smooth slowdown curve (breakpoints intentionally hardcoded;
-        // the floor is the configured minimum altitude, minAltitudeAGL):
-        // 50m -> 5m: 100% -> 50%
-        // 5m -> 1m: 50% -> 25%
-        // 1m -> minAltitudeAGL: 25% -> 0%
-        const minAltitude = this.config.minAltitudeAGL;
-        if (altitudeAGL <= minAltitude) {
-          ySpeedFactor = 0.0;
-        } else if (altitudeAGL <= 1.0) {
-          // 1.0m to minAltitudeAGL: maps 25% to 0%
-          const t = (altitudeAGL - minAltitude) / (1.0 - minAltitude);
-          ySpeedFactor = THREE.MathUtils.lerp(0.0, 0.25, t);
-        } else if (altitudeAGL <= 5.0) {
-          // 5.0m to 1.0m: maps 50% to 25%
-          const t = (altitudeAGL - 1.0) / (5.0 - 1.0);
-          ySpeedFactor = THREE.MathUtils.lerp(0.25, 0.5, t);
-        } else if (altitudeAGL <= 50.0) {
-          // 50m to 5.0m: maps 100% to 50%
-          const t = (altitudeAGL - 5.0) / (50.0 - 5.0);
-          ySpeedFactor = THREE.MathUtils.lerp(0.5, 1.0, t);
-        }
+        ySpeedFactor = this.descentSpeedFactor(altitudeAGL);
       }
     }
     const targetSpeed = baseTargetSpeed * this.altitudeSpeedFactor;
@@ -283,33 +334,7 @@ export class FlightController {
     this.targetPosition.copy(this.camera.position);
     this.targetPosition.addScaledVector(this.velocity, deltaTime);
 
-    // Prevent collision with terrain
-    if (this.chunkManager) {
-      // 1. Ensure current altitude is respected (prevents sinking if terrain loads under us)
-      // (the camera has not moved since terrainHeight was sampled above)
-      if (terrainHeight !== null) {
-        const minHeight = terrainHeight + this.config.minAltitudeAGL;
-        if (this.camera.position.y < minHeight) {
-          this.camera.position.y = minHeight;
-          // Sync targetPosition if we were forced up
-          this.targetPosition.y = Math.max(this.targetPosition.y, minHeight);
-        }
-      }
-
-      // 2. Check target position for future collision
-      const targetTerrainHeight = this.chunkManager.getHeightAt(this.targetPosition.x, this.targetPosition.z);
-      if (targetTerrainHeight !== null) {
-        const minHeight = targetTerrainHeight + this.config.minAltitudeAGL;
-        if (this.targetPosition.y < minHeight) {
-          this.targetPosition.y = minHeight;
-          
-          // Zero out downward velocity component if we hit the floor
-          if (this.velocity.y < 0) {
-            this.velocity.y = 0;
-          }
-        }
-      }
-    }
+    this.constrainToTerrain(terrainHeight);
 
     // Apply position
     this.camera.position.copy(this.targetPosition);

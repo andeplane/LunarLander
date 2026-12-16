@@ -4,6 +4,25 @@ export const TIMING_SIZE = 512;
 const SAMPLES = 7;
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
+async function readGpuTimer(
+  gl: WebGL2RenderingContext,
+  query: WebGLQuery,
+  disjoint: number,
+  signal: AbortSignal
+) {
+  const start = performance.now();
+  do {
+    await frame();
+    signal.throwIfAborted();
+    if (gl.getParameter(disjoint) || gl.isContextLost()) {
+      throw new Error('GPU timing was interrupted. Run the comparison again.');
+    }
+    if (gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
+      return Number(gl.getQueryParameter(query, gl.QUERY_RESULT)) / 1e6;
+    }
+  } while (performance.now() - start < 4000);
+  throw new Error('The GPU timer timed out. Run the comparison again.');
+}
 /** Times two warmed materials on the same fixed-size target and camera. */
 export async function timeMaterials(
   renderer: WebGLRenderer,
@@ -47,18 +66,8 @@ export async function timeMaterials(
         gl.endQuery(timer.TIME_ELAPSED_EXT);
       }
       gl.flush();
-      const start = performance.now();
-      do {
-        await frame();
-        signal.throwIfAborted();
-        if (gl.getParameter(timer.GPU_DISJOINT_EXT) || gl.isContextLost()) {
-          throw new Error('GPU timing was interrupted. Run the comparison again.');
-        }
-        if (gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
-          return Number(gl.getQueryParameter(query, gl.QUERY_RESULT)) / 1e6;
-        }
-      } while (performance.now() - start < 4000);
-      throw new Error('The GPU timer timed out. Run the comparison again.');
+
+      return await readGpuTimer(gl, query, timer.GPU_DISJOINT_EXT, signal);
     } finally {
       gl.deleteQuery(query);
     }

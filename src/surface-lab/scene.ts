@@ -16,21 +16,26 @@ import { createLabMaterials } from './materials';
 import { TIMING_SIZE, timeMaterials } from './timing';
 import { CHANNELS, type LabView, MAX_DISTANCE, MIN_DISTANCE, scaleBar, viewTilt } from './view';
 
-export async function createSurfaceScene(
-  canvas: HTMLCanvasElement,
+type LabMaterials = Awaited<ReturnType<typeof createLabMaterials>>;
+
+function updateLighting(view: LabView, sun: DirectionalLight, materials: LabMaterials) {
+  const sunDirection = materials.sunDirection.value;
+  const elevation = MathUtils.degToRad(view.sun);
+  sunDirection.set(-0.8 * Math.cos(elevation), Math.sin(elevation), -0.6 * Math.cos(elevation));
+  sun.position.copy(sunDirection);
+  materials.channel.value = CHANNELS.indexOf(view.channel);
+  materials.relief.value = view.relief;
+  materials.flight.setParam('detailStrength', view.variant === 'pebbles' ? 1 : view.relief);
+  materials.flight.setParam('pebbleHeight', view.variant === 'pebbles' ? view.relief : 1);
+}
+
+function createSurfaceMaterials(
   view: LabView,
-  onNavigate: () => void,
-  onScale: (scale: ReturnType<typeof scaleBar>) => void
+  materials: LabMaterials,
+  renderer: WebGLRenderer,
+  scene: Scene,
+  invalidate: () => void
 ) {
-  const renderer = new WebGLRenderer({
-    canvas,
-    antialias: false,
-    powerPreference: 'high-performance',
-  });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-  renderer.toneMapping = ACESFilmicToneMapping;
-  const materials = await createLabMaterials(renderer.capabilities.getMaxAnisotropy());
-  const scene = new Scene();
   const shadows = new SunShadows(renderer, {
     mapSize: 1024,
     baseHalfExtent: 10,
@@ -52,22 +57,8 @@ export async function createSurfaceScene(
   );
   scene.add(pebbles.root);
   let patchReady = false;
-  const camera = new PerspectiveCamera(46, 1, 0.015, 50000);
   const surface = new Mesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), materials.reference);
-  const sun = new DirectionalLight(0xffffff, 3.4);
   const sunDirection = materials.sunDirection.value;
-  scene.add(surface, sun, new AmbientLight(0xffffff, 0.08));
-  const controls = new MapControls(camera, canvas);
-  controls.enableRotate = false;
-  controls.minDistance = MIN_DISTANCE;
-  controls.maxDistance = MAX_DISTANCE;
-  controls.screenSpacePanning = false;
-  controls.mouseButtons.RIGHT = controls.mouseButtons.LEFT;
-  controls.listenToKeyEvents(canvas);
-  let applyingView = false;
-  let pendingFrame = 0;
-  let materialTiming: AbortController | undefined;
-
   function candidateMaterial() {
     return view.variant === 'flight' || view.variant === 'pebbles'
       ? materials.flight
@@ -110,6 +101,45 @@ export async function createSurfaceScene(
     for (let i = 0; i < 3 && shadows.plan(shadowState); i++) shadows.renderPending(scene);
   }
 
+  return { surface, pebbles, preparePebbles, selectMaterial };
+}
+export async function createSurfaceScene(
+  canvas: HTMLCanvasElement,
+  view: LabView,
+  onNavigate: () => void,
+  onScale: (scale: ReturnType<typeof scaleBar>) => void
+) {
+  const renderer = new WebGLRenderer({
+    canvas,
+    antialias: false,
+    powerPreference: 'high-performance',
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.toneMapping = ACESFilmicToneMapping;
+  const materials = await createLabMaterials(renderer.capabilities.getMaxAnisotropy());
+  const scene = new Scene();
+
+  const { surface, pebbles, preparePebbles, selectMaterial } = createSurfaceMaterials(
+    view,
+    materials,
+    renderer,
+    scene,
+    invalidate
+  );
+  const camera = new PerspectiveCamera(46, 1, 0.015, 50000);
+  const sun = new DirectionalLight(0xffffff, 3.4);
+  scene.add(surface, sun, new AmbientLight(0xffffff, 0.08));
+  const controls = new MapControls(camera, canvas);
+  controls.enableRotate = false;
+  controls.minDistance = MIN_DISTANCE;
+  controls.maxDistance = MAX_DISTANCE;
+  controls.screenSpacePanning = false;
+  controls.mouseButtons.RIGHT = controls.mouseButtons.LEFT;
+  controls.listenToKeyEvents(canvas);
+  let applyingView = false;
+  let pendingFrame = 0;
+  let materialTiming: AbortController | undefined;
+
   function render() {
     pendingFrame = 0;
     const w = canvas.clientWidth;
@@ -118,13 +148,8 @@ export async function createSurfaceScene(
     const dpr = renderer.getPixelRatio();
     if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr))
       renderer.setSize(w, h, false);
-    const elevation = MathUtils.degToRad(view.sun);
-    sunDirection.set(-0.8 * Math.cos(elevation), Math.sin(elevation), -0.6 * Math.cos(elevation));
-    sun.position.copy(sunDirection);
-    materials.channel.value = CHANNELS.indexOf(view.channel);
-    materials.relief.value = view.relief;
-    materials.flight.setParam('detailStrength', view.variant === 'pebbles' ? 1 : view.relief);
-    materials.flight.setParam('pebbleHeight', view.variant === 'pebbles' ? view.relief : 1);
+
+    updateLighting(view, sun, materials);
     camera.aspect = (view.mode === 'compare' ? w / 2 : w) / h;
     camera.updateProjectionMatrix();
     preparePebbles(camera, canvas.height);

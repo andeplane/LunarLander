@@ -1038,7 +1038,12 @@ describe(rasterizeCraters.name, () => {
     for (let row = 0; row < zs.length; row++) {
       for (let col = 0; col < xs.length; col++) {
         const value = heights[row * xs.length + col];
-        expect(value).toBe(getCraterHeightModAt(xs[col], zs[row], craters));
+        const expected = getCraterHeightModAt(xs[col], zs[row], craters);
+        // Keep toBe's exact comparison across the full grid. Only construct a
+        // Vitest diagnostic on mismatch, including the failing coordinates.
+        if (!Object.is(value, expected)) {
+          expect(value, `vertex (${xs[col]}, ${zs[row]})`).toBe(expected);
+        }
         if (value !== 0) nonZero++;
       }
     }

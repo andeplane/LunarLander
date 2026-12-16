@@ -1,4 +1,5 @@
-import { hasCoarsePrimaryPointer, isTouchDevice } from '../utils/mobile';
+import { hasCoarsePrimaryPointer } from '../utils/mobile';
+import { TouchInput } from './TouchInput';
 
 /**
  * Input manager responsible for:
@@ -9,21 +10,14 @@ import { hasCoarsePrimaryPointer, isTouchDevice } from '../utils/mobile';
  * - Input state tracking
  * - Scroll wheel for speed adjustment
  */
-export class InputManager {
+export class InputManager extends TouchInput {
   private keys: Set<string> = new Set();
   private keysJustPressed: Set<string> = new Set();
   private mouseDelta: { x: number; y: number } = { x: 0, y: 0 };
   private scrollDelta: number = 0;
   private isPointerLocked: boolean = false;
-  
-  // Touch input state
-  private touchMoveDirection: { x: number; y: number } = { x: 0, y: 0 };
-  private touchLookDelta: { x: number; y: number } = { x: 0, y: 0 };
-  private verticalInput: number = 0; // -1 for down, 1 for up, 0 for none
-  private isTouchDevice: boolean = false;
-
   constructor() {
-    this.isTouchDevice = isTouchDevice();
+    super();
     this.setupEventListeners();
   }
 
@@ -106,9 +100,7 @@ export class InputManager {
    */
   resetAll(): void {
     this.clearTransientState();
-    this.touchMoveDirection = { x: 0, y: 0 };
-    this.touchLookDelta = { x: 0, y: 0 };
-    this.verticalInput = 0;
+    this.clearTouchState();
   }
 
   /**
@@ -132,7 +124,7 @@ export class InputManager {
   update(): void {
     this.keysJustPressed.clear();
     // Clear touch look delta after it's been read
-    this.touchLookDelta = { x: 0, y: 0 };
+    this.clearTouchLook();
   }
 
   /**
@@ -185,60 +177,6 @@ export class InputManager {
   }
 
   /**
-   * Set touch-based movement direction (from joystick)
-   * x: -1 to 1 (left to right)
-   * y: -1 to 1 (backward to forward)
-   */
-  setMoveDirection(x: number, y: number): void {
-    this.touchMoveDirection.x = x;
-    this.touchMoveDirection.y = y;
-  }
-
-  /**
-   * Get touch movement direction
-   */
-  getMoveDirection(): { x: number; y: number } {
-    return { ...this.touchMoveDirection };
-  }
-
-  /**
-   * Set vertical input (up/down)
-   * value: -1 for down, 1 for up, 0 for none
-   */
-  setVerticalInput(value: number): void {
-    this.verticalInput = Math.max(-1, Math.min(1, value));
-  }
-
-  /**
-   * Get vertical input
-   */
-  getVerticalInput(): number {
-    return this.verticalInput;
-  }
-
-  /**
-   * Add touch look delta (from right-side drag)
-   */
-  addTouchLookDelta(x: number, y: number): void {
-    this.touchLookDelta.x += x;
-    this.touchLookDelta.y += y;
-  }
-
-  /**
-   * Get touch look delta (since last call)
-   */
-  getTouchLookDelta(): { x: number; y: number } {
-    return { ...this.touchLookDelta };
-  }
-
-  /**
-   * Check if this is a touch device
-   */
-  getIsTouchDevice(): boolean {
-    return this.isTouchDevice;
-  }
-
-  /**
    * Cleanup event listeners
    */
   dispose(): void {
@@ -250,8 +188,6 @@ export class InputManager {
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.clearTransientState();
-    this.touchMoveDirection = { x: 0, y: 0 };
-    this.touchLookDelta = { x: 0, y: 0 };
-    this.verticalInput = 0;
+    this.clearTouchState();
   }
 }
