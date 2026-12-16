@@ -264,6 +264,157 @@ function lcg(seed: number) {
   };
 }
 
+interface CameraSetup {
+  name: string;
+  states: FlightState[];
+  mode: 'map' | 'flight';
+  aspect: number;
+  tweak?: (rig: RigReference, aspect: number) => void;
+}
+
+function cameraFixture(setup: CameraSetup) {
+  const rig = new RigReference();
+  for (const s of setup.states) rig.updateLocalFrame(s);
+  const actions: (string | number)[][] = [];
+  if (setup.tweak) {
+    // Record the pointer actions so the Swift test replays them on its own rig.
+    const recorder = new Proxy(rig, {
+      get(target, key, receiver) {
+        if (key === 'drag' || key === 'zoom')
+          return (...args: (string | number)[]) => {
+            actions.push([key, ...args]);
+            return (target[key] as (...a: (string | number)[]) => void)(...args);
+          };
+        return Reflect.get(target, key, receiver);
+      },
+      set(target, key, value) {
+        if (key === 'mapRange' || key === 'flightRange') actions.push([key, value]);
+        return Reflect.set(target, key, value);
+      },
+    });
+    setup.tweak(recorder, setup.aspect);
+  }
+  const state = setup.states[setup.states.length - 1];
+  const view = rig.view(setup.mode, state, setup.aspect);
+  const path = predictPath(state);
+  const targets = [
+    new Vector3().copy(state),
+    new Vector3(0, 0, 0),
+    new Vector3().copy(state).multiplyScalar(-1),
+    new Vector3(0, MOON_RADIUS + 20000, 0),
+    ...(path.periapsis ? [new Vector3().copy(path.periapsis)] : []),
+    ...(path.apoapsis ? [new Vector3().copy(path.apoapsis)] : []),
+    view.eye.clone().addScaledVector(view.z, -1000).addScaledVector(view.x, 200),
+    view.eye.clone().addScaledVector(view.z, 500),
+  ];
+  return {
+    name: setup.name,
+    mode: setup.mode,
+    aspect: setup.aspect,
+    track: setup.states.map(snap),
+    actions,
+    rig: {
+      flightYaw: rig.flightYaw,
+      flightPitch: rig.flightPitch,
+      flightRange: rig.flightRange,
+      mapYaw: rig.mapYaw,
+      mapPitch: rig.mapPitch,
+      mapRange: rig.mapRange,
+    },
+    radial: rig.radial.toArray(),
+    localX: rig.localX.toArray(),
+    localZ: rig.localZ.toArray(),
+    eye: view.eye.toArray(),
+    x: view.x.toArray(),
+    y: view.y.toArray(),
+    z: view.z.toArray(),
+    fov: view.fov,
+    eyeClearance: groundClearance(view.eye),
+    projections: targets.map((point) => projectReference(view, setup.aspect, point)),
+  };
+}
+
+function cameraFixtures(landedFlight: FlightState) {
+  const track: FlightState[] = [];
+  {
+    const s = launch(20);
+    track.push(structuredCloneState(s));
+    for (let i = 0; i < 6; i++) {
+      advanceFlight(s, { attitude: 'prograde', lever: 0 }, 1, 256);
+      track.push(structuredCloneState(s));
+    }
+  }
+
+  const setups: CameraSetup[] = [
+    { name: 'flight, opening view', states: [launch()], mode: 'flight', aspect: 1.6 },
+    { name: 'map, opening view', states: [launch()], mode: 'map', aspect: 1.6 },
+    { name: 'flight after travelling', states: track, mode: 'flight', aspect: 16 / 9 },
+    { name: 'map after travelling', states: track, mode: 'map', aspect: 16 / 9 },
+    {
+      name: 'flight, portrait, dragged and zoomed',
+      states: track,
+      mode: 'flight',
+      aspect: 0.6,
+      tweak: (rig, aspect) => {
+        rig.drag(140, -60, 'flight');
+        rig.zoom(300, 'flight', aspect);
+      },
+    },
+    {
+      name: 'map, half way to the vessel',
+      states: track,
+      mode: 'map',
+      aspect: 1.6,
+      tweak: (rig, aspect) => {
+        rig.drag(-220, 90, 'map');
+        rig.zoom(-140, 'map', aspect);
+      },
+    },
+    {
+      name: 'map, focused on the vessel',
+      states: track,
+      mode: 'map',
+      aspect: 1.6,
+      tweak: (rig, aspect) => {
+        rig.mapRange = rig.vesselScale(13, aspect);
+      },
+    },
+    {
+      name: 'map, far out',
+      states: track,
+      mode: 'map',
+      aspect: 2.2,
+      tweak: (rig, aspect) => {
+        rig.zoom(500, 'map', aspect);
+      },
+    },
+    {
+      name: 'flight, landed, camera pushed toward the ground',
+      states: [landedFlight],
+      mode: 'flight',
+      aspect: 1.6,
+      tweak: (rig) => {
+        rig.drag(0, -1000, 'flight');
+        rig.flightRange = 240;
+      },
+    },
+    {
+      name: 'map, landed, closest zoom',
+      states: [landedFlight],
+      mode: 'map',
+      aspect: 1.6,
+      tweak: (rig, aspect) => {
+        rig.drag(0, -1000, 'map');
+        rig.zoom(-500, 'map', aspect);
+        rig.zoom(-500, 'map', aspect);
+        rig.zoom(-500, 'map', aspect);
+        rig.zoom(-500, 'map', aspect);
+      },
+    },
+  ];
+  return setups.map(cameraFixture);
+}
+
 function generate() {
   const out: Record<string, unknown> = {};
 
@@ -546,153 +697,7 @@ function generate() {
     };
   });
 
-  // --- Cameras ---
-  const cameraCases = [];
-  const track: FlightState[] = [];
-  {
-    const s = launch(20);
-    track.push(structuredCloneState(s));
-    for (let i = 0; i < 6; i++) {
-      advanceFlight(s, { attitude: 'prograde', lever: 0 }, 1, 256);
-      track.push(structuredCloneState(s));
-    }
-  }
-  const landedFlight = guided;
-  const setups: {
-    name: string;
-    states: FlightState[];
-    mode: 'map' | 'flight';
-    aspect: number;
-    tweak?: (rig: RigReference, aspect: number) => void;
-  }[] = [
-    { name: 'flight, opening view', states: [launch()], mode: 'flight', aspect: 1.6 },
-    { name: 'map, opening view', states: [launch()], mode: 'map', aspect: 1.6 },
-    { name: 'flight after travelling', states: track, mode: 'flight', aspect: 16 / 9 },
-    { name: 'map after travelling', states: track, mode: 'map', aspect: 16 / 9 },
-    {
-      name: 'flight, portrait, dragged and zoomed',
-      states: track,
-      mode: 'flight',
-      aspect: 0.6,
-      tweak: (rig, aspect) => {
-        rig.drag(140, -60, 'flight');
-        rig.zoom(300, 'flight', aspect);
-      },
-    },
-    {
-      name: 'map, half way to the vessel',
-      states: track,
-      mode: 'map',
-      aspect: 1.6,
-      tweak: (rig, aspect) => {
-        rig.drag(-220, 90, 'map');
-        rig.zoom(-140, 'map', aspect);
-      },
-    },
-    {
-      name: 'map, focused on the vessel',
-      states: track,
-      mode: 'map',
-      aspect: 1.6,
-      tweak: (rig, aspect) => {
-        rig.mapRange = rig.vesselScale(13, aspect);
-      },
-    },
-    {
-      name: 'map, far out',
-      states: track,
-      mode: 'map',
-      aspect: 2.2,
-      tweak: (rig, aspect) => {
-        rig.zoom(500, 'map', aspect);
-      },
-    },
-    {
-      name: 'flight, landed, camera pushed toward the ground',
-      states: [landedFlight],
-      mode: 'flight',
-      aspect: 1.6,
-      tweak: (rig) => {
-        rig.drag(0, -1000, 'flight');
-        rig.flightRange = 240;
-      },
-    },
-    {
-      name: 'map, landed, closest zoom',
-      states: [landedFlight],
-      mode: 'map',
-      aspect: 1.6,
-      tweak: (rig, aspect) => {
-        rig.drag(0, -1000, 'map');
-        rig.zoom(-500, 'map', aspect);
-        rig.zoom(-500, 'map', aspect);
-        rig.zoom(-500, 'map', aspect);
-        rig.zoom(-500, 'map', aspect);
-      },
-    },
-  ];
-  for (const setup of setups) {
-    const rig = new RigReference();
-    for (const s of setup.states) rig.updateLocalFrame(s);
-    const actions: (string | number)[][] = [];
-    if (setup.tweak) {
-      // Record the pointer actions so the Swift test replays them on its own rig.
-      const recorder = new Proxy(rig, {
-        get(target, key, receiver) {
-          if (key === 'drag' || key === 'zoom')
-            return (...args: (string | number)[]) => {
-              actions.push([key, ...args]);
-              return (target[key] as (...a: (string | number)[]) => void)(...args);
-            };
-          return Reflect.get(target, key, receiver);
-        },
-        set(target, key, value) {
-          if (key === 'mapRange' || key === 'flightRange') actions.push([key, value]);
-          return Reflect.set(target, key, value);
-        },
-      });
-      setup.tweak(recorder, setup.aspect);
-    }
-    const state = setup.states[setup.states.length - 1];
-    const view = rig.view(setup.mode, state, setup.aspect);
-    const path = predictPath(state);
-    const targets = [
-      new Vector3().copy(state),
-      new Vector3(0, 0, 0),
-      new Vector3().copy(state).multiplyScalar(-1),
-      new Vector3(0, MOON_RADIUS + 20000, 0),
-      ...(path.periapsis ? [new Vector3().copy(path.periapsis)] : []),
-      ...(path.apoapsis ? [new Vector3().copy(path.apoapsis)] : []),
-      view.eye.clone().addScaledVector(view.z, -1000).addScaledVector(view.x, 200),
-      view.eye.clone().addScaledVector(view.z, 500),
-    ];
-    cameraCases.push({
-      name: setup.name,
-      mode: setup.mode,
-      aspect: setup.aspect,
-      track: setup.states.map(snap),
-      actions,
-      rig: {
-        flightYaw: rig.flightYaw,
-        flightPitch: rig.flightPitch,
-        flightRange: rig.flightRange,
-        mapYaw: rig.mapYaw,
-        mapPitch: rig.mapPitch,
-        mapRange: rig.mapRange,
-      },
-      radial: rig.radial.toArray(),
-      localX: rig.localX.toArray(),
-      localZ: rig.localZ.toArray(),
-      eye: view.eye.toArray(),
-      x: view.x.toArray(),
-      y: view.y.toArray(),
-      z: view.z.toArray(),
-      fov: view.fov,
-      eyeClearance: groundClearance(view.eye),
-      projections: targets.map((point) => projectReference(view, setup.aspect, point)),
-    });
-  }
-  out.cameras = cameraCases;
+  out.cameras = cameraFixtures(guided);
 
   return out;
 }

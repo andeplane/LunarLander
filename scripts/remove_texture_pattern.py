@@ -28,6 +28,22 @@ def save_image(arr: np.ndarray, path: str):
     print(f"Saved: {path}")
 
 
+def _attenuate_rows(mask: np.ndarray, line_width: int, attenuation: float) -> None:
+    """Reduce the centre rows in place, tapering out to twice the line width."""
+    if line_width <= 0:
+        return
+    centre = mask.shape[0] // 2
+    for offset in range(-line_width * 2, line_width * 2 + 1):
+        row = centre + offset
+        if not 0 <= row < mask.shape[0]:
+            continue
+        distance = abs(offset)
+        reduction = attenuation
+        if distance > line_width:
+            reduction = attenuation * ((line_width * 2 - distance) / line_width)
+        mask[row, :] *= 1.0 - reduction
+
+
 def fft_filter_channel_lines(channel: np.ndarray, line_width: int = 2, 
                             protect_center: int = 20, attenuation: float = 0.99) -> np.ndarray:
     """
@@ -61,38 +77,10 @@ def fft_filter_channel_lines(channel: np.ndarray, line_width: int = 2,
     # Protect the center (DC component and very low frequencies)
     center_mask = ((y_coords - center_y) ** 2 + (x_coords - center_x) ** 2) <= protect_center ** 2
     
-    # Filter horizontal line (through center, all x values)
-    # This removes vertical repeating patterns in the image
-    # Use a wider, more aggressive filter
-    if line_width > 0:
-        for dy in range(-line_width * 2, line_width * 2 + 1):
-            y_idx = center_y + dy
-            if 0 <= y_idx < h:
-                # Distance from center line
-                dist = abs(dy)
-                if dist <= line_width:
-                    # Strong reduction at center
-                    reduction = attenuation
-                else:
-                    # Soft falloff beyond line_width
-                    falloff = (line_width * 2 - dist) / line_width if dist < line_width * 2 else 0
-                    reduction = attenuation * falloff
-                mask[y_idx, :] *= (1.0 - reduction)
-    
-    # Filter vertical line (through center, all y values)
-    # This removes horizontal repeating patterns in the image
-    if line_width > 0:
-        for dx in range(-line_width * 2, line_width * 2 + 1):
-            x_idx = center_x + dx
-            if 0 <= x_idx < w:
-                dist = abs(dx)
-                if dist <= line_width:
-                    reduction = attenuation
-                else:
-                    falloff = (line_width * 2 - dist) / line_width if dist < line_width * 2 else 0
-                    reduction = attenuation * falloff
-                mask[:, x_idx] *= (1.0 - reduction)
-    
+    # Filtering rows of the transposed view attenuates columns of the same mask.
+    _attenuate_rows(mask, line_width, attenuation)
+    _attenuate_rows(mask.T, line_width, attenuation)
+
     # Restore center protection
     mask[center_mask] = 1.0
     
