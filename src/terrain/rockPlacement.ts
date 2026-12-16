@@ -403,7 +403,7 @@ export function placeRocks(
   const centralDifferenceDiameter = ROCK_TIERS[2].minDiameter;
   let count = 0;
 
-  forEachRock(chunk, config, (x, z, diameter) => {
+  function placeRock(x: number, z: number, diameter: number): void {
     if (diameter < (band?.[0] ?? minDiameter) || (band && diameter >= band[1])) {
       return;
     }
@@ -496,8 +496,13 @@ export function placeRocks(
     // boulders are promoted by RockManager using their individual footprints.
     scratchKeys[count] = meshTierForLod(sizeTier, band ? 3 : lod) * shapes + shape;
     count++;
-  });
+  }
 
+  forEachRock(chunk, config, placeRock);
+  return groupPlacements(count, shapes);
+}
+
+function groupPlacements(count: number, shapes: number): RockPlacement[] {
   if (count === 0) {
     return [];
   }

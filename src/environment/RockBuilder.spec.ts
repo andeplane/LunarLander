@@ -88,6 +88,96 @@ function splitVertexCount(geometry: BufferGeometry): number {
   return split;
 }
 
+function expectTierTriangleBudgets() {
+  for (const tier of ROCK_TIERS) {
+    for (const seed of [0, 1, 2, 4]) {
+      const triangles = triangleCount(RockBuilder.generate(seed, { detail: tier.detail }));
+      expect(Number.isInteger(triangles)).toBe(true);
+      expect(triangles).toBeLessThanOrEqual(rockTriangleBudget(tier.detail));
+      expect(triangles).toBeGreaterThanOrEqual(rockTriangleBudget(tier.detail) * 0.6);
+    }
+  }
+}
+
+function expectGroundedFootprint() {
+  for (let seed = 0; seed < 12; seed++) {
+    for (const detail of [1, 3, 7]) {
+      const { min, max } = bounds(RockBuilder.generate(seed, { detail }));
+      expect(min[1]).toBeCloseTo(0, 5);
+      expect(max[1]).toBeCloseTo(rockHeightRatio(seed), 5);
+      expect(Math.max(max[0] - min[0], max[2] - min[2])).toBeCloseTo(1, 5);
+      expect(min[0] + max[0]).toBeCloseTo(0, 5);
+      expect(min[2] + max[2]).toBeCloseTo(0, 5);
+    }
+  }
+}
+
+function expectValidMeshAttributes() {
+  for (let seed = 0; seed < 8; seed++) {
+    const geometry = RockBuilder.generate(seed, { detail: 3 });
+    const position = geometry.getAttribute('position');
+    const normal = geometry.getAttribute('normal');
+    const index = geometry.getIndex();
+    expect(index).not.toBeNull();
+    expect(normal.count).toBe(position.count);
+
+    const center = [0, rockHeightRatio(seed) / 2, 0];
+    let outward = 0;
+    for (let i = 0; i < position.count; i++) {
+      const p = [position.getX(i), position.getY(i), position.getZ(i)];
+      const n = [normal.getX(i), normal.getY(i), normal.getZ(i)];
+      expect(p.every(Number.isFinite)).toBe(true);
+      expect(Math.hypot(n[0], n[1], n[2])).toBeCloseTo(1, 4);
+      if ((p[0] - center[0]) * n[0] + (p[1] - center[1]) * n[1] + (p[2] - center[2]) * n[2] > 0) {
+        outward++;
+      }
+    }
+    // Chips and re-entrant cuts tilt a few normals; a flipped winding would give ~0
+    expect(outward / position.count).toBeGreaterThan(0.85);
+
+    for (let i = 0; i < (index?.count ?? 0); i++) {
+      expect(index?.getX(i)).toBeLessThan(position.count);
+    }
+  }
+}
+
+function expectNondegenerateTriangles() {
+  const geometry = RockBuilder.generate(2, { detail: 3 });
+  const index = geometry.getIndex();
+  const position = geometry.getAttribute('position');
+  const corner = (i: number): Vector3 =>
+    new Vector3().fromBufferAttribute(position, index?.getX(i) ?? 0);
+  for (let t = 0; t < triangleCount(geometry); t++) {
+    const a = corner(t * 3);
+    const b = corner(t * 3 + 1);
+    const c = corner(t * 3 + 2);
+    const area = b.sub(a).cross(c.sub(a)).length() / 2;
+    expect(area).toBeGreaterThan(0);
+  }
+}
+
+function expectFlatFacets() {
+  const geometry = RockBuilder.generate(0, { detail: 7, roughness: 0 });
+  const position = geometry.getAttribute('position');
+  const index = geometry.getIndex();
+  const buckets = new Map<string, number>();
+  const corner = (i: number): Vector3 =>
+    new Vector3().fromBufferAttribute(position, index?.getX(i) ?? 0);
+  const triangles = triangleCount(geometry);
+  for (let t = 0; t < triangles; t++) {
+    const a = corner(t * 3);
+    const n = corner(t * 3 + 1)
+      .sub(a)
+      .cross(corner(t * 3 + 2).sub(a))
+      .normalize();
+    const key = `${Math.round(n.x * 20)},${Math.round(n.y * 20)},${Math.round(n.z * 20)}`;
+    buckets.set(key, (buckets.get(key) ?? 0) + 1);
+  }
+  const largest = Math.max(...buckets.values());
+  // A sphere of this detail puts under 1 % of its triangles in one bucket
+  expect(largest / triangles).toBeGreaterThan(0.06);
+}
+
 describe(`${RockBuilder.name}.generate`, () => {
   it('is deterministic per seed and detail', () => {
     const first = RockBuilder.generate(5, { detail: 3 });
@@ -103,16 +193,10 @@ describe(`${RockBuilder.name}.generate`, () => {
     expect(Array.from(a)).not.toEqual(Array.from(b));
   });
 
-  it('stays within the triangle budget of every detail tier without losing most of it', () => {
-    for (const tier of ROCK_TIERS) {
-      for (const seed of [0, 1, 2, 4]) {
-        const triangles = triangleCount(RockBuilder.generate(seed, { detail: tier.detail }));
-        expect(Number.isInteger(triangles)).toBe(true);
-        expect(triangles).toBeLessThanOrEqual(rockTriangleBudget(tier.detail));
-        expect(triangles).toBeGreaterThanOrEqual(rockTriangleBudget(tier.detail) * 0.6);
-      }
-    }
-  });
+  it(
+    'stays within the triangle budget of every detail tier without losing most of it',
+    expectTierTriangleBudgets
+  );
 
   it('keeps the meshes of small rocks between 40 and 200 triangles', () => {
     for (let seed = 0; seed < 8; seed++) {
@@ -124,18 +208,10 @@ describe(`${RockBuilder.name}.generate`, () => {
     }
   });
 
-  it('rests on y = 0 with a unit footprint and the canonical height of its shape', () => {
-    for (let seed = 0; seed < 12; seed++) {
-      for (const detail of [1, 3, 7]) {
-        const { min, max } = bounds(RockBuilder.generate(seed, { detail }));
-        expect(min[1]).toBeCloseTo(0, 5);
-        expect(max[1]).toBeCloseTo(rockHeightRatio(seed), 5);
-        expect(Math.max(max[0] - min[0], max[2] - min[2])).toBeCloseTo(1, 5);
-        expect(min[0] + max[0]).toBeCloseTo(0, 5);
-        expect(min[2] + max[2]).toBeCloseTo(0, 5);
-      }
-    }
-  });
+  it(
+    'rests on y = 0 with a unit footprint and the canonical height of its shape',
+    expectGroundedFootprint
+  );
 
   it('stands stably: lower than wide, with most of its volume over a broad base', () => {
     for (let seed = 0; seed < 12; seed++) {
@@ -147,49 +223,12 @@ describe(`${RockBuilder.name}.generate`, () => {
     }
   });
 
-  it('produces finite positions, unit normals pointing outwards and valid indices', () => {
-    for (let seed = 0; seed < 8; seed++) {
-      const geometry = RockBuilder.generate(seed, { detail: 3 });
-      const position = geometry.getAttribute('position');
-      const normal = geometry.getAttribute('normal');
-      const index = geometry.getIndex();
-      expect(index).not.toBeNull();
-      expect(normal.count).toBe(position.count);
+  it(
+    'produces finite positions, unit normals pointing outwards and valid indices',
+    expectValidMeshAttributes
+  );
 
-      const center = [0, rockHeightRatio(seed) / 2, 0];
-      let outward = 0;
-      for (let i = 0; i < position.count; i++) {
-        const p = [position.getX(i), position.getY(i), position.getZ(i)];
-        const n = [normal.getX(i), normal.getY(i), normal.getZ(i)];
-        expect(p.every(Number.isFinite)).toBe(true);
-        expect(Math.hypot(n[0], n[1], n[2])).toBeCloseTo(1, 4);
-        if ((p[0] - center[0]) * n[0] + (p[1] - center[1]) * n[1] + (p[2] - center[2]) * n[2] > 0) {
-          outward++;
-        }
-      }
-      // Chips and re-entrant cuts tilt a few normals; a flipped winding would give ~0
-      expect(outward / position.count).toBeGreaterThan(0.85);
-
-      for (let i = 0; i < (index?.count ?? 0); i++) {
-        expect(index?.getX(i)).toBeLessThan(position.count);
-      }
-    }
-  });
-
-  it('has no degenerate triangles', () => {
-    const geometry = RockBuilder.generate(2, { detail: 3 });
-    const index = geometry.getIndex();
-    const position = geometry.getAttribute('position');
-    const corner = (i: number): Vector3 =>
-      new Vector3().fromBufferAttribute(position, index?.getX(i) ?? 0);
-    for (let t = 0; t < triangleCount(geometry); t++) {
-      const a = corner(t * 3);
-      const b = corner(t * 3 + 1);
-      const c = corner(t * 3 + 2);
-      const area = b.sub(a).cross(c.sub(a)).length() / 2;
-      expect(area).toBeGreaterThan(0);
-    }
-  });
+  it('has no degenerate triangles', expectNondegenerateTriangles);
 
   it('is angular: facets meet in hard edges, which a 180° crease angle smooths away', () => {
     for (const seed of [0, 1, 2]) {
@@ -204,27 +243,7 @@ describe(`${RockBuilder.name}.generate`, () => {
     }
   });
 
-  it('has large flat facets: many triangles share a normal direction', () => {
-    const geometry = RockBuilder.generate(0, { detail: 7, roughness: 0 });
-    const position = geometry.getAttribute('position');
-    const index = geometry.getIndex();
-    const buckets = new Map<string, number>();
-    const corner = (i: number): Vector3 =>
-      new Vector3().fromBufferAttribute(position, index?.getX(i) ?? 0);
-    const triangles = triangleCount(geometry);
-    for (let t = 0; t < triangles; t++) {
-      const a = corner(t * 3);
-      const n = corner(t * 3 + 1)
-        .sub(a)
-        .cross(corner(t * 3 + 2).sub(a))
-        .normalize();
-      const key = `${Math.round(n.x * 20)},${Math.round(n.y * 20)},${Math.round(n.z * 20)}`;
-      buckets.set(key, (buckets.get(key) ?? 0) + 1);
-    }
-    const largest = Math.max(...buckets.values());
-    // A sphere of this detail puts under 1 % of its triangles in one bucket
-    expect(largest / triangles).toBeGreaterThan(0.06);
-  });
+  it('has large flat facets: many triangles share a normal direction', expectFlatFacets);
 
   it('applies the roughness and edge snapping options', () => {
     const base = Array.from(RockBuilder.generate(1, { detail: 3 }).getAttribute('position').array);

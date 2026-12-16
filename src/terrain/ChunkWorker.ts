@@ -1,16 +1,16 @@
-import { createTerrainEvaluator, terrainDisplacementStrength, type TerrainArgs } from './terrain';
+import type { RockGenerationConfig } from '../types';
+import { buildChunkMesh } from './chunkMesh';
+import { chunkSkirtDepth, skirtIndexCount, writeSkirtIndices } from './chunkSkirt';
 import {
   buildCraterIndex,
+  type Crater,
+  type CraterIndex,
   craterParamsFromTerrainArgs,
   generateCratersForRegion,
   sampleCraterIndex,
-  type Crater,
-  type CraterIndex,
 } from './craters';
-import { buildChunkMesh } from './chunkMesh';
-import { chunkSkirtDepth, skirtIndexCount, writeSkirtIndices } from './chunkSkirt';
 import { placeRocks, type RockPlacement } from './rockPlacement';
-import type { RockGenerationConfig } from '../types';
+import { createTerrainEvaluator, type TerrainArgs, terrainDisplacementStrength } from './terrain';
 
 /**
  * Message sent to the chunk worker
@@ -121,7 +121,7 @@ function setupCraterCache(terrainArgs: TerrainArgs): void {
  * Sample terrain height by calling the terrain evaluator directly.
  * Uses the exact same function as generateTerrain - just for a single point.
  * IMPORTANT: Must apply the same strength multiplier as displaceY() in terrain.ts
- * 
+ *
  * Now includes crater modifications for unified height function.
  */
 function sampleHeightFromVertices(
@@ -144,7 +144,7 @@ function sampleHeightFromVertices(
   // This ensures rock height matches actual terrain mesh height
   const strength = terrainDisplacementStrength(smoothLowerPlanes);
   const baseHeight = height * strength;
-  
+
   // Apply crater modifications (convert local to world coordinates)
   const worldX = x + cachedChunkWorldX;
   const worldZ = z + cachedChunkWorldZ;
@@ -161,7 +161,7 @@ function sampleHeightFromVertices(
     );
   }
   const craterMod = sampleCraterIndex(cachedCraterIndex, worldX, worldZ);
-  
+
   return baseHeight + craterMod;
 }
 
@@ -209,8 +209,12 @@ export function generateRockPlacements(
   setupHeightSampler(terrainArgs);
   const { resolution, width, depth, smoothLowerPlanes } = terrainArgs;
   return placeRocks(
-    terrainArgs, lodLevel, rockLibrarySize, rockConfig,
-    (x, z) => sampleHeightFromVertices(positions, resolution, width, depth, x, z, smoothLowerPlanes),
+    terrainArgs,
+    lodLevel,
+    rockLibrarySize,
+    rockConfig,
+    (x, z) =>
+      sampleHeightFromVertices(positions, resolution, width, depth, x, z, smoothLowerPlanes),
     band
   );
 }
@@ -219,15 +223,50 @@ export function generateRockPlacements(
 // Worker Message Handler
 // ============================================================================
 
-export const handleChunkMessage = (m: MessageEvent<ChunkWorkerMessage>): void => {
+function buildGridIndices(resolution: number): Uint32Array {
+  // Generate index for interior mesh (standard grid indices)
+  const targetVerticesPerRow = resolution + 1;
+  const index = new Uint32Array(resolution * resolution * 2 * 3 + skirtIndexCount(resolution));
+  let idx = 0;
+  for (let z = 0; z < resolution; z++) {
+    for (let x = 0; x < resolution; x++) {
+      const a = z * targetVerticesPerRow + x;
+      const b = z * targetVerticesPerRow + (x + 1);
+      const c = (z + 1) * targetVerticesPerRow + x;
+      const d = (z + 1) * targetVerticesPerRow + (x + 1);
+
+      index[idx++] = a;
+      index[idx++] = c;
+      index[idx++] = b;
+
+      index[idx++] = b;
+      index[idx++] = c;
+      index[idx++] = d;
+    }
+  }
+  writeSkirtIndices(index, idx, resolution);
+  return index;
+}
+
+export function handleChunkMessage(m: MessageEvent<ChunkWorkerMessage>): void {
   const { terrainArgs, gridKey, lodLevel, rockLibrarySize, rockConfig } = m.data;
 
   if (m.data.rockBand) {
     const placements = generateRockPlacements(
-      [], terrainArgs, 0, gridKey, rockLibrarySize, rockConfig, m.data.rockBand
+      [],
+      terrainArgs,
+      0,
+      gridKey,
+      rockLibrarySize,
+      rockConfig,
+      m.data.rockBand
     );
-    const transfer = placements.flatMap(p => [p.matrices.buffer, p.colors.buffer]);
-    const result: RockBandResult = { gridKey, rockPlacements: placements, rockBand: m.data.rockBand };
+    const transfer = placements.flatMap((p) => [p.matrices.buffer, p.colors.buffer]);
+    const result: RockBandResult = {
+      gridKey,
+      rockPlacements: placements,
+      rockBand: m.data.rockBand,
+    };
     postMessage(result, { transfer });
     return;
   }
@@ -246,40 +285,21 @@ export const handleChunkMessage = (m: MessageEvent<ChunkWorkerMessage>): void =>
     chunkSkirtDepth(vertexSpacing)
   );
 
-  // Generate index for interior mesh (standard grid indices)
-  const targetVerticesPerRow = terrainArgs.resolution + 1;
-  const index = new Uint32Array(
-    terrainArgs.resolution * terrainArgs.resolution * 2 * 3 + skirtIndexCount(terrainArgs.resolution)
-  );
-  let idx = 0;
-  for (let z = 0; z < terrainArgs.resolution; z++) {
-    for (let x = 0; x < terrainArgs.resolution; x++) {
-      const a = z * targetVerticesPerRow + x;
-      const b = z * targetVerticesPerRow + (x + 1);
-      const c = (z + 1) * targetVerticesPerRow + x;
-      const d = (z + 1) * targetVerticesPerRow + (x + 1);
-      
-      index[idx++] = a;
-      index[idx++] = c;
-      index[idx++] = b;
-      
-      index[idx++] = b;
-      index[idx++] = c;
-      index[idx++] = d;
-    }
-  }
-  writeSkirtIndices(index, idx, terrainArgs.resolution);
+  const index = buildGridIndices(terrainArgs.resolution);
 
   // Generate rock placements using scientific lunar distribution
   // Rocks will now sit on the cratered terrain
-  const rockPlacements = rockLibrarySize === 0 ? [] : generateRockPlacements(
-    positions,
-    terrainArgs,
-    lodLevel,
-    gridKey,
-    rockLibrarySize,
-    rockConfig
-  );
+  const rockPlacements =
+    rockLibrarySize === 0
+      ? []
+      : generateRockPlacements(
+          positions,
+          terrainArgs,
+          lodLevel,
+          gridKey,
+          rockLibrarySize,
+          rockConfig
+        );
 
   // Build result
   const result: ChunkWorkerResult = {
@@ -295,17 +315,13 @@ export const handleChunkMessage = (m: MessageEvent<ChunkWorkerMessage>): void =>
 
   // Transfer all freshly allocated buffers instead of structure-cloning them.
   // This moves ownership to the main thread with zero copying.
-  const transfer: Transferable[] = [
-    positions.buffer,
-    normals.buffer,
-    index.buffer,
-  ];
+  const transfer: Transferable[] = [positions.buffer, normals.buffer, index.buffer];
   for (const placement of rockPlacements) {
     transfer.push(placement.matrices.buffer, placement.colors.buffer);
   }
 
   postMessage(result, { transfer });
-};
+}
 
 // Register the message handler only inside an actual Web Worker. The module
 // is also imported under node (vitest) and on the browser main thread (pad

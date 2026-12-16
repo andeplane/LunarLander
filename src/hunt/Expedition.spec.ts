@@ -177,6 +177,10 @@ describe('the lost expedition valley', () => {
     expect(mission.installCache(hatch)).toBe(true);
     expect(mission.oxygen).toBe(oxygenCapacity);
     expect(mission.cargoUsed).toBe(2);
+    expectOxygenAfterResume();
+  });
+
+  function expectOxygenAfterResume() {
     const resumed = open();
     resumed.phase = 'eva';
     resumed.tick(30);
@@ -184,7 +188,8 @@ describe('the lost expedition valley', () => {
     expect(resumed.refillCache(home)).toBe(false);
     expect(resumed.refillCache(hatch)).toBe(true);
     expect(resumed.oxygen).toBe(oxygenCapacity);
-  });
+  }
+
   it('leaves a replacement cylinder at base after a rescue', () => {
     vi.stubGlobal('localStorage', storeStorage(new Map()));
     const mission = open();
@@ -227,6 +232,10 @@ describe('the lost expedition valley', () => {
     expect(mission.assayGlass()).toBe(true);
     expect(mission.assaySite).toBe(mission.sites[0]);
     expect(mission.assayGlass()).toBe(false);
+    expectSurveyRenewalAfterResume();
+  });
+
+  function expectSurveyRenewalAfterResume() {
     const resumed = open();
     expect(resumed.story.assayed).toBe(true);
     for (const site of resumed.sites.filter((site) => site.mineral !== 'glass')) {
@@ -243,5 +252,5 @@ describe('the lost expedition valley', () => {
     expect(resumed.glassArchived).toBe(true);
     expect(open().sites).toEqual(resumed.sites);
     expect(resumed.collection.glass).toBe(1);
-  });
+  }
 });

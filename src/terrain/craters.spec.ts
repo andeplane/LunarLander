@@ -1,30 +1,34 @@
 import alea from 'alea';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  buildCraterIndex,
-  CRATER_INDEX_BUCKET_SIZE,
   type Crater,
   type CraterParams,
-  clearCraterCellCache,
   craterHeight,
   craterHeightProfile,
-  craterLodWeight,
   craterParamsFromTerrainArgs,
   createCrater,
-  cumulativeCraterDensity,
   DEFAULT_DEGRADED_DEPTH_RATIO,
   DEFAULT_STEEP_EXPONENT,
+} from './craterProfile';
+import {
+  buildCraterIndex,
+  CRATER_INDEX_BUCKET_SIZE,
+  craterLodWeight,
+  getCraterHeightModAt,
+  LOD_FADE_END,
+  LOD_FADE_START,
+  rasterizeCraters,
+  sampleCraterIndex,
+} from './craterSampling';
+import {
+  clearCraterCellCache,
+  cumulativeCraterDensity,
   freshDepthRatio,
   freshnessForAge,
   generateCratersForRegion,
   generateLargeCratersInBounds,
-  getCraterHeightModAt,
-  LOD_FADE_END,
-  LOD_FADE_START,
   parseGridKey,
   radiusForCumulativeDensity,
-  rasterizeCraters,
-  sampleCraterIndex,
   samplePoissonCount,
 } from './craters';
 
@@ -199,6 +203,49 @@ describe(createCrater.name, () => {
   });
 });
 
+function expectSmoothProfilesAlongRays() {
+  const craters = [
+    fresh(10),
+    degraded(10),
+    createCrater({ centerX: 0, centerZ: 0, radius: 10, freshness: 0.5 }, params),
+    fresh(10, HARMONICS),
+    degraded(3, HARMONICS),
+    fresh(150),
+    createCrater(
+      { centerX: 0, centerZ: 0, radius: 10, freshness: 1 },
+      { ...params, rimWidth: 0.1 }
+    ),
+  ];
+  for (const crater of craters) {
+    // Step and tolerances scale with the crater: a kink at the rim would
+    // change the slope by ~depth/R within one step
+    const step = crater.radius * 1e-4;
+    const typicalSlope = crater.depth / crater.radius;
+    for (const angle of [0, 0.7, 2.1, 3.9, 5.5]) {
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      let previousHeight = craterHeight(crater, 0, 0);
+      let previousSlope = 0;
+      let maxSlopeJump = 0;
+      let maxHeightJump = 0;
+      const end = crater.influenceRadius * 1.02;
+      for (let r = step; r <= end; r += step) {
+        const h = craterHeight(crater, r * cos, r * sin);
+        const slope = (h - previousHeight) / step;
+        maxHeightJump = Math.max(maxHeightJump, Math.abs(h - previousHeight));
+        if (r > 2 * step) maxSlopeJump = Math.max(maxSlopeJump, Math.abs(slope - previousSlope));
+        previousHeight = h;
+        previousSlope = slope;
+      }
+      expect(maxHeightJump).toBeLessThan(10 * typicalSlope * step);
+      expect(maxSlopeJump).toBeLessThan(0.01 * typicalSlope);
+      // Lands on exactly 0 with zero slope
+      expect(previousHeight).toBe(0);
+      expect(previousSlope).toBe(0);
+    }
+  }
+}
+
 describe(craterHeight.name, () => {
   it('reaches the full depth at the center', () => {
     const crater = fresh(10);
@@ -266,48 +313,10 @@ describe(craterHeight.name, () => {
     expect(zerosInside).toBeGreaterThan(0);
   });
 
-  it('is C1-smooth along every ray: no jump in height or slope (rim and cutoff included)', () => {
-    const craters = [
-      fresh(10),
-      degraded(10),
-      createCrater({ centerX: 0, centerZ: 0, radius: 10, freshness: 0.5 }, params),
-      fresh(10, HARMONICS),
-      degraded(3, HARMONICS),
-      fresh(150),
-      createCrater(
-        { centerX: 0, centerZ: 0, radius: 10, freshness: 1 },
-        { ...params, rimWidth: 0.1 }
-      ),
-    ];
-    for (const crater of craters) {
-      // Step and tolerances scale with the crater: a kink at the rim would
-      // change the slope by ~depth/R within one step
-      const step = crater.radius * 1e-4;
-      const typicalSlope = crater.depth / crater.radius;
-      for (const angle of [0, 0.7, 2.1, 3.9, 5.5]) {
-        const cos = Math.cos(angle);
-        const sin = Math.sin(angle);
-        let previousHeight = craterHeight(crater, 0, 0);
-        let previousSlope = 0;
-        let maxSlopeJump = 0;
-        let maxHeightJump = 0;
-        const end = crater.influenceRadius * 1.02;
-        for (let r = step; r <= end; r += step) {
-          const h = craterHeight(crater, r * cos, r * sin);
-          const slope = (h - previousHeight) / step;
-          maxHeightJump = Math.max(maxHeightJump, Math.abs(h - previousHeight));
-          if (r > 2 * step) maxSlopeJump = Math.max(maxSlopeJump, Math.abs(slope - previousSlope));
-          previousHeight = h;
-          previousSlope = slope;
-        }
-        expect(maxHeightJump).toBeLessThan(10 * typicalSlope * step);
-        expect(maxSlopeJump).toBeLessThan(0.01 * typicalSlope);
-        // Lands on exactly 0 with zero slope
-        expect(previousHeight).toBe(0);
-        expect(previousSlope).toBe(0);
-      }
-    }
-  });
+  it(
+    'is C1-smooth along every ray: no jump in height or slope (rim and cutoff included)',
+    expectSmoothProfilesAlongRays
+  );
 
   it('approaches the cutoff with vanishing height and slope', () => {
     const crater = fresh(10);
@@ -431,6 +440,184 @@ describe(parseGridKey.name, () => {
   });
 });
 
+function expectEveryOverlappingCrater() {
+  // Mostly large craters, so plenty of them reach across more than one chunk
+  const large: CraterParams = { ...params, minRadius: 8, density: 400000 };
+  // Every crater of a 9x9 cell window, collected through the regions of
+  // those chunks (each region contains at least its own cell's craters)
+  const all = new Map<string, Crater>();
+  for (let gridX = -4; gridX <= 4; gridX++) {
+    for (let gridZ = -4; gridZ <= 4; gridZ++) {
+      const region = generateCratersForRegion(`${gridX},${gridZ}`, CHUNK, CHUNK, large);
+      for (const crater of centeredInChunk(region, gridX, gridZ)) {
+        all.set(craterKey(crater), crater);
+      }
+    }
+  }
+
+  const half = CHUNK / 2;
+  const expected = new Set<string>();
+  let fromBeyondNeighbors = 0;
+  for (const [key, crater] of all) {
+    const reach = crater.influenceRadius;
+    if (Math.abs(crater.centerX) - reach <= half && Math.abs(crater.centerZ) - reach <= half) {
+      expected.add(key);
+      if (Math.abs(crater.centerX) > 1.5 * CHUNK || Math.abs(crater.centerZ) > 1.5 * CHUNK) {
+        fromBeyondNeighbors++;
+      }
+    }
+  }
+
+  const actual = new Set(generateCratersForRegion('0,0', CHUNK, CHUNK, large).map(craterKey));
+  expect(actual).toEqual(expected);
+  // The window really exercised craters from beyond the 3x3 neighbors
+  expect(fromBeyondNeighbors).toBeGreaterThan(0);
+}
+
+function expectContinuityAcrossChunks() {
+  const west = generateCratersForRegion('0,0', CHUNK, CHUNK, params);
+  const east = generateCratersForRegion('1,0', CHUNK, CHUNK, params);
+  const north = generateCratersForRegion('0,-1', CHUNK, CHUNK, params);
+  const diagonal = generateCratersForRegion('1,-1', CHUNK, CHUNK, params);
+
+  let nonZero = 0;
+  for (let i = 0; i <= 1024; i++) {
+    const t = -200 + (400 * i) / 1024;
+    const onEastEdge = getCraterHeightModAt(200, t, west);
+    expect(getCraterHeightModAt(200, t, east)).toBe(onEastEdge);
+    const onNorthEdge = getCraterHeightModAt(t, -200, west);
+    expect(getCraterHeightModAt(t, -200, north)).toBe(onNorthEdge);
+    if (onEastEdge !== 0) nonZero++;
+  }
+  expect(nonZero).toBeGreaterThan(100);
+
+  // The corner shared by four chunks
+  const corner = getCraterHeightModAt(200, -200, west);
+  expect(getCraterHeightModAt(200, -200, east)).toBe(corner);
+  expect(getCraterHeightModAt(200, -200, north)).toBe(corner);
+  expect(getCraterHeightModAt(200, -200, diagonal)).toBe(corner);
+}
+
+function expectPowerLawPopulation() {
+  const radii: number[] = [];
+  let chunks = 0;
+  for (let gridX = -3; gridX <= 3; gridX++) {
+    for (let gridZ = -3; gridZ <= 3; gridZ++) {
+      const region = generateCratersForRegion(`${gridX},${gridZ}`, CHUNK, CHUNK, params);
+      for (const crater of centeredInChunk(region, gridX, gridZ)) radii.push(crater.radius);
+      chunks++;
+    }
+  }
+  const perChunk = (minRadius: number) =>
+    radii.filter((radius) => radius >= minRadius).length / chunks;
+  const expected = (minRadius: number) =>
+    params.density * 0.16 * (minRadius ** -2 - params.maxRadius ** -2);
+
+  // Saturated surface: on the order of a thousand craters per chunk
+  expect(perChunk(1)).toBeGreaterThan(600);
+  expect(perChunk(1)).toBeLessThan(1200);
+  expect(perChunk(1) / expected(1)).toBeGreaterThan(0.95);
+  expect(perChunk(1) / expected(1)).toBeLessThan(1.05);
+  expect(perChunk(2) / expected(2)).toBeGreaterThan(0.9);
+  expect(perChunk(2) / expected(2)).toBeLessThan(1.1);
+  expect(perChunk(5) / expected(5)).toBeGreaterThan(0.8);
+  expect(perChunk(5) / expected(5)).toBeLessThan(1.2);
+  expect(perChunk(20) / expected(20)).toBeGreaterThan(0.6);
+  expect(perChunk(20) / expected(20)).toBeLessThan(1.4);
+  // No pile-up at the band split (16 m): counts fall smoothly through it
+  expect(perChunk(12) / expected(12)).toBeGreaterThan(0.75);
+  expect(perChunk(12) / expected(12)).toBeLessThan(1.25);
+}
+
+function expectAgeDistribution() {
+  const craters: Crater[] = [];
+  for (let gridX = 0; gridX < 4; gridX++) {
+    craters.push(
+      ...centeredInChunk(generateCratersForRegion(`${gridX},7`, CHUNK, CHUNK, params), gridX, 7)
+    );
+  }
+  const sorted = craters.map((c) => c.freshness).sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const crispShare = sorted.filter((f) => f > 0.5).length / sorted.length;
+  // Evenly spread ages on the diffusion curve: median freshness 0.30
+  expect(median).toBeGreaterThan(0.25);
+  expect(median).toBeLessThan(0.35);
+  expect(crispShare).toBeGreaterThan(0.15);
+  expect(crispShare).toBeLessThan(0.35);
+
+  for (const crater of craters) {
+    const depthOverDiameter = (crater.depth + crater.rimHeight) / (2 * crater.radius);
+    expect(depthOverDiameter).toBeGreaterThanOrEqual(0.04 * 0.85 - 1e-12);
+    expect(depthOverDiameter).toBeLessThanOrEqual(0.2 * 1.15 + 1e-12);
+    // Small craters form shallow: never deeper than 12% of the diameter
+    if (crater.radius <= 25) expect(depthOverDiameter).toBeLessThanOrEqual(0.12 * 1.15 + 1e-12);
+    // Outline irregularity stays within a few percent of the radius
+    expect(crater.influenceRadius / (crater.cutoff * crater.radius)).toBeLessThan(1.14);
+  }
+
+  // In equilibrium the degradation mix does not depend on size
+  const meanFreshness = (list: Crater[]) =>
+    list.reduce((sum, c) => sum + c.freshness, 0) / list.length;
+  const small = craters.filter((c) => c.radius < 2);
+  const large = craters.filter((c) => c.radius > 4 && c.radius <= 25);
+  expect(large.length).toBeGreaterThan(100);
+  expect(Math.abs(meanFreshness(large) - meanFreshness(small))).toBeLessThan(0.05);
+}
+
+function expectFreshCratersAboveBreak() {
+  const broken: CraterParams = {
+    ...params,
+    density: 400000,
+    minRadius: 20,
+    maxRadius: 250,
+    breakRadius: 40,
+  };
+  const count = (p: CraterParams, minRadius: number) => {
+    clearCraterCellCache();
+    let total = 0;
+    for (let gridX = 0; gridX < 12; gridX++) {
+      const craters = centeredInChunk(
+        generateCratersForRegion(`${gridX},0`, CHUNK, CHUNK, p),
+        gridX,
+        0
+      );
+      total += craters.filter((c) => c.radius >= minRadius).length;
+    }
+    return total;
+  };
+  const areaKm2 = 12 * 0.16;
+  const expectedAll =
+    (cumulativeCraterDensity(20, broken) - cumulativeCraterDensity(250, broken)) * areaKm2;
+  const expectedBig =
+    (cumulativeCraterDensity(80, broken) - cumulativeCraterDensity(250, broken)) * areaKm2;
+  expect(count(broken, 20)).toBeGreaterThan(expectedAll * 0.9);
+  expect(count(broken, 20)).toBeLessThan(expectedAll * 1.1);
+  expect(count(broken, 80)).toBeGreaterThan(expectedBig * 0.6);
+  expect(count(broken, 80)).toBeLessThan(expectedBig * 1.4);
+  // Without the break there are over twice as many above 80 m
+  expect(count({ ...broken, breakRadius: undefined }, 80)).toBeGreaterThan(count(broken, 80) * 1.7);
+
+  // The oldest crater of radius r has only seen (break / r)^1.2 of its lifetime
+  clearCraterCellCache();
+  const big = generateLargeCratersInBounds(
+    { minX: -4000, maxX: 4000, minZ: -4000, maxZ: 4000 },
+    CHUNK,
+    CHUNK,
+    broken,
+    160
+  );
+  expect(big.length).toBeGreaterThan(20);
+  for (const crater of big) {
+    const floor = freshnessForAge(
+      (40 / crater.radius) ** 1.2,
+      freshDepthRatio(crater.radius, broken),
+      0.04
+    );
+    expect(crater.freshness).toBeGreaterThanOrEqual(floor - 1e-12);
+  }
+  expect(Math.min(...big.map((c) => c.freshness))).toBeGreaterThan(0.2);
+}
+
 describe(generateCratersForRegion.name, () => {
   it('is deterministic, with and without the cell cache', () => {
     const first = generateCratersForRegion('2,-3', CHUNK, CHUNK, params);
@@ -490,129 +677,19 @@ describe(generateCratersForRegion.name, () => {
     for (const key of without) expect(withMargin.has(key)).toBe(true);
   });
 
-  it('never misses a crater that reaches the chunk, however far away its cell is', () => {
-    // Mostly large craters, so plenty of them reach across more than one chunk
-    const large: CraterParams = { ...params, minRadius: 8, density: 400000 };
-    // Every crater of a 9x9 cell window, collected through the regions of
-    // those chunks (each region contains at least its own cell's craters)
-    const all = new Map<string, Crater>();
-    for (let gridX = -4; gridX <= 4; gridX++) {
-      for (let gridZ = -4; gridZ <= 4; gridZ++) {
-        const region = generateCratersForRegion(`${gridX},${gridZ}`, CHUNK, CHUNK, large);
-        for (const crater of centeredInChunk(region, gridX, gridZ)) {
-          all.set(craterKey(crater), crater);
-        }
-      }
-    }
+  it(
+    'never misses a crater that reaches the chunk, however far away its cell is',
+    expectEveryOverlappingCrater
+  );
 
-    const half = CHUNK / 2;
-    const expected = new Set<string>();
-    let fromBeyondNeighbors = 0;
-    for (const [key, crater] of all) {
-      const reach = crater.influenceRadius;
-      if (Math.abs(crater.centerX) - reach <= half && Math.abs(crater.centerZ) - reach <= half) {
-        expected.add(key);
-        if (Math.abs(crater.centerX) > 1.5 * CHUNK || Math.abs(crater.centerZ) > 1.5 * CHUNK) {
-          fromBeyondNeighbors++;
-        }
-      }
-    }
+  it(
+    'gives neighboring chunks exactly the same crater heights on their shared edge',
+    expectContinuityAcrossChunks
+  );
 
-    const actual = new Set(generateCratersForRegion('0,0', CHUNK, CHUNK, large).map(craterKey));
-    expect(actual).toEqual(expected);
-    // The window really exercised craters from beyond the 3x3 neighbors
-    expect(fromBeyondNeighbors).toBeGreaterThan(0);
-  });
+  it('follows the N(>r) = density * r^-2 size distribution', expectPowerLawPopulation);
 
-  it('gives neighboring chunks exactly the same crater heights on their shared edge', () => {
-    const west = generateCratersForRegion('0,0', CHUNK, CHUNK, params);
-    const east = generateCratersForRegion('1,0', CHUNK, CHUNK, params);
-    const north = generateCratersForRegion('0,-1', CHUNK, CHUNK, params);
-    const diagonal = generateCratersForRegion('1,-1', CHUNK, CHUNK, params);
-
-    let nonZero = 0;
-    for (let i = 0; i <= 1024; i++) {
-      const t = -200 + (400 * i) / 1024;
-      const onEastEdge = getCraterHeightModAt(200, t, west);
-      expect(getCraterHeightModAt(200, t, east)).toBe(onEastEdge);
-      const onNorthEdge = getCraterHeightModAt(t, -200, west);
-      expect(getCraterHeightModAt(t, -200, north)).toBe(onNorthEdge);
-      if (onEastEdge !== 0) nonZero++;
-    }
-    expect(nonZero).toBeGreaterThan(100);
-
-    // The corner shared by four chunks
-    const corner = getCraterHeightModAt(200, -200, west);
-    expect(getCraterHeightModAt(200, -200, east)).toBe(corner);
-    expect(getCraterHeightModAt(200, -200, north)).toBe(corner);
-    expect(getCraterHeightModAt(200, -200, diagonal)).toBe(corner);
-  });
-
-  it('follows the N(>r) = density * r^-2 size distribution', () => {
-    const radii: number[] = [];
-    let chunks = 0;
-    for (let gridX = -3; gridX <= 3; gridX++) {
-      for (let gridZ = -3; gridZ <= 3; gridZ++) {
-        const region = generateCratersForRegion(`${gridX},${gridZ}`, CHUNK, CHUNK, params);
-        for (const crater of centeredInChunk(region, gridX, gridZ)) radii.push(crater.radius);
-        chunks++;
-      }
-    }
-    const perChunk = (minRadius: number) =>
-      radii.filter((radius) => radius >= minRadius).length / chunks;
-    const expected = (minRadius: number) =>
-      params.density * 0.16 * (minRadius ** -2 - params.maxRadius ** -2);
-
-    // Saturated surface: on the order of a thousand craters per chunk
-    expect(perChunk(1)).toBeGreaterThan(600);
-    expect(perChunk(1)).toBeLessThan(1200);
-    expect(perChunk(1) / expected(1)).toBeGreaterThan(0.95);
-    expect(perChunk(1) / expected(1)).toBeLessThan(1.05);
-    expect(perChunk(2) / expected(2)).toBeGreaterThan(0.9);
-    expect(perChunk(2) / expected(2)).toBeLessThan(1.1);
-    expect(perChunk(5) / expected(5)).toBeGreaterThan(0.8);
-    expect(perChunk(5) / expected(5)).toBeLessThan(1.2);
-    expect(perChunk(20) / expected(20)).toBeGreaterThan(0.6);
-    expect(perChunk(20) / expected(20)).toBeLessThan(1.4);
-    // No pile-up at the band split (16 m): counts fall smoothly through it
-    expect(perChunk(12) / expected(12)).toBeGreaterThan(0.75);
-    expect(perChunk(12) / expected(12)).toBeLessThan(1.25);
-  });
-
-  it('makes most craters old and soft, with a minority of crisp fresh ones', () => {
-    const craters: Crater[] = [];
-    for (let gridX = 0; gridX < 4; gridX++) {
-      craters.push(
-        ...centeredInChunk(generateCratersForRegion(`${gridX},7`, CHUNK, CHUNK, params), gridX, 7)
-      );
-    }
-    const sorted = craters.map((c) => c.freshness).sort((a, b) => a - b);
-    const median = sorted[Math.floor(sorted.length / 2)];
-    const crispShare = sorted.filter((f) => f > 0.5).length / sorted.length;
-    // Evenly spread ages on the diffusion curve: median freshness 0.30
-    expect(median).toBeGreaterThan(0.25);
-    expect(median).toBeLessThan(0.35);
-    expect(crispShare).toBeGreaterThan(0.15);
-    expect(crispShare).toBeLessThan(0.35);
-
-    for (const crater of craters) {
-      const depthOverDiameter = (crater.depth + crater.rimHeight) / (2 * crater.radius);
-      expect(depthOverDiameter).toBeGreaterThanOrEqual(0.04 * 0.85 - 1e-12);
-      expect(depthOverDiameter).toBeLessThanOrEqual(0.2 * 1.15 + 1e-12);
-      // Small craters form shallow: never deeper than 12% of the diameter
-      if (crater.radius <= 25) expect(depthOverDiameter).toBeLessThanOrEqual(0.12 * 1.15 + 1e-12);
-      // Outline irregularity stays within a few percent of the radius
-      expect(crater.influenceRadius / (crater.cutoff * crater.radius)).toBeLessThan(1.14);
-    }
-
-    // In equilibrium the degradation mix does not depend on size
-    const meanFreshness = (list: Crater[]) =>
-      list.reduce((sum, c) => sum + c.freshness, 0) / list.length;
-    const small = craters.filter((c) => c.radius < 2);
-    const large = craters.filter((c) => c.radius > 4 && c.radius <= 25);
-    expect(large.length).toBeGreaterThan(100);
-    expect(Math.abs(meanFreshness(large) - meanFreshness(small))).toBeLessThan(0.05);
-  });
+  it('makes most craters old and soft, with a minority of crisp fresh ones', expectAgeDistribution);
 
   it('skews ages towards degraded with a higher freshness exponent', () => {
     const meanFreshness = (exponent: number) => {
@@ -626,61 +703,10 @@ describe(generateCratersForRegion.name, () => {
     expect(meanFreshness(6)).toBeLessThan(meanFreshness(3) - 0.05);
   });
 
-  it('steepens the size distribution above the break radius and keeps those craters fresh', () => {
-    const broken: CraterParams = {
-      ...params,
-      density: 400000,
-      minRadius: 20,
-      maxRadius: 250,
-      breakRadius: 40,
-    };
-    const count = (p: CraterParams, minRadius: number) => {
-      clearCraterCellCache();
-      let total = 0;
-      for (let gridX = 0; gridX < 12; gridX++) {
-        const craters = centeredInChunk(
-          generateCratersForRegion(`${gridX},0`, CHUNK, CHUNK, p),
-          gridX,
-          0
-        );
-        total += craters.filter((c) => c.radius >= minRadius).length;
-      }
-      return total;
-    };
-    const areaKm2 = 12 * 0.16;
-    const expectedAll =
-      (cumulativeCraterDensity(20, broken) - cumulativeCraterDensity(250, broken)) * areaKm2;
-    const expectedBig =
-      (cumulativeCraterDensity(80, broken) - cumulativeCraterDensity(250, broken)) * areaKm2;
-    expect(count(broken, 20)).toBeGreaterThan(expectedAll * 0.9);
-    expect(count(broken, 20)).toBeLessThan(expectedAll * 1.1);
-    expect(count(broken, 80)).toBeGreaterThan(expectedBig * 0.6);
-    expect(count(broken, 80)).toBeLessThan(expectedBig * 1.4);
-    // Without the break there are over twice as many above 80 m
-    expect(count({ ...broken, breakRadius: undefined }, 80)).toBeGreaterThan(
-      count(broken, 80) * 1.7
-    );
-
-    // The oldest crater of radius r has only seen (break / r)^1.2 of its lifetime
-    clearCraterCellCache();
-    const big = generateLargeCratersInBounds(
-      { minX: -4000, maxX: 4000, minZ: -4000, maxZ: 4000 },
-      CHUNK,
-      CHUNK,
-      broken,
-      160
-    );
-    expect(big.length).toBeGreaterThan(20);
-    for (const crater of big) {
-      const floor = freshnessForAge(
-        (40 / crater.radius) ** 1.2,
-        freshDepthRatio(crater.radius, broken),
-        0.04
-      );
-      expect(crater.freshness).toBeGreaterThanOrEqual(floor - 1e-12);
-    }
-    expect(Math.min(...big.map((c) => c.freshness))).toBeGreaterThan(0.2);
-  });
+  it(
+    'steepens the size distribution above the break radius and keeps those craters fresh',
+    expectFreshCratersAboveBreak
+  );
 
   it('reaches giant craters centred many chunks away', () => {
     const giant: CraterParams = { ...params, minRadius: 150, maxRadius: 1000, density: 2_000_000 };
@@ -965,13 +991,42 @@ describe(craterLodWeight.name, () => {
   });
 });
 
-describe(rasterizeCraters.name, () => {
-  function axis(start: number, end: number, count: number): Float64Array {
-    const values = new Float64Array(count);
-    for (let i = 0; i < count; i++) values[i] = start + ((end - start) * i) / (count - 1);
-    return values;
+function axis(start: number, end: number, count: number): Float64Array {
+  const values = new Float64Array(count);
+  for (let i = 0; i < count; i++) values[i] = start + ((end - start) * i) / (count - 1);
+  return values;
+}
+
+function expectWeightedRasterization() {
+  const craters = generateCratersForRegion('0,0', CHUNK, CHUNK, params);
+  const xs = axis(-200, 200, 65);
+  const zs = axis(-200, 200, 65);
+  const spacing = 400 / 64;
+  const heights = new Float64Array(xs.length * zs.length);
+  rasterizeCraters(heights, xs, zs, craters, spacing);
+
+  for (let row = 0; row < zs.length; row++) {
+    for (let col = 0; col < xs.length; col++) {
+      let expected = 0;
+      for (const crater of craters) {
+        const weight = craterLodWeight(crater.radius, spacing);
+        if (weight === 0) continue;
+        expected +=
+          weight * craterHeight(crater, xs[col] - crater.centerX, zs[row] - crater.centerZ);
+      }
+      expect(heights[row * xs.length + col]).toBe(expected);
+    }
   }
 
+  // Craters too small for the grid leave it untouched
+  const small = craters.filter((c) => c.radius <= LOD_FADE_START * spacing);
+  expect(small.length).toBeGreaterThan(500);
+  const untouched = new Float64Array(xs.length * zs.length);
+  rasterizeCraters(untouched, xs, zs, small, spacing);
+  expect(untouched.every((value) => value === 0)).toBe(true);
+}
+
+describe(rasterizeCraters.name, () => {
   it('matches the point-sampled sum at every vertex (no LOD fade)', () => {
     const craters = generateCratersForRegion('0,0', CHUNK, CHUNK, params, 10);
     const xs = axis(-210, 210, 337);
@@ -1005,34 +1060,10 @@ describe(rasterizeCraters.name, () => {
     }
   });
 
-  it('applies the LOD weight per crater and skips craters below the fade', () => {
-    const craters = generateCratersForRegion('0,0', CHUNK, CHUNK, params);
-    const xs = axis(-200, 200, 65);
-    const zs = axis(-200, 200, 65);
-    const spacing = 400 / 64;
-    const heights = new Float64Array(xs.length * zs.length);
-    rasterizeCraters(heights, xs, zs, craters, spacing);
-
-    for (let row = 0; row < zs.length; row++) {
-      for (let col = 0; col < xs.length; col++) {
-        let expected = 0;
-        for (const crater of craters) {
-          const weight = craterLodWeight(crater.radius, spacing);
-          if (weight === 0) continue;
-          expected +=
-            weight * craterHeight(crater, xs[col] - crater.centerX, zs[row] - crater.centerZ);
-        }
-        expect(heights[row * xs.length + col]).toBe(expected);
-      }
-    }
-
-    // Craters too small for the grid leave it untouched
-    const small = craters.filter((c) => c.radius <= LOD_FADE_START * spacing);
-    expect(small.length).toBeGreaterThan(500);
-    const untouched = new Float64Array(xs.length * zs.length);
-    rasterizeCraters(untouched, xs, zs, small, spacing);
-    expect(untouched.every((value) => value === 0)).toBe(true);
-  });
+  it(
+    'applies the LOD weight per crater and skips craters below the fade',
+    expectWeightedRasterization
+  );
 
   it('ignores degenerate grids and craters outside the grid', () => {
     const crater = createCrater({ centerX: 0, centerZ: 0, radius: 6, freshness: 1 }, params);

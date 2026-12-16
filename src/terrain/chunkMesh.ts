@@ -16,8 +16,8 @@
  * skirt is dropped.
  */
 
-import { type Crater, rasterizeCraters } from './craters';
 import { skirtVertexCount, writeSkirtVertices } from './chunkSkirt';
+import { type Crater, rasterizeCraters } from './craters';
 import { createTerrainEvaluator, type TerrainArgs, terrainDisplacementStrength } from './terrain';
 
 export interface ChunkMesh {
@@ -115,22 +115,11 @@ export function buildChunkMesh(
       const n2x = dz * (hb - hc);
       const n2z = dx * (hd - hc);
 
-      const a3 = a * 3;
-      const b3 = b * 3;
-      const c3 = c * 3;
-      const d3 = d * 3;
-      accumulated[a3] += n1x;
-      accumulated[a3 + 1] += ny;
-      accumulated[a3 + 2] += n1z;
-      accumulated[b3] += n1x + n2x;
-      accumulated[b3 + 1] += ny + ny;
-      accumulated[b3 + 2] += n1z + n2z;
-      accumulated[c3] += n2x;
-      accumulated[c3 + 1] += ny;
-      accumulated[c3 + 2] += n2z;
-      accumulated[d3] += n1x + n2x;
-      accumulated[d3 + 1] += ny + ny;
-      accumulated[d3 + 2] += n1z + n2z;
+      // Sum both faces before writing the diagonal vertices to float32.
+      addNormal(accumulated, a, n1x, ny, n1z);
+      addNormal(accumulated, b, n1x + n2x, ny + ny, n1z + n2z);
+      addNormal(accumulated, c, n2x, ny, n2z);
+      addNormal(accumulated, d, n1x + n2x, ny + ny, n1z + n2z);
     }
   }
 
@@ -140,7 +129,8 @@ export function buildChunkMesh(
   const positions = new Float32Array(vertexCount * 3);
   const normals = new Float32Array(vertexCount * 3);
   let out = 0;
-  let low = Infinity, high = -Infinity;
+  let low = Infinity,
+    high = -Infinity;
   for (let j = 1; j <= side; j++) {
     const z = localZ[j];
     for (let i = 1; i <= side; i++) {
@@ -168,4 +158,11 @@ export function buildChunkMesh(
   }
 
   return { positions, normals, heightRange: [low, high] };
+}
+
+function addNormal(normals: Float32Array, vertex: number, x: number, y: number, z: number) {
+  const offset = vertex * 3;
+  normals[offset] += x;
+  normals[offset + 1] += y;
+  normals[offset + 2] += z;
 }
