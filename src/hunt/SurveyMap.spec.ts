@@ -74,7 +74,9 @@ it('fits the distant shelter at its true position on the enlarged rover chart an
   const { ctx, map } = chart();
   const home = { x: 0, z: 0 };
   const hatch = { x: 0, z: -215 };
-  const mission = new Expedition(home, [], undefined, { cable: hatch, hatch, destination: hatch });
+  const mission = new Expedition(home, [], {
+    landmarks: { cable: hatch, hatch, destination: hatch },
+  });
   mission.story.visited = true;
   mission.launch();
   map.expanded = true;

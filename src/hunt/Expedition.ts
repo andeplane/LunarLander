@@ -26,24 +26,63 @@ export {
 
 export const oxygenCapacity = 180;
 export const cargoCapacity = 3;
+export const dockingRadius = 9;
+export const roverLoadRange = 3.6;
+export const roverWorkRange = 14;
+const SITE_REACH = 2.7;
+const SHELTER_WORK_RANGE = 4.5;
+const SHELTER_ENTRY_RANGE = 6;
+const SIGNAL_OVERHEAD_RANGE = 3;
+const BEARING_BASELINE = 15;
+const MIN_BEARING_SINE = 0.25;
+const BEARING_INCREMENT = Math.PI / 180;
 export const distance = (a: DigSite, b: DigSite) => Math.hypot(a.x - b.x, a.z - b.z);
+
+const SURVEY_STATIONS = [
+  { radius: 32, bearing: 0 },
+  { radius: 56, bearing: 1.2 },
+  { radius: 74, bearing: -1.65 },
+  { radius: 91, bearing: 2.65 },
+] as const;
+const MINERAL_CUTOFF = { monazite: 0.46, xenotime: 0.81, gold: 0.95 };
 
 export function survey(
   base: DigSite,
-  findGround: (x: number, z: number) => DigSite,
+  findGround: (point: DigSite) => DigSite,
   rotation = 0
 ): Deposit[] {
-  return [32, 56, 74, 91].map((radius, i) => {
-    const angle = rotation + [0, 1.2, -1.65, 2.65][i];
-    const point = findGround(base.x + Math.sin(angle) * radius, base.z - Math.cos(angle) * radius);
+  return SURVEY_STATIONS.map(({ radius, bearing }) => {
+    const angle = rotation + bearing;
+    const point = findGround({
+      x: base.x + Math.sin(angle) * radius,
+      z: base.z - Math.cos(angle) * radius,
+    });
     const roll = Math.random();
     const mineral =
-      roll < 0.46 ? 'monazite' : roll < 0.81 ? 'xenotime' : roll < 0.95 ? 'gold' : 'diamond';
+      roll < MINERAL_CUTOFF.monazite
+        ? 'monazite'
+        : roll < MINERAL_CUTOFF.xenotime
+          ? 'xenotime'
+          : roll < MINERAL_CUTOFF.gold
+            ? 'gold'
+            : 'diamond';
     return { x: point.x, z: point.z, mineral, strokes: 0, location: 'ground' };
   });
 }
 
+interface ExpeditionOptions {
+  collection?: ReturnType<typeof loadCollection>;
+  landmarks?: Landmarks;
+  story?: ValleyStory;
+  persistent?: boolean;
+}
+
 export class Expedition {
+  readonly collection;
+  readonly landmarks: Landmarks;
+  readonly story: ValleyStory;
+  private readonly persistent: boolean;
+
   phase: 'base' | 'drive' | 'eva' = 'base';
   oxygen = oxygenCapacity;
   report = 'Drive to a survey signal. Step out, dig, and bring the sample back in your rover.';
@@ -51,32 +90,19 @@ export class Expedition {
   constructor(
     readonly base: DigSite,
     public sites: Deposit[],
-    readonly collection = loadCollection(),
-    readonly landmarks: Landmarks = { cable: base, hatch: base, destination: base },
-    readonly story: ValleyStory = newStory(),
-    private readonly persistent = false
-  ) {}
+    options: ExpeditionOptions = {}
+  ) {
+    this.collection = options.collection ?? loadCollection();
+    this.landmarks = options.landmarks ?? { cable: base, hatch: base, destination: base };
+    this.story = options.story ?? newStory();
+    this.persistent = options.persistent ?? false;
+  }
 
   static open(base: DigSite, makeSites: () => Deposit[], makeLandmarks: () => Landmarks) {
     const saved = loadValley();
-    if (saved)
-      return new Expedition(
-        saved.base,
-        saved.sites,
-        saved.collection,
-        saved.landmarks,
-        saved.story,
-        true
-      );
+    if (saved) return new Expedition(saved.base, saved.sites, { ...saved, persistent: true });
     const landmarks = makeLandmarks();
-    const mission = new Expedition(
-      base,
-      makeSites(),
-      loadCollection(),
-      landmarks,
-      newStory(),
-      true
-    );
+    const mission = new Expedition(base, makeSites(), { landmarks, persistent: true });
     mission.save();
     return mission;
   }
@@ -134,13 +160,20 @@ export class Expedition {
     if (bearings.length >= 2) return 'Both bearings are plotted. Search where the lines meet.';
     const cable = this.landmarks.cable;
     const range = distance(rover, cable);
-    if (range < 3) return 'Signal overhead. Step out to search the regolith.';
+    if (range < SIGNAL_OVERHEAD_RANGE) return 'Signal overhead. Step out to search the regolith.';
     const angle = Math.atan2(cable.x - rover.x, rover.z - cable.z);
     const first = bearings[0];
-    if (first && (distance(first, rover) < 15 || Math.abs(Math.sin(angle - first.angle)) < 0.25))
+    if (
+      first &&
+      (distance(first, rover) < BEARING_BASELINE ||
+        Math.abs(Math.sin(angle - first.angle)) < MIN_BEARING_SINE)
+    )
       return 'Drive at least 15 m across the first bearing for a second reading.';
-    const increment = Math.PI / 180;
-    bearings.push({ x: rover.x, z: rover.z, angle: Math.round(angle / increment) * increment });
+    bearings.push({
+      x: rover.x,
+      z: rover.z,
+      angle: Math.round(angle / BEARING_INCREMENT) * BEARING_INCREMENT,
+    });
     this.save();
     return first
       ? 'Two bearings plotted. Search where they cross.'
@@ -152,7 +185,7 @@ export class Expedition {
     if (
       this.phase !== 'eva' ||
       this.hand ||
-      distance(boots, this.landmarks[part]) > 4.5 ||
+      distance(boots, this.landmarks[part]) > SHELTER_WORK_RANGE ||
       this.story[key] >= uncoverStrokes ||
       (part === 'hatch' && this.story.cableStrokes < uncoverStrokes)
     )
@@ -166,7 +199,7 @@ export class Expedition {
     if (
       this.phase !== 'eva' ||
       this.story.hatchStrokes < uncoverStrokes ||
-      distance(boots, this.landmarks.hatch) > 6
+      distance(boots, this.landmarks.hatch) > SHELTER_ENTRY_RANGE
     )
       return false;
     if (!this.story.visited) {
@@ -193,7 +226,7 @@ export class Expedition {
       !this.story.visited ||
       this.story.cacheInstalled ||
       !this.bottlePacked ||
-      distance(boots, this.landmarks.hatch) > 6
+      distance(boots, this.landmarks.hatch) > SHELTER_ENTRY_RANGE
     )
       return false;
     this.story.cacheInstalled = true;
@@ -206,7 +239,7 @@ export class Expedition {
     if (
       this.phase !== 'eva' ||
       !this.story.cacheInstalled ||
-      distance(boots, this.landmarks.hatch) > 6
+      distance(boots, this.landmarks.hatch) > SHELTER_ENTRY_RANGE
     )
       return false;
     this.oxygen = oxygenCapacity;
@@ -252,7 +285,7 @@ export class Expedition {
   }
 
   dock(rover: DigSite) {
-    if (this.phase !== 'drive' || distance(rover, this.base) > 9) return;
+    if (this.phase !== 'drive' || distance(rover, this.base) > dockingRadius) return;
     const cargo = this.cargo;
     const rich = this.story.assayed ? this.assaySite : undefined;
     for (const site of cargo) {
@@ -269,7 +302,9 @@ export class Expedition {
   }
 
   nearbySite(boots: DigSite) {
-    return this.sites.find((site) => site.location === 'ground' && distance(site, boots) <= 2.7);
+    return this.sites.find(
+      (site) => site.location === 'ground' && distance(site, boots) <= SITE_REACH
+    );
   }
 
   workSite(boots: DigSite, rover: DigSite) {
@@ -279,7 +314,7 @@ export class Expedition {
       !site ||
       this.hand ||
       this.cargoUsed >= cargoCapacity ||
-      distance(site, rover) > 14
+      distance(site, rover) > roverWorkRange
     )
       return;
     if (site.strokes < uncoverStrokes) {
@@ -295,7 +330,7 @@ export class Expedition {
     if (
       this.phase === 'eva' &&
       sample &&
-      distance(rover, boots) <= 3.6 &&
+      distance(rover, boots) <= roverLoadRange &&
       this.cargoUsed < cargoCapacity
     )
       sample.location = 'cargo';
