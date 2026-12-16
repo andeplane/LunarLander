@@ -1,6 +1,38 @@
 import type { DigSite } from '../terrain/Excavations';
 import type { Expedition } from './Expedition';
 
+function markerPainter(
+  ctx: CanvasRenderingContext2D,
+  sx: (x: number) => number,
+  sz: (z: number) => number
+) {
+  return (point: DigSite, color: string, label: string, highlight = false) => {
+    const dx = sx(point.x) - 160,
+      dz = sz(point.z) - 160;
+    const scale = Math.min(1, 145 / Math.max(1, Math.abs(dx), Math.abs(dz)));
+    const x = 160 + dx * scale,
+      z = 160 + dz * scale;
+    ctx.fillStyle = '#102228';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(x, z, scale < 1 ? 8 : 10, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = color;
+    ctx.fillText(label, x, z + 5);
+    if (highlight) {
+      ctx.strokeStyle = '#83dfd1';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, z, scale < 1 ? 12 : 14, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+  };
+}
+
 /** North (-Z) stays at the top. Relief, sites, and actors use the same metre grid. */
 export class SurveyMap {
   readonly canvas = document.createElement('canvas');
@@ -109,31 +141,7 @@ export class SurveyMap {
       ctx.fillRect(x - 3, z - 3, 6, 6);
     }
     ctx.restore();
-    const mark = (point: DigSite, color: string, label: string, highlight = false) => {
-      const dx = sx(point.x) - 160,
-        dz = sz(point.z) - 160;
-      const scale = Math.min(1, 145 / Math.max(1, Math.abs(dx), Math.abs(dz)));
-      const x = 160 + dx * scale,
-        z = 160 + dz * scale;
-      ctx.fillStyle = '#102228';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(x, z, scale < 1 ? 8 : 10, 0, 2 * Math.PI);
-      ctx.fill();
-      ctx.stroke();
-      ctx.font = 'bold 14px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = color;
-      ctx.fillText(label, x, z + 5);
-      if (highlight) {
-        ctx.strokeStyle = '#83dfd1';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(x, z, scale < 1 ? 12 : 14, 0, 2 * Math.PI);
-        ctx.stroke();
-      }
-    };
+    const mark = markerPainter(ctx, sx, sz);
     mission.sites.forEach((site, i) => {
       if (site.location === 'ground' && site.mineral !== 'glass') {
         mark(site, '#ffd294', String(i + 1), mission.story.assayed && site === mission.assaySite);

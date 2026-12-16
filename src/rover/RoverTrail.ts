@@ -101,53 +101,70 @@ export class RoverTrail {
     const dt = b.elapsed - this.clock;
     this.clock = b.elapsed;
     if (dt <= 0) return;
-    for (const [i, p] of b.contacts.entries()) {
-      const last = this.last[i];
-      if (
-        !b.contacting[i] ||
-        !this.ground(p.x, p.z, this.sample, 0) ||
-        Math.abs(p.y - this.sample[3]) > 0.16
-      ) {
-        last.x = NaN;
-        continue;
-      }
-      this.delta.subVectors(p, last);
-      const len = this.delta.length();
-      if (!Number.isFinite(len) || len > 1.2) {
-        last.copy(p);
-        continue;
-      }
-      if (len < 0.15) continue;
-      this.tilt.fromArray(this.sample).normalize();
-      this.right.crossVectors(this.tilt, this.delta).normalize();
-      this.delta.crossVectors(this.right, this.tilt).normalize();
-      this.basis.makeBasis(this.right, this.tilt, this.delta);
-      this.stamp.quaternion.setFromRotationMatrix(this.basis);
-      this.stamp.position.copy(last).lerp(p, 0.5);
-      this.stamp.position.y = (this.sample[3] + last.y) * 0.5 + 0.004;
-      this.stamp.scale.set(0.216, 1, len + 0.008);
-      this.stamp.updateMatrix();
-      this.tracks.setMatrixAt(this.trackIndex, this.stamp.matrix);
-      this.trackIndex = (this.trackIndex + 1) % this.tracks.instanceMatrix.count;
-      this.tracks.count = Math.min(this.tracks.count + 1, this.tracks.instanceMatrix.count);
-      this.tracks.instanceMatrix.needsUpdate = true;
-      last.copy(p);
-      if (Math.abs(b.speed) < 0.9) continue;
-      for (let j = 0; j < 3; j++) {
-        const k = this.grainIndex,
-          offset = 3 * k;
-        this.grainIndex = (k + 1) % this.lifetimes.length;
-        const scatter = (Math.random() - 0.5) * 0.55;
-        this.particles[offset] = p.x + this.right.x * scatter * 0.35;
-        this.particles[offset + 1] = p.y + 0.055;
-        this.particles[offset + 2] = p.z + this.right.z * scatter * 0.35;
-        const kick = Math.abs(b.speed) * (0.12 + Math.random() * 0.3);
-        this.velocities[offset] = -this.delta.x * kick + this.right.x * scatter;
-        this.velocities[offset + 1] = 0.15 + kick * 0.65;
-        this.velocities[offset + 2] = -this.delta.z * kick + this.right.z * scatter;
-        this.lifetimes[k] = 1.9;
-      }
+
+    for (const [i, p] of b.contacts.entries()) this.recordContact(b, i, p);
+    this.advanceGrains(dt);
+  }
+
+  private recordContact(b: RoverBody, i: number, p: Vector3) {
+    const last = this.last[i];
+    if (
+      !b.contacting[i] ||
+      !this.ground(p.x, p.z, this.sample, 0) ||
+      Math.abs(p.y - this.sample[3]) > 0.16
+    ) {
+      last.x = NaN;
+      return;
     }
+    this.delta.subVectors(p, last);
+    const len = this.delta.length();
+    if (!Number.isFinite(len) || len > 1.2) {
+      last.copy(p);
+      return;
+    }
+    if (len < 0.15) return;
+
+    this.imprintTrack(last, p, len);
+    last.copy(p);
+    if (Math.abs(b.speed) < 0.9) return;
+
+    this.scatterGrains(p, b.speed);
+  }
+
+  private imprintTrack(last: Vector3, p: Vector3, len: number) {
+    this.tilt.fromArray(this.sample).normalize();
+    this.right.crossVectors(this.tilt, this.delta).normalize();
+    this.delta.crossVectors(this.right, this.tilt).normalize();
+    this.basis.makeBasis(this.right, this.tilt, this.delta);
+    this.stamp.quaternion.setFromRotationMatrix(this.basis);
+    this.stamp.position.copy(last).lerp(p, 0.5);
+    this.stamp.position.y = (this.sample[3] + last.y) * 0.5 + 0.004;
+    this.stamp.scale.set(0.216, 1, len + 0.008);
+    this.stamp.updateMatrix();
+    this.tracks.setMatrixAt(this.trackIndex, this.stamp.matrix);
+    this.trackIndex = (this.trackIndex + 1) % this.tracks.instanceMatrix.count;
+    this.tracks.count = Math.min(this.tracks.count + 1, this.tracks.instanceMatrix.count);
+    this.tracks.instanceMatrix.needsUpdate = true;
+  }
+
+  private scatterGrains(p: Vector3, speed: number) {
+    for (let j = 0; j < 3; j++) {
+      const k = this.grainIndex,
+        offset = 3 * k;
+      this.grainIndex = (k + 1) % this.lifetimes.length;
+      const scatter = (Math.random() - 0.5) * 0.55;
+      this.particles[offset] = p.x + this.right.x * scatter * 0.35;
+      this.particles[offset + 1] = p.y + 0.055;
+      this.particles[offset + 2] = p.z + this.right.z * scatter * 0.35;
+      const kick = Math.abs(speed) * (0.12 + Math.random() * 0.3);
+      this.velocities[offset] = -this.delta.x * kick + this.right.x * scatter;
+      this.velocities[offset + 1] = 0.15 + kick * 0.65;
+      this.velocities[offset + 2] = -this.delta.z * kick + this.right.z * scatter;
+      this.lifetimes[k] = 1.9;
+    }
+  }
+
+  private advanceGrains(dt: number) {
     const pos = this.grains.geometry.getAttribute('position');
     for (let i = 0; i < this.lifetimes.length; i++) {
       if (this.lifetimes[i] <= 0) continue;
