@@ -45,38 +45,48 @@ function toHalf(value: number): number {
   return sign | (exponent << 10) | (mantissa >> 13);
 }
 
+function bakePrototype(detail: number, shape: number) {
+  const geometry = RockBuilder.generate(shape, { detail });
+  const position = geometry.getAttribute('position').array as Float32Array;
+  const normal = geometry.getAttribute('normal').array as Float32Array;
+  const attribute = geometry.getIndex();
+  if (!attribute) throw new Error('Rock prototype requires indexed geometry');
+  const index = attribute.array;
+  const vertexCount = position.length / 3;
+  if (vertexCount > 65535)
+    throw new Error(`detail ${detail} shape ${shape}: ${vertexCount} vertices`);
+  const header = Buffer.alloc(16);
+  header.writeUInt32LE(detail, 0);
+  header.writeUInt32LE(shape, 4);
+  header.writeUInt32LE(vertexCount, 8);
+  header.writeUInt32LE(index.length, 12);
+  const half = new Uint16Array(position.length);
+  for (let i = 0; i < position.length; i++) half[i] = toHalf(position[i]);
+  const snorm = new Int8Array(normal.length);
+  for (let i = 0; i < normal.length; i++)
+    snorm[i] = Math.round(Math.max(-1, Math.min(1, normal[i])) * 127);
+  const indices = new Uint16Array(index);
+  const body = Buffer.concat([
+    header,
+    Buffer.from(half.buffer),
+    Buffer.from(snorm.buffer),
+    Buffer.from(indices.buffer),
+  ]);
+  const pad = (4 - (body.length % 4)) % 4;
+
+  return { body, padding: Buffer.alloc(pad), triangles: index.length / 3 };
+}
+
 const chunks: Buffer[] = [];
 let entries = 0;
 let triangles = 0;
 for (const detail of ROCK_DETAIL_LADDER) {
   if (detail > MAX_DETAIL) continue;
   for (let shape = 0; shape < LIBRARY_SIZE; shape++) {
-    const geometry = RockBuilder.generate(shape, { detail });
-    const position = geometry.getAttribute('position').array as Float32Array;
-    const normal = geometry.getAttribute('normal').array as Float32Array;
-    const index = geometry.getIndex()!.array;
-    const vertexCount = position.length / 3;
-    if (vertexCount > 65535) throw new Error(`detail ${detail} shape ${shape}: ${vertexCount} vertices`);
-    const header = Buffer.alloc(16);
-    header.writeUInt32LE(detail, 0);
-    header.writeUInt32LE(shape, 4);
-    header.writeUInt32LE(vertexCount, 8);
-    header.writeUInt32LE(index.length, 12);
-    const half = new Uint16Array(position.length);
-    for (let i = 0; i < position.length; i++) half[i] = toHalf(position[i]);
-    const snorm = new Int8Array(normal.length);
-    for (let i = 0; i < normal.length; i++) snorm[i] = Math.round(Math.max(-1, Math.min(1, normal[i])) * 127);
-    const indices = new Uint16Array(index);
-    const body = Buffer.concat([
-      header,
-      Buffer.from(half.buffer),
-      Buffer.from(snorm.buffer),
-      Buffer.from(indices.buffer),
-    ]);
-    const pad = (4 - (body.length % 4)) % 4;
-    chunks.push(body, Buffer.alloc(pad));
+    const prototype = bakePrototype(detail, shape);
+    chunks.push(prototype.body, prototype.padding);
     entries++;
-    triangles += index.length / 3;
+    triangles += prototype.triangles;
   }
 }
 const head = Buffer.alloc(12);
@@ -86,4 +96,6 @@ head.writeUInt32LE(entries, 8);
 const out = Buffer.concat([head, deflateRawSync(Buffer.concat(chunks), { level: 9 })]);
 const path = 'native/Sources/QuietMoonAssets/GameData/rocks.bin';
 writeFileSync(path, out);
-console.log(`${entries} prototypes, ${triangles} triangles, ${(out.length / 1e6).toFixed(2)} MB -> ${path}`);
+console.log(
+  `${entries} prototypes, ${triangles} triangles, ${(out.length / 1e6).toFixed(2)} MB -> ${path}`
+);
