@@ -1,23 +1,15 @@
 import {
   BackSide,
-  BufferAttribute,
   type Camera,
-  DynamicDrawUsage,
   Frustum,
   Group,
-  InstancedBufferGeometry,
-  InstancedInterleavedBuffer,
-  InterleavedBufferAttribute,
   Matrix4,
-  Mesh,
   MeshStandardMaterial,
   type PerspectiveCamera,
-  type Scene,
   ShaderMaterial,
   Sphere,
   Vector3,
 } from 'three';
-import { NEAR_SHADOW_CASTER_LAYER } from '../core/layers';
 import {
   getSharedPebbleStamps,
   getSharedStoneDetailMap,
@@ -25,8 +17,10 @@ import {
 } from '../shaders/MoonMaterial';
 import { pebbleReliefVertex } from '../shaders/pebbleRelief';
 import { MEDIUM_PEBBLE_FREQUENCY } from '../shaders/regolithTiling';
+import { instanceBuffer, makeStoneBatch, type StoneBatch } from './pebbleBatch';
 import {
   type ChipPrototype,
+  FIELD,
   FIELD_STRIDE,
   INSTANCE_STRIDE,
   PEBBLE_DETAILS,
@@ -36,13 +30,13 @@ import {
 } from './pebbleField';
 import {
   coversPebbleView,
-  paddedPebbleView,
-  pebbleInWindow,
-  pebbleView,
   PEBBLE_ARRIVAL_SECONDS,
   PEBBLE_TEXTURE_PX,
   PEBBLE_TILE_SIZE,
   type PebbleView,
+  paddedPebbleView,
+  pebbleInWindow,
+  pebbleView,
 } from './pebbleLod';
 
 /** Write terrain normal XYZ (any positive length) followed by the visible triangle's Y. */
@@ -53,34 +47,39 @@ export type PebbleGroundSampler = (
   offset: number
 ) => boolean;
 
-function stoneGeometry(source: ChipPrototype) {
-  const geometry = new InstancedBufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(source.position, 3));
-  geometry.setAttribute('normal', new BufferAttribute(source.normal, 3));
-  geometry.setIndex(new BufferAttribute(source.index, 1));
-  geometry.instanceCount = 0;
-  return geometry;
+const MOVE_STEP = 0.35;
+const TURN_THRESHOLD = 0.994;
+const SHADOW_STEP = 0.25;
+const MOTION_MARGIN = 0.11;
+const SHADOW_BOUNDS = { padding: 1.45, radiusScale: 8 };
+const DRAW_BOUNDS = 1.5;
+const MIN_DISTANCE = 0.001;
+// Each pair gives the lower exit threshold and higher entry threshold in pixels.
+const LEVELS = { coarse: [9, 12], medium: [16, 21], close: [59, 76] } as const;
+const CLOSE_LEVEL = 3;
+const GROUND_HEIGHT = 3;
+const RANGE_MARGIN = 8;
+const SECONDS_PER_MS = 0.001;
+const DEGREES_PER_TURN = 360;
+const DEFAULT_VIEWPORT = 720;
+
+interface Upload {
+  camera: Vector3;
+  view: PerspectiveCamera | undefined;
+  projection: number;
+  groundChanged: boolean;
 }
 
-function instanceBuffer(geometry: InstancedBufferGeometry, count: number) {
-  const capacity = 2 ** Math.ceil(Math.log2(Math.max(1, count)));
-  const buffer = new InstancedInterleavedBuffer(
-    new Float32Array(capacity * INSTANCE_STRIDE),
-    INSTANCE_STRIDE
-  );
-  buffer.setUsage(DynamicDrawUsage);
-  geometry.setAttribute('chipGround', new InterleavedBufferAttribute(buffer, 4, 0));
-  geometry.setAttribute('chipForm', new InterleavedBufferAttribute(buffer, 4, 4));
-  geometry.setAttribute('chipBed', new InterleavedBufferAttribute(buffer, 4, 8));
-  geometry.setAttribute('chipProfile', new InterleavedBufferAttribute(buffer, 3, 12));
-  return buffer;
+interface Frame extends Upload {
+  aspect: number;
+  moved: boolean;
+  wasActive: boolean;
 }
 
-interface StoneBatch {
-  geometry: InstancedBufferGeometry;
-  buffer: InstancedInterleavedBuffer;
-  surface: Mesh;
-  shadow: Mesh;
+function detailLevel(pixels: number, previous: number) {
+  if (pixels > LEVELS.close[previous === CLOSE_LEVEL ? 0 : 1]) return CLOSE_LEVEL;
+  if (pixels > LEVELS.medium[previous >= 2 ? 0 : 1]) return 2;
+  return Number(pixels > LEVELS.coarse[previous >= 1 ? 0 : 1]);
 }
 
 export class PebbleSurface {
@@ -125,7 +124,7 @@ export class PebbleSurface {
   private active = false;
   private revision = -1;
   private window?: PebbleView;
-  private readonly projection = { value: 720 };
+  private readonly projection = { value: DEFAULT_VIEWPORT };
   private readonly time = { value: 0 };
   private fadingUntil = 0;
 
@@ -179,25 +178,6 @@ export class PebbleSurface {
     this.root.visible = false;
   }
 
-  private makeBatch(key: number, count: number) {
-    const geometry = stoneGeometry(this.shapes[key]);
-    const buffer = instanceBuffer(geometry, count);
-    const surface = new Mesh(geometry, this.material);
-    surface.frustumCulled = false;
-    const shadow = new Mesh(geometry, this.caster);
-    shadow.frustumCulled = false;
-    shadow.layers.set(NEAR_SHADOW_CASTER_LAYER);
-    shadow.onBeforeRender = (_renderer, scene: Scene) => {
-      const override = scene.overrideMaterial as ShaderMaterial | null;
-      if (override?.uniforms?.uWarp)
-        this.caster.uniforms.uWarp.value.copy(override.uniforms.uWarp.value);
-    };
-    this.root.add(surface, shadow);
-    const batch = { geometry, buffer, surface, shadow };
-    this.batches.set(key, batch);
-    return batch;
-  }
-
   /** Keep one worker request in flight and coalesce intervening views. */
   private requestWindow() {
     const requested = this.window;
@@ -249,14 +229,14 @@ export class PebbleSurface {
     // The worker knows which slots in the last reply belonged to this same
     // world tile and stamp. Carry over samples, birth times and tier hysteresis.
     for (let i = 0; i < next.length; i += FIELD_STRIDE) {
-      const prev = next[i + 7] * FIELD_STRIDE;
+      const prev = next[i + FIELD.arrival] * FIELD_STRIDE;
       if (prev < 0) {
-        next[i + 7] = -1;
+        next[i + FIELD.arrival] = -1;
       } else {
-        next[i + 1] = old[prev + 1];
-        next[i + 7] = old[prev + 7];
-        next[i + 8] = old[prev + 8];
-        next[i + 9] = old[prev + 9];
+        next[i + FIELD.y] = old[prev + FIELD.y];
+        next[i + FIELD.arrival] = old[prev + FIELD.arrival];
+        next[i + FIELD.slopeX] = old[prev + FIELD.slopeX];
+        next[i + FIELD.slopeZ] = old[prev + FIELD.slopeZ];
         levels[i / FIELD_STRIDE] = this.levels[prev / FIELD_STRIDE];
       }
     }
@@ -269,91 +249,106 @@ export class PebbleSurface {
     while (this.pending) await this.pending;
   }
 
-  private upload(
-    camera: Vector3,
-    view: PerspectiveCamera | undefined,
-    projection: number,
-    moveStep: number,
-    groundChanged: boolean
-  ) {
+  private sampleGround(at: number, { groundChanged }: Upload) {
+    const field = this.field;
+    const x = field[at + FIELD.x],
+      z = field[at + FIELD.z];
+    if (groundChanged || !Number.isFinite(field[at + FIELD.y])) {
+      if (!this.sample(x, z, this.ground, 0)) {
+        field[at + FIELD.y] = NaN;
+        return false;
+      }
+      field[at + FIELD.y] = this.ground[GROUND_HEIGHT];
+      field[at + FIELD.slopeX] = -this.ground[0] / this.ground[1];
+      field[at + FIELD.slopeZ] = -this.ground[2] / this.ground[1];
+    }
+    return true;
+  }
+
+  private groupStone(at: number, frame: Upload) {
+    const { camera, view, projection } = frame;
+    const field = this.field;
+    const x = field[at + FIELD.x],
+      z = field[at + FIELD.z],
+      radius = field[at + FIELD.radius];
+    const dx = x - camera.x,
+      dz = z - camera.z;
+    if (!this.sampleGround(at, frame)) return;
+    const dy = field[at + FIELD.y] - camera.y;
+    const width = radius * Math.max(field[at + FIELD.widthX], field[at + FIELD.widthZ]);
+    // The shader finishes the blend before an instance leaves this padded draw list.
+    const distanceSq = dx * dx + dy * dy + dz * dz;
+    const reach = (width * projection) / PEBBLE_TEXTURE_PX + MOVE_STEP;
+    if (distanceSq > reach * reach) return;
+    const distance = Math.sqrt(distanceSq);
+    const pixels = (width * projection) / Math.max(distance, MIN_DISTANCE);
+    // Keep a wider fringe for cast shadows. Only stones that can enter the picture
+    // before the next update need a close-up mesh.
+    const motionMargin = MOVE_STEP + MOTION_MARGIN * distance;
+    if (view) {
+      this.bounds.center.set(x, field[at + FIELD.y], z);
+      this.bounds.radius =
+        SHADOW_BOUNDS.padding + SHADOW_BOUNDS.radiusScale * radius + motionMargin;
+      if (!this.frustum.intersectsSphere(this.bounds)) return;
+    }
+    if (field[at + FIELD.arrival] < 0) {
+      field[at + FIELD.arrival] = this.time.value;
+      this.fadingUntil = this.time.value + PEBBLE_ARRIVAL_SECONDS;
+    }
+    const i = at / FIELD_STRIDE;
+    let level = detailLevel(pixels, this.levels[i]);
+    if (level > 0 && view) {
+      this.bounds.radius = DRAW_BOUNDS * radius + motionMargin;
+      if (!this.frustum.intersectsSphere(this.bounds)) level--;
+    }
+    this.levels[i] = level;
+    this.groups[field[at + FIELD.shape] + level * PEBBLE_SHAPES].push(at);
+  }
+
+  private uploadBatch(key: number) {
+    const field = this.field;
+    const stones = this.groups[key];
+    let batch = this.batches.get(key);
+    if (!batch && !stones.length) return;
+    if (!batch) {
+      batch = makeStoneBatch({
+        source: this.shapes[key],
+        count: stones.length,
+        material: this.material,
+        caster: this.caster,
+      });
+      this.root.add(batch.surface, batch.shadow);
+      this.batches.set(key, batch);
+    }
+    batch.surface.visible = batch.shadow.visible = stones.length > 0;
+    batch.geometry.instanceCount = stones.length;
+    this.instanceCount += stones.length;
+    if (!stones.length) return;
+    if (stones.length > batch.buffer.count) {
+      batch.geometry.dispose();
+      batch.buffer = instanceBuffer(batch.geometry, stones.length);
+    }
+    const data = batch.buffer.array;
+    for (let i = 0; i < stones.length; i++) {
+      const src = stones[i],
+        dst = i * INSTANCE_STRIDE;
+      for (let j = 0; j < INSTANCE_STRIDE; j++) data[dst + j] = field[src + j];
+    }
+    batch.buffer.clearUpdateRanges();
+    batch.buffer.addUpdateRange(0, stones.length * INSTANCE_STRIDE);
+    batch.buffer.needsUpdate = true;
+  }
+
+  private upload(frame: Upload) {
+    const { view } = frame;
     if (view) {
       this.viewProjection.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse);
       this.frustum.setFromProjectionMatrix(this.viewProjection);
     }
     for (const group of this.groups) group.length = 0;
-    const field = this.field;
-    for (let at = 0; at < field.length; at += FIELD_STRIDE) {
-      const x = field[at],
-        z = field[at + 2],
-        radius = field[at + 3];
-      const dx = x - camera.x,
-        dz = z - camera.z;
-      if (groundChanged || !Number.isFinite(field[at + 1])) {
-        if (!this.sample(x, z, this.ground, 0)) {
-          field[at + 1] = NaN;
-          continue;
-        }
-        field[at + 1] = this.ground[3];
-        field[at + 8] = -this.ground[0] / this.ground[1];
-        field[at + 9] = -this.ground[2] / this.ground[1];
-      }
-      const dy = field[at + 1] - camera.y;
-      const width = radius * Math.max(field[at + 12], field[at + 13]);
-      // The shader finishes the blend before an instance leaves this padded draw list.
-      const distanceSq = dx * dx + dy * dy + dz * dz;
-      const reach = (width * projection) / PEBBLE_TEXTURE_PX + moveStep;
-      if (distanceSq > reach * reach) continue;
-      const distance = Math.sqrt(distanceSq);
-      const pixels = (width * projection) / Math.max(distance, 0.001);
-      // Keep a wider fringe for cast shadows. Only stones that can enter the picture
-      // before the next update need a close-up mesh.
-      const motionMargin = moveStep + 0.11 * distance;
-      if (view) {
-        this.bounds.center.set(x, field[at + 1], z);
-        this.bounds.radius = 1.45 + 8 * radius + motionMargin;
-        if (!this.frustum.intersectsSphere(this.bounds)) continue;
-      }
-      if (field[at + 7] < 0) {
-        field[at + 7] = this.time.value;
-        this.fadingUntil = this.time.value + PEBBLE_ARRIVAL_SECONDS;
-      }
-      const i = at / FIELD_STRIDE;
-      const previous = this.levels[i];
-      const coarse = pixels > (previous >= 1 ? 9 : 12);
-      const medium = pixels > (previous >= 2 ? 16 : 21);
-      const close = pixels > (previous === 3 ? 59 : 76);
-      let level = close ? 3 : medium ? 2 : Number(coarse);
-      if (level > 0 && view) {
-        this.bounds.radius = 1.5 * radius + motionMargin;
-        if (!this.frustum.intersectsSphere(this.bounds)) level--;
-      }
-      this.levels[i] = level;
-      this.groups[field[at + INSTANCE_STRIDE] + level * PEBBLE_SHAPES].push(at);
-    }
+    for (let at = 0; at < this.field.length; at += FIELD_STRIDE) this.groupStone(at, frame);
     this.instanceCount = 0;
-    for (let key = 0; key < this.groups.length; key++) {
-      const stones = this.groups[key];
-      let batch = this.batches.get(key);
-      if (!batch && !stones.length) continue;
-      batch ??= this.makeBatch(key, stones.length);
-      batch.surface.visible = batch.shadow.visible = stones.length > 0;
-      batch.geometry.instanceCount = stones.length;
-      this.instanceCount += stones.length;
-      if (!stones.length) continue;
-      if (stones.length > batch.buffer.count) {
-        batch.geometry.dispose();
-        batch.buffer = instanceBuffer(batch.geometry, stones.length);
-      }
-      const data = batch.buffer.array;
-      for (let i = 0; i < stones.length; i++) {
-        const src = stones[i],
-          dst = i * INSTANCE_STRIDE;
-        for (let j = 0; j < INSTANCE_STRIDE; j++) data[dst + j] = field[src + j];
-      }
-      batch.buffer.clearUpdateRanges();
-      batch.buffer.addUpdateRange(0, stones.length * INSTANCE_STRIDE);
-      batch.buffer.needsUpdate = true;
-    }
+    for (let key = 0; key < this.groups.length; key++) this.uploadBatch(key);
   }
 
   update(
@@ -361,7 +356,7 @@ export class PebbleSurface {
     revision: number,
     enabled = true,
     view?: Camera | null,
-    viewportHeight = 720,
+    viewportHeight = DEFAULT_VIEWPORT,
     minGround = -Infinity,
     maxGround = Infinity
   ) {
@@ -371,24 +366,13 @@ export class PebbleSurface {
     const strengthChanged = newStrength !== this.strength.value;
     this.strength.value = newStrength;
     this.eye.copy(camera);
-    this.time.value = performance.now() * 0.001;
+    this.time.value = performance.now() * SECONDS_PER_MS;
     this.active = enabled && this.groundMaterial.getParam('enableDetail') && newStrength > 0;
     if (!this.active) {
       this.root.visible = false;
       return wasActive;
     }
-    const perspective = (view as PerspectiveCamera | undefined)?.isPerspectiveCamera
-      ? (view as PerspectiveCamera)
-      : undefined;
-    let projection = viewportHeight;
-    if (perspective) {
-      perspective.getWorldDirection(this.forward);
-      const tanHalfFov = Math.tan((perspective.fov * Math.PI) / 360) / perspective.zoom;
-      projection = viewportHeight / tanHalfFov;
-    } else {
-      this.forward.set(0, 0, 0);
-    }
-    this.projection.value = projection;
+    const { perspective, projection } = this.cameraProjection(view, viewportHeight);
     const footprint = pebbleView(
       Math.floor(camera.x / PEBBLE_TILE_SIZE),
       Math.floor(camera.z / PEBBLE_TILE_SIZE),
@@ -397,7 +381,7 @@ export class PebbleSurface {
       minGround - camera.y,
       maxGround - camera.y
     );
-    if (!pebbleInWindow(footprint, 0, 0, this.maxRadius, 8)) {
+    if (!pebbleInWindow(footprint, 0, 0, this.maxRadius, RANGE_MARGIN)) {
       this.root.visible = this.active = false;
       return wasVisible;
     }
@@ -407,20 +391,19 @@ export class PebbleSurface {
       this.requestWindow();
     }
     const aspect = perspective?.aspect ?? 0;
-    const moveStep = 0.35;
-    const rebuild =
-      this.dirty ||
-      !wasActive ||
-      moved ||
-      this.revision !== revision ||
-      aspect !== this.previousAspect ||
-      projection !== this.previousProjection ||
-      this.previousEye.distanceToSquared(camera) > moveStep ** 2 ||
-      (perspective !== undefined && this.previousForward.dot(this.forward) < 0.994);
-
+    const frame = {
+      camera,
+      view: perspective,
+      projection,
+      moved,
+      wasActive,
+      aspect,
+      groundChanged: revision !== this.revision,
+    };
+    const rebuild = this.needsUpload(frame);
     if (rebuild) {
       this.dirty = false;
-      this.upload(camera, perspective, projection, moveStep, revision !== this.revision);
+      this.upload(frame);
       this.revision = revision;
       this.previousProjection = projection;
       this.previousAspect = aspect;
@@ -429,13 +412,58 @@ export class PebbleSurface {
     }
     this.root.visible = this.instanceCount > 0;
     if (!this.root.visible && !wasVisible) return false;
+    return this.updateShadows(camera, { rebuild, strengthChanged });
+  }
+
+  private updateShadows(
+    camera: Vector3,
+    { rebuild, strengthChanged }: { rebuild: boolean; strengthChanged: boolean }
+  ) {
     const changed =
       rebuild ||
       strengthChanged ||
       (this.instanceCount > 0 && this.time.value <= this.fadingUntil) ||
-      this.shadowEye.distanceToSquared(camera) > 0.25 ** 2;
+      this.shadowEye.distanceToSquared(camera) > SHADOW_STEP ** 2;
     if (changed) this.shadowEye.copy(camera);
     return changed;
+  }
+
+  private needsUpload({
+    camera,
+    view,
+    projection,
+    groundChanged,
+    moved,
+    wasActive,
+    aspect,
+  }: Frame) {
+    return (
+      this.dirty ||
+      !wasActive ||
+      moved ||
+      groundChanged ||
+      aspect !== this.previousAspect ||
+      projection !== this.previousProjection ||
+      this.previousEye.distanceToSquared(camera) > MOVE_STEP ** 2 ||
+      (view !== undefined && this.previousForward.dot(this.forward) < TURN_THRESHOLD)
+    );
+  }
+
+  private cameraProjection(view: Camera | null | undefined, viewportHeight: number) {
+    const perspective = (view as PerspectiveCamera | undefined)?.isPerspectiveCamera
+      ? (view as PerspectiveCamera)
+      : undefined;
+    let projection = viewportHeight;
+    if (perspective) {
+      perspective.getWorldDirection(this.forward);
+      const tanHalfFov =
+        Math.tan((perspective.fov * Math.PI) / DEGREES_PER_TURN) / perspective.zoom;
+      projection = viewportHeight / tanHalfFov;
+    } else {
+      this.forward.set(0, 0, 0);
+    }
+    this.projection.value = projection;
+    return { perspective, projection };
   }
 
   dispose() {
