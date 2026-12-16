@@ -1,47 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeSkirtedGridDimensions,
+  createLatticeTerrainEvaluator,
   createReliefField,
   createReliefSource,
-  createLatticeTerrainEvaluator,
   createTerrainEvaluator,
   generateTerrain,
   RELIEF_DEFAULTS,
   RELIEF_LATTICE_SPACING,
   type ReliefParams,
   reliefParamsFromTerrainArgs,
-  type TerrainArgs,
   terrainDisplacementStrength,
 } from './terrain';
-
-/** Production noise settings (mirrors ChunkManager.baseTerrainArgs), no craters. */
-function productionArgs(gridX: number, gridZ: number, resolution = 64): TerrainArgs {
-  return {
-    seed: 0,
-    gain: 0.4,
-    lacunarity: 2,
-    frequency: 0.015,
-    amplitude: 0.4,
-    altitude: 0.1,
-    octaves: 4,
-    smoothLowerPlanes: 0,
-    width: 400,
-    depth: 400,
-    resolution,
-    posX: gridX * 400,
-    posZ: gridZ * 400,
-    renderDistance: 10,
-    craterSeed: 42,
-    craterDensity: 0,
-    craterMinRadius: 1,
-    craterMaxRadius: 250,
-    craterPowerLawExponent: -2,
-    craterDepthRatio: 0.2,
-    craterRimHeight: 0.04,
-    craterRimWidth: 1.5,
-    craterFloorFlatness: 0,
-  };
-}
+import { CHUNK_SIZE, productionArgs } from './terrainFixtures';
 
 const reliefParams: ReliefParams = { seed: 0, ...RELIEF_DEFAULTS };
 
@@ -109,6 +80,80 @@ describe(reliefParamsFromTerrainArgs.name, () => {
   });
 });
 
+function massifStats(massifs: ReturnType<typeof createReliefSource>) {
+  let plains = 0;
+  let total = 0;
+  let highest = 0;
+  let lowest = Number.POSITIVE_INFINITY;
+  let steepest = 0;
+  const step = 50;
+  const extent = 12000;
+  // Aggregate bounds before asserting to keep the 230k samples within the CI timeout.
+  for (let x = -extent; x <= extent; x += step) {
+    for (let z = -extent; z <= extent; z += step) {
+      const h = massifs(x, z);
+      lowest = Math.min(lowest, h);
+      if (h === 0) plains++;
+      total++;
+      highest = Math.max(highest, h);
+      steepest = Math.max(steepest, Math.abs(massifs(x + step, z) - h) / step);
+    }
+  }
+
+  return { plains, total, highest, lowest, steepest };
+}
+
+function expectFlatSpawn(massifs: ReturnType<typeof createReliefSource>) {
+  const extent = 300;
+  const step = 20;
+  for (let x = -extent; x <= extent; x += step) {
+    for (let z = -extent; z <= extent; z += step) {
+      if (Math.hypot(x, z) <= RELIEF_DEFAULTS.spawnFlatRadius) {
+        expect(massifs(x, z)).toBe(0);
+      }
+    }
+  }
+}
+
+function spawnHeightRange(strength: number) {
+  let spawnMin = Number.POSITIVE_INFINITY;
+  let spawnMax = Number.NEGATIVE_INFINITY;
+  const radius = 300;
+  const half = CHUNK_SIZE / 2;
+  const step = 10;
+  for (const [gridX, gridZ] of [
+    [0, 0],
+    [-1, 0],
+    [0, -1],
+    [-1, -1],
+  ] as const) {
+    const evaluate = createTerrainEvaluator(productionArgs([gridX, gridZ]));
+    for (let x = -half; x < half; x += step) {
+      for (let z = -half; z < half; z += step) {
+        if (Math.hypot(x + gridX * CHUNK_SIZE, z + gridZ * CHUNK_SIZE) > radius) continue;
+        const h = evaluate(x, z) * strength;
+        spawnMin = Math.min(spawnMin, h);
+        spawnMax = Math.max(spawnMax, h);
+      }
+    }
+  }
+
+  return spawnMax - spawnMin;
+}
+
+function tallestDistantPeak(strength: number) {
+  const extent = 12;
+  let farMax = Number.NEGATIVE_INFINITY;
+  for (let gridX = -extent; gridX <= extent; gridX += 2) {
+    for (let gridZ = -extent; gridZ <= extent; gridZ += 2) {
+      const evaluate = createTerrainEvaluator(productionArgs([gridX, gridZ]));
+      farMax = Math.max(farMax, evaluate(0, 0) * strength);
+    }
+  }
+
+  return farMax;
+}
+
 describe(createReliefSource.name, () => {
   it('is deterministic and depends on the seed', () => {
     const a = createReliefSource(reliefParams);
@@ -135,13 +180,7 @@ describe(createReliefSource.name, () => {
 
   it('keeps massifs out of the spawn area', () => {
     const massifs = createReliefSource({ ...reliefParams, rollingAmplitude: 0 });
-    for (let x = -300; x <= 300; x += 20) {
-      for (let z = -300; z <= 300; z += 20) {
-        if (Math.hypot(x, z) <= RELIEF_DEFAULTS.spawnFlatRadius) {
-          expect(massifs(x, z)).toBe(0);
-        }
-      }
-    }
+    expectFlatSpawn(massifs);
     // A zero spawn radius is allowed (massifs may then rise anywhere)
     const noSpawn = createReliefSource({
       ...reliefParams,
@@ -153,23 +192,7 @@ describe(createReliefSource.name, () => {
 
   it('leaves most of the area as plains and raises smooth massifs in some regions', () => {
     const massifs = createReliefSource({ ...reliefParams, rollingAmplitude: 0 });
-    let plains = 0;
-    let total = 0;
-    let highest = 0;
-    let lowest = Number.POSITIVE_INFINITY;
-    let steepest = 0;
-    const step = 50;
-    // One expect per bound, not per sample: 230k expect calls time out on CI
-    for (let x = -12000; x <= 12000; x += step) {
-      for (let z = -12000; z <= 12000; z += step) {
-        const h = massifs(x, z);
-        lowest = Math.min(lowest, h);
-        if (h === 0) plains++;
-        total++;
-        highest = Math.max(highest, h);
-        steepest = Math.max(steepest, Math.abs(massifs(x + step, z) - h) / step);
-      }
-    }
+    const { plains, total, highest, lowest, steepest } = massifStats(massifs);
     expect(lowest).toBeGreaterThanOrEqual(0);
     expect(highest).toBeLessThanOrEqual(RELIEF_DEFAULTS.massifHeight);
     expect(plains / total).toBeGreaterThan(0.6);
@@ -253,8 +276,8 @@ describe(createReliefField.name, () => {
 
 describe(createTerrainEvaluator.name, () => {
   it('is deterministic', () => {
-    const a = createTerrainEvaluator(productionArgs(2, -1));
-    const b = createTerrainEvaluator(productionArgs(2, -1));
+    const a = createTerrainEvaluator(productionArgs([2, -1]));
+    const b = createTerrainEvaluator(productionArgs([2, -1]));
     for (const [x, z] of [
       [0, 0],
       [-200, 200],
@@ -270,10 +293,10 @@ describe(createTerrainEvaluator.name, () => {
       [4, -3],
       [-7, 9],
     ] as const) {
-      const here = createTerrainEvaluator(productionArgs(gridX, gridZ));
-      const east = createTerrainEvaluator(productionArgs(gridX + 1, gridZ));
-      const south = createTerrainEvaluator(productionArgs(gridX, gridZ + 1));
-      const diagonal = createTerrainEvaluator(productionArgs(gridX + 1, gridZ + 1));
+      const here = createTerrainEvaluator(productionArgs([gridX, gridZ]));
+      const east = createTerrainEvaluator(productionArgs([gridX + 1, gridZ]));
+      const south = createTerrainEvaluator(productionArgs([gridX, gridZ + 1]));
+      const diagonal = createTerrainEvaluator(productionArgs([gridX + 1, gridZ + 1]));
       for (let i = 0; i <= 64; i++) {
         const t = -200 + (400 * i) / 64;
         expect(east(-200, t)).toBe(here(200, t));
@@ -284,13 +307,13 @@ describe(createTerrainEvaluator.name, () => {
   });
 
   it('is fine noise + altitude only when the relief is disabled', () => {
-    const noRelief = { ...productionArgs(3, 3), rollingAmplitude: 0, massifHeight: 0 };
+    const noRelief = { ...productionArgs([3, 3]), rollingAmplitude: 0, massifHeight: 0 };
     const flat = createTerrainEvaluator({ ...noRelief, amplitude: 0 });
     expect(flat(12, -34)).toBe(0.1);
     expect(flat(-150, 80)).toBe(0.1);
 
     // With relief, the same point differs by exactly the relief field
-    const withRelief = createTerrainEvaluator(productionArgs(3, 3));
+    const withRelief = createTerrainEvaluator(productionArgs([3, 3]));
     const fine = createTerrainEvaluator(noRelief);
     const field = createReliefField(createReliefSource({ seed: 0, ...RELIEF_DEFAULTS }), {
       minX: 1000,
@@ -303,33 +326,9 @@ describe(createTerrainEvaluator.name, () => {
 
   it('keeps the spawn area gentle and builds real relief far away', () => {
     const strength = terrainDisplacementStrength(0);
-    let spawnMin = Number.POSITIVE_INFINITY;
-    let spawnMax = Number.NEGATIVE_INFINITY;
-    for (const [gridX, gridZ] of [
-      [0, 0],
-      [-1, 0],
-      [0, -1],
-      [-1, -1],
-    ] as const) {
-      const evaluate = createTerrainEvaluator(productionArgs(gridX, gridZ));
-      for (let x = -200; x < 200; x += 10) {
-        for (let z = -200; z < 200; z += 10) {
-          if (Math.hypot(x + gridX * 400, z + gridZ * 400) > 300) continue;
-          const h = evaluate(x, z) * strength;
-          spawnMin = Math.min(spawnMin, h);
-          spawnMax = Math.max(spawnMax, h);
-        }
-      }
-    }
-    expect(spawnMax - spawnMin).toBeLessThan(12);
 
-    let farMax = Number.NEGATIVE_INFINITY;
-    for (let gridX = -12; gridX <= 12; gridX += 2) {
-      for (let gridZ = -12; gridZ <= 12; gridZ += 2) {
-        const evaluate = createTerrainEvaluator(productionArgs(gridX, gridZ));
-        farMax = Math.max(farMax, evaluate(0, 0) * strength);
-      }
-    }
+    expect(spawnHeightRange(strength)).toBeLessThan(12);
+    const farMax = tallestDistantPeak(strength);
     expect(farMax).toBeGreaterThan(60);
     expect(farMax).toBeLessThan(200);
   });
@@ -337,7 +336,7 @@ describe(createTerrainEvaluator.name, () => {
 
 describe(generateTerrain.name, () => {
   it('displaces a plane by the evaluator times the displacement strength', () => {
-    const args = { ...productionArgs(1, 2, 8), smoothLowerPlanes: 0.5 };
+    const args = { ...productionArgs([1, 2], 8), smoothLowerPlanes: 0.5 };
     const geometry = generateTerrain(args);
     const positions = geometry.attributes.position;
     const evaluate = createTerrainEvaluator(args);
@@ -357,13 +356,13 @@ describe(generateTerrain.name, () => {
 
 describe(createLatticeTerrainEvaluator.name, () => {
   it('agrees with the chunk evaluator at relief lattice nodes', () => {
-    const lattice = createLatticeTerrainEvaluator(productionArgs(0, 0));
+    const lattice = createLatticeTerrainEvaluator(productionArgs([0, 0]));
     for (const [gridX, gridZ] of [
       [0, 0],
       [12, -7],
       [-30, 21],
     ] as const) {
-      const chunk = createTerrainEvaluator(productionArgs(gridX, gridZ));
+      const chunk = createTerrainEvaluator(productionArgs([gridX, gridZ]));
       for (let x = -200; x <= 200; x += RELIEF_LATTICE_SPACING * 2) {
         for (let z = -200; z <= 200; z += RELIEF_LATTICE_SPACING * 4) {
           expect(lattice(gridX * 400 + x, gridZ * 400 + z)).toBeCloseTo(chunk(x, z), 9);
@@ -373,7 +372,7 @@ describe(createLatticeTerrainEvaluator.name, () => {
   });
 
   it('is the fine noise plus altitude when relief is off', () => {
-    const args = { ...productionArgs(3, 5), rollingAmplitude: 0, massifHeight: 0 };
+    const args = { ...productionArgs([3, 5]), rollingAmplitude: 0, massifHeight: 0 };
     const lattice = createLatticeTerrainEvaluator(args);
     const chunk = createTerrainEvaluator(args);
     // Without relief there is no lattice restriction
