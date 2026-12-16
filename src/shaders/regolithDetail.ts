@@ -156,21 +156,15 @@ function smoothMin(a: number, b: number, k: number): number {
   return Math.min(a, b) - h * h * k * 0.25;
 }
 
-/**
- * Generate the regolith detail map. Deterministic for a given size and seed.
- */
-export function generateRegolithDetail(options: RegolithDetailOptions): RegolithDetail {
-  const { size, seed } = options;
-  if (size < 64 || (size & (size - 1)) !== 0) {
-    throw new Error(`Regolith detail size must be a power of two >= 64, got ${size}`);
-  }
+interface DetailLayers {
+  size: number;
+  height: Float32Array;
+  albedo: Float32Array;
+  random: () => number;
+}
 
-  const random = alea(`regolith-detail:${seed}`);
-  const texels = size * size;
-  const height = new Float32Array(texels);
-  const albedo = new Float32Array(texels);
-  const pebbles: PebbleStamp[] = [];
-
+function addSoil({ size, height, albedo, random }: DetailLayers) {
+  const texels = height.length;
   // --- Granular base: fractal noise scaled to a fixed RMS slope -------------
   addTilingFbm(height, size, random, 4, 8, 0.62);
   const grainSlopes = computeSlopes(height, size);
@@ -187,9 +181,11 @@ export function generateRegolithDetail(options: RegolithDetailOptions): Regolith
   const mottle = new Float32Array(texels);
   addTilingFbm(mottle, size, random, 8, 4, 0.55);
   for (let i = 0; i < texels; i++) albedo[i] = mottle[i] * 0.16;
+}
 
+function addPits({ size, height, albedo, random }: DetailLayers, sizeScale: number) {
   // --- Pits: small soft craters with a faint raised rim --------------------
-  const sizeScale = size / 512;
+
   const pitCount = Math.round(70 * sizeScale * sizeScale);
   for (let i = 0; i < pitCount; i++) {
     const u = random();
@@ -201,7 +197,7 @@ export function generateRegolithDetail(options: RegolithDetailOptions): Regolith
     const tone = (random() - 0.6) * 0.1;
     stamp(size, random() * size, random() * size, radius, 2.4, (index, t) => {
       const bowl = (rim + depth) * t * t - depth;
-      const apron = rim / (Math.max(t, 0.6) ** 3);
+      const apron = rim / Math.max(t, 0.6) ** 3;
       const window = 1 - Math.min(Math.max((t - 1.5) / 0.9, 0), 1) ** 2;
       const h = smoothMin(bowl, apron, depth * 0.5) * window;
       height[index] += h;
@@ -209,7 +205,10 @@ export function generateRegolithDetail(options: RegolithDetailOptions): Regolith
       albedo[index] += (h / depth) * 0.1 + tone * Math.max(1 - t, 0);
     });
   }
+}
 
+function addPebbles({ size, height, albedo, random }: DetailLayers, sizeScale: number) {
+  const pebbles: PebbleStamp[] = [];
   // --- Pebbles and clods: small angular stones with their own tone ---------
   // Each is a random convex polygon with a flat top and steep sides, so it
   // reads as a chip of rock rather than a blister at any tiling scale.
@@ -268,6 +267,11 @@ export function generateRegolithDetail(options: RegolithDetailOptions): Regolith
     });
   }
 
+  return pebbles;
+}
+
+function addSpeckle({ albedo, random }: DetailLayers) {
+  const texels = albedo.length;
   // --- Per-texel speckle: fine grain plus sparse dark and bright grains ----
   for (let i = 0; i < texels; i++) {
     const r = random();
@@ -276,7 +280,10 @@ export function generateRegolithDetail(options: RegolithDetailOptions): Regolith
     else if (r > 0.985) grain += 0.32;
     albedo[i] += grain;
   }
+}
 
+function encodeLayers({ size, height, albedo }: DetailLayers) {
+  const texels = height.length;
   // --- Encode --------------------------------------------------------------
   const slopes = computeSlopes(height, size);
   let minHeight = Infinity;
@@ -300,6 +307,30 @@ export function generateRegolithDetail(options: RegolithDetailOptions): Regolith
     data[i * 4 + 3] = Math.round(((height[i] - minHeight) / heightRange) * 255);
   }
 
+  return data;
+}
+
+/**
+ * Generate the regolith detail map. Deterministic for a given size and seed.
+ */
+export function generateRegolithDetail(options: RegolithDetailOptions): RegolithDetail {
+  const { size, seed } = options;
+  if (size < 64 || (size & (size - 1)) !== 0) {
+    throw new Error(`Regolith detail size must be a power of two >= 64, got ${size}`);
+  }
+
+  const random = alea(`regolith-detail:${seed}`);
+  const texels = size * size;
+  const height = new Float32Array(texels);
+  const albedo = new Float32Array(texels);
+
+  const layers = { size, height, albedo, random };
+  const sizeScale = size / 512;
+  addSoil(layers);
+  addPits(layers, sizeScale);
+  const pebbles = addPebbles(layers, sizeScale);
+  addSpeckle(layers);
+  const data = encodeLayers(layers);
   return { size, data, pebbles };
 }
 

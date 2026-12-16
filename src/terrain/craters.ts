@@ -27,309 +27,43 @@
  */
 
 import alea from 'alea';
-import type { TerrainArgs } from './terrain';
 
-/**
- * Configuration for crater generation (passed via TerrainArgs)
- */
-export interface CraterParams {
-  seed: number;
-  /** Craters per km² with radius >= 1 m (reference size of the power law) */
-  density: number;
-  /** Minimum crater radius in meters */
-  minRadius: number;
-  /** Maximum crater radius in meters */
-  maxRadius: number;
-  /** Cumulative size-frequency exponent (negative; -2 = equilibrium) */
-  powerLawExponent: number;
-  /** Depth / diameter of a perfectly fresh crater (~0.2) */
-  depthRatio: number;
-  /** Rim height / diameter of a perfectly fresh crater (~0.04) */
-  rimHeight: number;
-  /** Ejecta blanket extent beyond the rim, in crater radii (1.5 = out to 2.5 R) */
-  rimWidth: number;
-  /** Extra floor flattening for all craters, 0..1 (large craters flatten on their own) */
-  floorFlatness: number;
-  /** Depth / diameter of the most degraded craters (default 0.04) */
-  degradedDepthRatio?: number;
-  /** Age skew: 3 = ages spread evenly up to erasure, higher = more degraded (default 3) */
-  freshnessExponent?: number;
-  /**
-   * Radius where the equilibrium population ends: larger craters follow the
-   * steeper production slope and are fresher. Default none (no break).
-   */
-  breakRadius?: number;
-  /** Cumulative size-frequency exponent above breakRadius (default -3.2) */
-  steepExponent?: number;
-}
+import {
+  type Crater,
+  type CraterParams,
+  clamp01,
+  compareCraters,
+  createCrater,
+  DEFAULT_DEGRADED_DEPTH_RATIO,
+  DEFAULT_FRESHNESS_EXPONENT,
+  DEFAULT_STEEP_EXPONENT,
+  MIN_EJECTA_EXTENT,
+  smoothstep01,
+} from './craterProfile';
 
-export const DEFAULT_DEGRADED_DEPTH_RATIO = 0.04;
-export const DEFAULT_FRESHNESS_EXPONENT = 3;
-export const DEFAULT_STEEP_EXPONENT = -3.2;
-
-/**
- * A single crater. All fields are derived once at creation so the per-point
- * evaluation is a handful of multiplications.
- */
-export interface Crater {
-  /** World X of the center */
-  centerX: number;
-  /** World Z of the center */
-  centerZ: number;
-  /** Nominal rim-crest radius in meters */
-  radius: number;
-  /** 0 = fully degraded, 1 = perfectly fresh */
-  freshness: number;
-  /** Floor depth below the surrounding surface, meters */
-  depth: number;
-  /** Nominal rim crest height above the surrounding surface, meters */
-  rimHeight: number;
-  /** Smooth-min blend width between bowl and ejecta, meters */
-  blend: number;
-  /** Bowl shape: 1 = parabola, lower = flatter floor (quartic share) */
-  floorMix: number;
-  /** Normalized radius (r / R) where the profile reaches exactly 0 */
-  cutoff: number;
-  /** World-space radius beyond which the crater contributes nothing */
-  influenceRadius: number;
-  /** Angular harmonics (n = 2..5) of the radius scale: cos / sin coefficients */
-  h2c: number;
-  h2s: number;
-  h3c: number;
-  h3s: number;
-  h4c: number;
-  h4s: number;
-  h5c: number;
-  h5s: number;
-  // Precomputed for the hot path
-  invRadius: number;
-  influenceSq: number;
-  invCutoffSpan: number;
-}
-
-/** Fully specified shape used to build a Crater (tests, tools). */
-export interface CraterShape {
-  centerX: number;
-  centerZ: number;
-  radius: number;
-  freshness: number;
-  /** Multiplier on the depth (natural variation), default 1 */
-  depthScale?: number;
-  /**
-   * Rim-to-floor depth / diameter this crater had when fresh, default
-   * params.depthRatio. Small craters form shallower (see freshDepthRatio).
-   */
-  freshDepthRatio?: number;
-  /** Harmonic coefficients [h2c, h2s, h3c, h3s, h4c, h4s, h5c, h5s], default none */
-  harmonics?: readonly number[];
-}
-
-/** Blend width as a fraction of depth: wide rounded shoulder -> crisp crest. */
-const BLEND_DEGRADED = 0.6;
-const BLEND_FRESH = 0.2;
-/** The ejecta window must end beyond the bowl/ejecta blend zone (see craterHeight). */
-const MIN_EJECTA_EXTENT = 0.5;
-/** Craters at least this large (radius, m) start to get flatter floors. */
-const FLAT_FLOOR_START_RADIUS = 30;
-const FLAT_FLOOR_FULL_RADIUS = 120;
-
-function clamp01(value: number): number {
-  return value <= 0 ? 0 : value >= 1 ? 1 : value;
-}
-
-function smoothstep01(t: number): number {
-  const c = clamp01(t);
-  return c * c * (3 - 2 * c);
-}
-
-/**
- * Collect the crater parameters from flattened TerrainArgs. Single source of
- * truth for the worker, the height sampler and the benchmark.
- */
-export function craterParamsFromTerrainArgs(
-  args: Pick<
-    TerrainArgs,
-    | 'craterSeed'
-    | 'craterDensity'
-    | 'craterMinRadius'
-    | 'craterMaxRadius'
-    | 'craterPowerLawExponent'
-    | 'craterDepthRatio'
-    | 'craterRimHeight'
-    | 'craterRimWidth'
-    | 'craterFloorFlatness'
-    | 'craterDegradedDepthRatio'
-    | 'craterFreshnessExponent'
-    | 'craterBreakRadius'
-    | 'craterSteepExponent'
-  >
-): CraterParams {
-  return {
-    seed: args.craterSeed,
-    density: args.craterDensity,
-    minRadius: args.craterMinRadius,
-    maxRadius: args.craterMaxRadius,
-    powerLawExponent: args.craterPowerLawExponent,
-    depthRatio: args.craterDepthRatio,
-    rimHeight: args.craterRimHeight,
-    rimWidth: args.craterRimWidth,
-    floorFlatness: args.craterFloorFlatness,
-    degradedDepthRatio: args.craterDegradedDepthRatio,
-    freshnessExponent: args.craterFreshnessExponent,
-    breakRadius: args.craterBreakRadius,
-    steepExponent: args.craterSteepExponent,
-  };
-}
-
-/**
- * Build a crater from an explicit shape.
- *
- * Fresh (freshness 1): rim-to-floor depth / diameter = the fresh depth ratio,
- * rim = rimHeight * diameter (scaled down with the fresh depth ratio for
- * craters that form shallow), narrow crest blend, full ejecta blanket.
- * Degraded (freshness 0): depth/diameter = degradedDepthRatio, no rim, wide
- * rounded shoulder.
- */
-export function createCrater(shape: CraterShape, params: CraterParams): Crater {
-  const { radius } = shape;
-  const freshness = clamp01(shape.freshness);
-  const degradedDepthRatio = params.degradedDepthRatio ?? DEFAULT_DEGRADED_DEPTH_RATIO;
-  const diameter = 2 * radius;
-
-  const freshRatio = shape.freshDepthRatio ?? params.depthRatio;
-  const depthOverDiameter = degradedDepthRatio + (freshRatio - degradedDepthRatio) * freshness;
-  // Rims erode faster than bowls fill in
-  const rimScale = params.depthRatio > 0 ? freshRatio / params.depthRatio : 1;
-  const rimHeight = diameter * params.rimHeight * rimScale * freshness * Math.sqrt(freshness);
-  // Depth ratios are measured from the rim crest; the floor lies that far
-  // below the crest, not below the surrounding surface
-  const depth = diameter * depthOverDiameter * (shape.depthScale ?? 1) - rimHeight;
-  const blend = depth * (BLEND_DEGRADED + (BLEND_FRESH - BLEND_DEGRADED) * freshness);
-
-  const sizeFlatness = smoothstep01(
-    (radius - FLAT_FLOOR_START_RADIUS) / (FLAT_FLOOR_FULL_RADIUS - FLAT_FLOOR_START_RADIUS)
-  );
-  const flatness = clamp01(params.floorFlatness + 0.6 * sizeFlatness);
-  const floorMix = 1 - 0.75 * flatness;
-
-  const cutoff = 1 + Math.max(params.rimWidth, MIN_EJECTA_EXTENT);
-
-  const h = shape.harmonics ?? [];
-  const h2c = h[0] ?? 0;
-  const h2s = h[1] ?? 0;
-  const h3c = h[2] ?? 0;
-  const h3s = h[3] ?? 0;
-  const h4c = h[4] ?? 0;
-  const h4s = h[5] ?? 0;
-  const h5c = h[6] ?? 0;
-  const h5s = h[7] ?? 0;
-  // Upper bound of the radius scale 1 + sum(harmonics) over all angles
-  const maxScale =
-    1 + Math.hypot(h2c, h2s) + Math.hypot(h3c, h3s) + Math.hypot(h4c, h4s) + Math.hypot(h5c, h5s);
-  const influenceRadius = cutoff * radius * maxScale;
-
-  return {
-    centerX: shape.centerX,
-    centerZ: shape.centerZ,
-    radius,
-    freshness,
-    depth,
-    rimHeight,
-    blend,
-    floorMix,
-    cutoff,
-    influenceRadius,
-    h2c,
-    h2s,
-    h3c,
-    h3s,
-    h4c,
-    h4s,
-    h5c,
-    h5s,
-    invRadius: 1 / radius,
-    influenceSq: influenceRadius * influenceRadius,
-    invCutoffSpan: 1 / (cutoff - 1),
-  };
-}
-
-/**
- * Height contribution of one crater at an offset (dx, dz) from its center.
- *
- * With s = r / (R * angularScale):
- *   bowl(s)   = (depth + rim) * s² * (mix + (1 - mix) * s²) - depth
- *   ejecta(s) = rim * s^-3 * window(s),  window = (1 - u²)², u = (s-1)/(cutoff-1)
- *   height    = smoothMin(bowl, ejecta, blend)        for s < cutoff, else 0
- *
- * The bowl rises through the rim while the ejecta falls, so their smooth
- * minimum is a rounded crest whose width grows with `blend`. The window has
- * zero value and slope at the cutoff and zero slope at s = 1, and the bowl is
- * always more than `blend` above the ejecta by s = 1.5 (the minimum cutoff),
- * so the profile is C1 everywhere and exactly 0 from the cutoff outward.
- */
-export function craterHeight(crater: Crater, dx: number, dz: number): number {
-  const distanceSq = dx * dx + dz * dz;
-  if (distanceSq >= crater.influenceSq) return 0;
-
-  let s = 0;
-  if (distanceSq > 1e-18) {
-    const distance = Math.sqrt(distanceSq);
-    const invDistance = 1 / distance;
-    // cos/sin of n * angle by angle-addition recurrence (no atan2)
-    const c1 = dx * invDistance;
-    const s1 = dz * invDistance;
-    const c2 = c1 * c1 - s1 * s1;
-    const s2 = 2 * c1 * s1;
-    const c3 = c2 * c1 - s2 * s1;
-    const s3 = s2 * c1 + c2 * s1;
-    const c4 = c2 * c2 - s2 * s2;
-    const s4 = 2 * c2 * s2;
-    const c5 = c4 * c1 - s4 * s1;
-    const s5 = s4 * c1 + c4 * s1;
-    const scale =
-      1 +
-      crater.h2c * c2 +
-      crater.h2s * s2 +
-      crater.h3c * c3 +
-      crater.h3s * s3 +
-      crater.h4c * c4 +
-      crater.h4s * s4 +
-      crater.h5c * c5 +
-      crater.h5s * s5;
-    s = (distance * crater.invRadius) / scale;
-    if (s >= crater.cutoff) return 0;
-  }
-
-  const ss = s * s;
-  const mix = crater.floorMix;
-  const bowl = (crater.depth + crater.rimHeight) * ss * (mix + (1 - mix) * ss) - crater.depth;
-  // Inside half the radius the ejecta curve is far more than `blend` above
-  // the bowl (blend <= 0.6 * depth), so the smooth-min is just the bowl.
-  if (ss < 0.25) return bowl;
-
-  let ejecta = crater.rimHeight / (s * ss);
-  if (s > 1) {
-    const u = (s - 1) * crater.invCutoffSpan;
-    const window = 1 - u * u;
-    ejecta *= window * window;
-  }
-
-  const blend = crater.blend;
-  const diff = bowl - ejecta;
-  if (diff >= blend) return ejecta;
-  if (diff <= -blend) return bowl;
-  // Cubic polynomial smooth-min (C2 in its inputs)
-  const t = 1 - Math.abs(diff) / blend;
-  return (diff < 0 ? bowl : ejecta) - (t * t * t * blend) / 6;
-}
-
-/**
- * Radial profile of a crater in polar form (distance + angle around the
- * center). Convenience wrapper around craterHeight.
- */
-export function craterHeightProfile(distance: number, angle: number, crater: Crater): number {
-  return craterHeight(crater, distance * Math.cos(angle), distance * Math.sin(angle));
-}
+export {
+  type Crater,
+  type CraterParams,
+  type CraterShape,
+  craterHeight,
+  craterHeightProfile,
+  craterParamsFromTerrainArgs,
+  createCrater,
+  DEFAULT_DEGRADED_DEPTH_RATIO,
+  DEFAULT_FRESHNESS_EXPONENT,
+  DEFAULT_STEEP_EXPONENT,
+} from './craterProfile';
+export {
+  buildCraterIndex,
+  CRATER_INDEX_BUCKET_SIZE,
+  type CraterIndex,
+  craterLodWeight,
+  getCraterHeightModAt,
+  LOD_FADE_END,
+  LOD_FADE_START,
+  rasterizeCraters,
+  sampleCraterIndex,
+} from './craterSampling';
 
 /**
  * Simple string hash for seeding random generator (same as in ChunkWorker)
@@ -447,20 +181,31 @@ function maxInfluenceFactor(params: CraterParams): number {
   return (1 + Math.max(params.rimWidth, MIN_EJECTA_EXTENT)) * (1 + MAX_HARMONIC_SUM);
 }
 
+interface CraterBand {
+  gridX: number;
+  gridZ: number;
+  chunkWidth: number;
+  chunkDepth: number;
+  params: CraterParams;
+  bandName: string;
+  bandMin: number;
+  bandMax: number;
+}
 /**
  * Generate one size band [bandMin, bandMax) of the craters centered in a
  * chunk cell. Each (cell, band) pair has its own RNG stream.
  */
-function generateBand(
-  gridX: number,
-  gridZ: number,
-  chunkWidth: number,
-  chunkDepth: number,
-  params: CraterParams,
-  bandName: string,
-  bandMin: number,
-  bandMax: number
-): Crater[] {
+
+function generateBand({
+  gridX,
+  gridZ,
+  chunkWidth,
+  chunkDepth,
+  params,
+  bandName,
+  bandMin,
+  bandMax,
+}: CraterBand): Crater[] {
   const craters: Crater[] = [];
   if (!(bandMax > bandMin) || !(params.density > 0)) return craters;
 
@@ -536,21 +281,12 @@ function generateBand(
 const CELL_CACHE_LIMIT = 768;
 const cellCache = new Map<string, Crater[]>();
 
-function cachedBand(
-  gridX: number,
-  gridZ: number,
-  chunkWidth: number,
-  chunkDepth: number,
-  params: CraterParams,
-  paramsKey: string,
-  bandName: string,
-  bandMin: number,
-  bandMax: number
-): Crater[] {
+function cachedBand(request: CraterBand, paramsKey: string): Crater[] {
+  const { gridX, gridZ, bandName } = request;
   const key = `${paramsKey}|${bandName}|${gridX},${gridZ}`;
   let band = cellCache.get(key);
   if (band === undefined) {
-    band = generateBand(gridX, gridZ, chunkWidth, chunkDepth, params, bandName, bandMin, bandMax);
+    band = generateBand(request);
     if (cellCache.size >= CELL_CACHE_LIMIT) {
       // Map iterates in insertion order: drop the oldest entry
       for (const oldest of cellCache.keys()) {
@@ -566,15 +302,6 @@ function cachedBand(
 /** Drop all cached crater cells (tests / benchmarks that need cold timings). */
 export function clearCraterCellCache(): void {
   cellCache.clear();
-}
-
-/**
- * Canonical evaluation order: largest first, ties broken by position. Every
- * consumer sums contributions in this order, so two chunks that share a
- * vertex add the same numbers in the same sequence and agree exactly.
- */
-function compareCraters(a: Crater, b: Crater): number {
-  return b.radius - a.radius || a.centerX - b.centerX || a.centerZ - b.centerZ;
 }
 
 /** Smallest radius of the sparse "large" band of a cell (see populationSplitRadius). */
@@ -647,7 +374,7 @@ export function generateLargeCratersInBounds(
 
     for (let gridX = gridX0; gridX <= gridX1; gridX++) {
       for (let gridZ = gridZ0; gridZ <= gridZ1; gridZ++) {
-        const band = generateBand(
+        const band = generateBand({
           gridX,
           gridZ,
           chunkWidth,
@@ -655,8 +382,8 @@ export function generateLargeCratersInBounds(
           params,
           bandName,
           bandMin,
-          bandMax
-        );
+          bandMax,
+        });
         for (let i = 0; i < band.length; i++) {
           const crater = band[i];
           const reachRadius = crater.influenceRadius;
@@ -740,15 +467,17 @@ export function generateCratersForRegion(
     for (let dx = -ringsX; dx <= ringsX; dx++) {
       for (let dz = -ringsZ; dz <= ringsZ; dz++) {
         const band = cachedBand(
-          gridX + dx,
-          gridZ + dz,
-          chunkWidth,
-          chunkDepth,
-          params,
-          paramsKey,
-          bandName,
-          bandMin,
-          bandMax
+          {
+            gridX: gridX + dx,
+            gridZ: gridZ + dz,
+            chunkWidth,
+            chunkDepth,
+            params,
+            bandName,
+            bandMin,
+            bandMax,
+          },
+          paramsKey
         );
         for (let i = 0; i < band.length; i++) {
           const crater = band[i];
@@ -767,250 +496,4 @@ export function generateCratersForRegion(
   }
 
   return result.sort(compareCraters);
-}
-
-/**
- * Crater height modification at a world point: the additive sum of every
- * crater's contribution (brute force over the list; use a CraterIndex for
- * repeated queries).
- */
-export function getCraterHeightModAt(
-  worldX: number,
-  worldZ: number,
-  craters: readonly Crater[]
-): number {
-  let total = 0;
-  for (let i = 0; i < craters.length; i++) {
-    const crater = craters[i];
-    total += craterHeight(crater, worldX - crater.centerX, worldZ - crater.centerZ);
-  }
-  return total;
-}
-
-// ---------------------------------------------------------------------------
-// Spatial index for point queries
-// ---------------------------------------------------------------------------
-
-/** Default bucket edge length in meters. */
-export const CRATER_INDEX_BUCKET_SIZE = 8;
-
-/**
- * Uniform-grid index over a crater list.
- *
- * Craters whose radius is at least `largeRadius` are kept in `largeCount`
- * leading entries of the (canonically sorted, largest first) list and tested
- * on every query; all others are referenced from the buckets they overlap.
- */
-export interface CraterIndex {
-  craters: readonly Crater[];
-  /** Number of leading craters tested on every query */
-  largeCount: number;
-  minX: number;
-  minZ: number;
-  maxX: number;
-  maxZ: number;
-  invBucketSize: number;
-  bucketsX: number;
-  bucketsZ: number;
-  /** CSR offsets into bucketItems, length bucketsX * bucketsZ + 1 */
-  bucketStarts: Uint32Array;
-  /** Crater indices per bucket, ascending (= canonical order) */
-  bucketItems: Uint32Array;
-}
-
-/**
- * Build a point-query index for the rectangle [minX, maxX] x [minZ, maxZ].
- *
- * @param craters - Craters in canonical order (as returned by
- *   generateCratersForRegion); other orders are sorted into a copy first
- */
-export function buildCraterIndex(
-  craters: readonly Crater[],
-  minX: number,
-  minZ: number,
-  maxX: number,
-  maxZ: number,
-  bucketSize: number = CRATER_INDEX_BUCKET_SIZE
-): CraterIndex {
-  let sorted = craters;
-  for (let i = 1; i < craters.length; i++) {
-    if (compareCraters(craters[i - 1], craters[i]) > 0) {
-      sorted = [...craters].sort(compareCraters);
-      break;
-    }
-  }
-
-  // A crater this large would be listed in 25+ buckets; test it directly
-  const largeRadius = bucketSize;
-  let largeCount = 0;
-  while (largeCount < sorted.length && sorted[largeCount].radius >= largeRadius) largeCount++;
-
-  const invBucketSize = 1 / bucketSize;
-  const bucketsX = Math.max(1, Math.ceil((maxX - minX) * invBucketSize));
-  const bucketsZ = Math.max(1, Math.ceil((maxZ - minZ) * invBucketSize));
-  const bucketStarts = new Uint32Array(bucketsX * bucketsZ + 1);
-
-  // Bucket range covered by a crater's influence square, clamped to the grid
-  // (returns false when it lies entirely outside)
-  const range = { x0: 0, x1: 0, z0: 0, z1: 0 };
-  const bucketRange = (crater: Crater): boolean => {
-    const reach = crater.influenceRadius;
-    const x0 = Math.floor((crater.centerX - reach - minX) * invBucketSize);
-    const x1 = Math.floor((crater.centerX + reach - minX) * invBucketSize);
-    const z0 = Math.floor((crater.centerZ - reach - minZ) * invBucketSize);
-    const z1 = Math.floor((crater.centerZ + reach - minZ) * invBucketSize);
-    if (x1 < 0 || z1 < 0 || x0 >= bucketsX || z0 >= bucketsZ) return false;
-    range.x0 = Math.max(0, x0);
-    range.x1 = Math.min(bucketsX - 1, x1);
-    range.z0 = Math.max(0, z0);
-    range.z1 = Math.min(bucketsZ - 1, z1);
-    return true;
-  };
-
-  // Pass 1: count entries per bucket (stored at bucket + 1 for the prefix sum)
-  for (let i = largeCount; i < sorted.length; i++) {
-    if (!bucketRange(sorted[i])) continue;
-    for (let bz = range.z0; bz <= range.z1; bz++) {
-      for (let bx = range.x0; bx <= range.x1; bx++) {
-        bucketStarts[bz * bucketsX + bx + 1]++;
-      }
-    }
-  }
-  for (let b = 0; b < bucketsX * bucketsZ; b++) {
-    bucketStarts[b + 1] += bucketStarts[b];
-  }
-
-  // Pass 2: fill, ascending crater index within each bucket
-  const bucketItems = new Uint32Array(bucketStarts[bucketsX * bucketsZ]);
-  const cursor = bucketStarts.slice(0, bucketsX * bucketsZ);
-  for (let i = largeCount; i < sorted.length; i++) {
-    if (!bucketRange(sorted[i])) continue;
-    for (let bz = range.z0; bz <= range.z1; bz++) {
-      for (let bx = range.x0; bx <= range.x1; bx++) {
-        bucketItems[cursor[bz * bucketsX + bx]++] = i;
-      }
-    }
-  }
-
-  return {
-    craters: sorted,
-    largeCount,
-    minX,
-    minZ,
-    maxX,
-    maxZ,
-    invBucketSize,
-    bucketsX,
-    bucketsZ,
-    bucketStarts,
-    bucketItems,
-  };
-}
-
-/**
- * Crater height modification at a world point via the index. Returns exactly
- * what getCraterHeightModAt returns for the indexed list (same contributions,
- * same order); points outside the indexed rectangle fall back to that brute
- * force scan.
- */
-export function sampleCraterIndex(index: CraterIndex, worldX: number, worldZ: number): number {
-  const craters = index.craters;
-  if (worldX < index.minX || worldX > index.maxX || worldZ < index.minZ || worldZ > index.maxZ) {
-    return getCraterHeightModAt(worldX, worldZ, craters);
-  }
-
-  let total = 0;
-  for (let i = 0; i < index.largeCount; i++) {
-    const crater = craters[i];
-    total += craterHeight(crater, worldX - crater.centerX, worldZ - crater.centerZ);
-  }
-
-  const bx = Math.min(index.bucketsX - 1, Math.floor((worldX - index.minX) * index.invBucketSize));
-  const bz = Math.min(index.bucketsZ - 1, Math.floor((worldZ - index.minZ) * index.invBucketSize));
-  const bucket = bz * index.bucketsX + bx;
-  const items = index.bucketItems;
-  const end = index.bucketStarts[bucket + 1];
-  for (let k = index.bucketStarts[bucket]; k < end; k++) {
-    const crater = craters[items[k]];
-    total += craterHeight(crater, worldX - crater.centerX, worldZ - crater.centerZ);
-  }
-  return total;
-}
-
-// ---------------------------------------------------------------------------
-// Mesh rasterization
-// ---------------------------------------------------------------------------
-
-/** Craters with a radius below this many vertex spacings are left out of a mesh. */
-export const LOD_FADE_START = 1.25;
-/** Craters with a radius above this many vertex spacings are drawn at full strength. */
-export const LOD_FADE_END = 2.5;
-
-/**
- * Mesh-only weight of a crater on a grid with the given vertex spacing.
- *
- * A crater spanning only a couple of vertices cannot be represented and just
- * adds aliasing noise on coarse LODs, so it is faded out smoothly (no pop at
- * LOD transitions) between LOD_FADE_END and LOD_FADE_START spacings. Point
- * sampling never applies this weight.
- */
-export function craterLodWeight(radius: number, vertexSpacing: number): number {
-  if (!(vertexSpacing > 0)) return 1;
-  return smoothstep01((radius / vertexSpacing - LOD_FADE_START) / (LOD_FADE_END - LOD_FADE_START));
-}
-
-/**
- * Add craters to a regular height grid.
- *
- * Each crater only touches the vertices inside its influence circle (index
- * ranges are computed per crater and per row), so the cost is proportional
- * to the cratered area instead of craters x vertices.
- *
- * @param heights - Row-major grid, heights[row * xs.length + column]
- * @param xs - World X of every column, ascending and evenly spaced
- * @param zs - World Z of every row, ascending and evenly spaced
- * @param craters - Craters in canonical order (world coordinates)
- * @param vertexSpacing - Grid spacing used for the LOD fade (see
- *   craterLodWeight); 0 applies every crater at full strength
- */
-export function rasterizeCraters(
-  heights: Float64Array,
-  xs: ArrayLike<number>,
-  zs: ArrayLike<number>,
-  craters: readonly Crater[],
-  vertexSpacing: number = 0
-): void {
-  const columns = xs.length;
-  const rows = zs.length;
-  if (columns < 2 || rows < 2) return;
-
-  const x0 = xs[0];
-  const z0 = zs[0];
-  const invStepX = (columns - 1) / (xs[columns - 1] - x0);
-  const invStepZ = (rows - 1) / (zs[rows - 1] - z0);
-
-  for (let c = 0; c < craters.length; c++) {
-    const crater = craters[c];
-    const weight = craterLodWeight(crater.radius, vertexSpacing);
-    if (weight === 0) continue;
-
-    const { centerX, centerZ, influenceRadius, influenceSq } = crater;
-    // Ranges are padded by one vertex so floating-point error in the index
-    // estimate can never exclude a vertex; craterHeight does the exact test.
-    const rowStart = Math.max(0, Math.floor((centerZ - influenceRadius - z0) * invStepZ) - 1);
-    const rowEnd = Math.min(rows - 1, Math.ceil((centerZ + influenceRadius - z0) * invStepZ) + 1);
-
-    for (let row = rowStart; row <= rowEnd; row++) {
-      const dz = zs[row] - centerZ;
-      const spanSq = influenceSq - dz * dz;
-      if (spanSq <= 0) continue;
-      const span = Math.sqrt(spanSq);
-      const colStart = Math.max(0, Math.floor((centerX - span - x0) * invStepX) - 1);
-      const colEnd = Math.min(columns - 1, Math.ceil((centerX + span - x0) * invStepX) + 1);
-      const rowOffset = row * columns;
-      for (let col = colStart; col <= colEnd; col++) {
-        heights[rowOffset + col] += weight * craterHeight(crater, xs[col] - centerX, dz);
-      }
-    }
-  }
 }

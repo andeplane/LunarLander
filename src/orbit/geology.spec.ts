@@ -8,6 +8,39 @@ import {
   terrainHeight,
 } from './geology';
 
+function measureTerrainChannels(texture: ReturnType<typeof createGeologyTexture>) {
+  const { data, width: n } = texture.image;
+  const words = data as Uint16Array;
+  const val = (x: number, y: number, channel = 0) =>
+    DataUtils.fromHalfFloat(words[4 * ((y % n) * n + (x % n)) + channel]);
+  let low = 1,
+    high = -1,
+    steepest = 0,
+    dark = 2,
+    bright = 0;
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const a = val(x, y),
+        b = val(x + 1, y),
+        c = val(x, y + 1),
+        d = val(x + 1, y + 1);
+      low = Math.min(low, a);
+      high = Math.max(high, a);
+      steepest = Math.max(
+        steepest,
+        n *
+          Math.hypot(
+            Math.max(Math.abs(b - a), Math.abs(d - c)),
+            Math.max(Math.abs(c - a), Math.abs(d - b))
+          )
+      );
+      dark = Math.min(dark, val(x, y, 3));
+      bright = Math.max(bright, val(x, y, 3));
+    }
+
+  return { steepest, low, high, dark, bright, val };
+}
+
 describe('the orbital lunar surface', () => {
   it('ships slope-limited, periodic half-float height, normal and reflectance channels', () => {
     const texture = createGeologyTexture();
@@ -15,34 +48,7 @@ describe('the orbital lunar surface', () => {
     expect(texture.wrapS).toBe(RepeatWrapping);
     expect(texture.wrapT).toBe(RepeatWrapping);
     expect(texture.magFilter).toBe(LinearFilter);
-    const { data, width: n } = texture.image;
-    const words = data as Uint16Array;
-    const val = (x: number, y: number, channel = 0) =>
-      DataUtils.fromHalfFloat(words[4 * ((y % n) * n + (x % n)) + channel]);
-    let low = 1,
-      high = -1,
-      steepest = 0,
-      dark = 2,
-      bright = 0;
-    for (let y = 0; y < n; y++)
-      for (let x = 0; x < n; x++) {
-        const a = val(x, y),
-          b = val(x + 1, y),
-          c = val(x, y + 1),
-          d = val(x + 1, y + 1);
-        low = Math.min(low, a);
-        high = Math.max(high, a);
-        steepest = Math.max(
-          steepest,
-          n *
-            Math.hypot(
-              Math.max(Math.abs(b - a), Math.abs(d - c)),
-              Math.max(Math.abs(c - a), Math.abs(d - b))
-            )
-        );
-        dark = Math.min(dark, val(x, y, 3));
-        bright = Math.max(bright, val(x, y, 3));
-      }
+    const { steepest, low, high, dark, bright, val } = measureTerrainChannels(texture);
     expect(steepest).toBeLessThan(0.97);
     expect(low).toBeGreaterThan(-0.018);
     expect(low).toBeLessThan(-0.015);

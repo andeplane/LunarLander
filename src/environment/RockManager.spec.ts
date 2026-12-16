@@ -621,45 +621,50 @@ function cameraAt(distance: number): Vector3 {
   return new Vector3(CHUNK_X + distance, 0, 0);
 }
 
+async function expectRefinementAfterPrototypeBuild() {
+  const { manager, async, meshes } = nearSetup([rocksAt(1, TWO_METER_TIER, [[0, 0, 2]])]);
+  try {
+    expect(manager.updateNearDetail(cameraAt(3), FOV, SCREEN)).toBe(true);
+    // Not built yet: requested off the main thread, the chunk mesh keeps it
+    expect(async.requests).toHaveLength(1);
+    const wanted = async.requests[0];
+    expect(wanted.shapeId).toBe(1);
+    expect(wanted.detail).toBeGreaterThanOrEqual(23);
+    expect(meshes[0].count).toBe(1);
+    expect(nearMeshes(manager)).toHaveLength(0);
+
+    await async.resolveAll();
+    expect(manager.isDetailReady(1, wanted.detail)).toBe(true);
+    expect(manager.updateNearDetail(cameraAt(3), FOV, SCREEN)).toBe(true);
+    expect(meshes[0].count).toBe(0);
+    const [near] = nearMeshes(manager);
+    expect(near.count).toBe(1);
+    expect(near.geometry).toBe(async.built[0]);
+    expect(near.layers.isEnabled(SHADOW_CASTER_LAYER)).toBe(true);
+    expect(near.material).toBe(manager.getMaterial());
+    // Same place, scale and tint as in the chunk mesh
+    expect(instanceWorld(near, 0).distanceTo(new Vector3(CHUNK_X, 0, 0))).toBeLessThan(1e-4);
+    expect(Array.from(near.instanceColor?.array.slice(0, 3) ?? [])).toEqual(
+      Array.from(new Float32Array([1, 0.9, 0.8]))
+    );
+    const stats = manager.getNearDetailStats();
+    expect(stats.refinedRocks).toBe(1);
+    expect(stats.meshes).toBe(1);
+    expect(stats.triangles).toBe(rockTriangleBudget(wanted.detail));
+    expect(stats.baseTriangles).toBe(rockTriangleBudget(ROCK_TIERS[TWO_METER_TIER].detail));
+
+    // Nothing to do while the camera stays put
+    expect(manager.updateNearDetail(cameraAt(3.2), FOV, SCREEN)).toBe(false);
+  } finally {
+    manager.dispose();
+  }
+}
+
 describe(`${RockManager.name} near-camera detail`, () => {
-  it('redraws a close rock from a finer mesh once that prototype is built', async () => {
-    const { manager, async, meshes } = nearSetup([rocksAt(1, TWO_METER_TIER, [[0, 0, 2]])]);
-    try {
-      expect(manager.updateNearDetail(cameraAt(3), FOV, SCREEN)).toBe(true);
-      // Not built yet: requested off the main thread, the chunk mesh keeps it
-      expect(async.requests).toHaveLength(1);
-      const wanted = async.requests[0];
-      expect(wanted.shapeId).toBe(1);
-      expect(wanted.detail).toBeGreaterThanOrEqual(23);
-      expect(meshes[0].count).toBe(1);
-      expect(nearMeshes(manager)).toHaveLength(0);
-
-      await async.resolveAll();
-      expect(manager.isDetailReady(1, wanted.detail)).toBe(true);
-      expect(manager.updateNearDetail(cameraAt(3), FOV, SCREEN)).toBe(true);
-      expect(meshes[0].count).toBe(0);
-      const [near] = nearMeshes(manager);
-      expect(near.count).toBe(1);
-      expect(near.geometry).toBe(async.built[0]);
-      expect(near.layers.isEnabled(SHADOW_CASTER_LAYER)).toBe(true);
-      expect(near.material).toBe(manager.getMaterial());
-      // Same place, scale and tint as in the chunk mesh
-      expect(instanceWorld(near, 0).distanceTo(new Vector3(CHUNK_X, 0, 0))).toBeLessThan(1e-4);
-      expect(Array.from(near.instanceColor?.array.slice(0, 3) ?? [])).toEqual(
-        Array.from(new Float32Array([1, 0.9, 0.8]))
-      );
-      const stats = manager.getNearDetailStats();
-      expect(stats.refinedRocks).toBe(1);
-      expect(stats.meshes).toBe(1);
-      expect(stats.triangles).toBe(rockTriangleBudget(wanted.detail));
-      expect(stats.baseTriangles).toBe(rockTriangleBudget(ROCK_TIERS[TWO_METER_TIER].detail));
-
-      // Nothing to do while the camera stays put
-      expect(manager.updateNearDetail(cameraAt(3.2), FOV, SCREEN)).toBe(false);
-    } finally {
-      manager.dispose();
-    }
-  });
+  it(
+    'redraws a close rock from a finer mesh once that prototype is built',
+    expectRefinementAfterPrototypeBuild
+  );
 
   it('re-buckets when the view changes even if the camera does not move', async () => {
     const { manager, async } = nearSetup([rocksAt(0, TWO_METER_TIER, [[0, 0, 2]])]);

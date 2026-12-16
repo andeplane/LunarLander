@@ -61,6 +61,30 @@ function renderedRocks(gridX: number, gridZ: number): { x: number; z: number; sc
   return rendered;
 }
 
+type RockCells = Map<string, { x: number; z: number; diameter: number }[]>;
+function expectMatchingRock(
+  cells: RockCells,
+  { x, z, scaleX }: ReturnType<typeof renderedRocks>[number]
+) {
+  let best = Infinity;
+  let bestDiameter = 0;
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      for (const rock of cells.get(`${Math.floor(x / 4) + dx},${Math.floor(z / 4) + dz}`) ?? []) {
+        const distance = Math.hypot(rock.x - x, rock.z - z);
+        if (distance < best) {
+          best = distance;
+          bestDiameter = rock.diameter;
+        }
+      }
+    }
+  }
+  // The rendered origin is offset only by the rock's burial along its tilted axis
+  expect(best).toBeLessThan(0.5 * bestDiameter);
+  // The rendered footprint is the diameter with ±12 % shape variation
+  expect(scaleX / bestDiameter).toBeGreaterThan(0.87);
+  expect(scaleX / bestDiameter).toBeLessThan(1.13);
+}
 describe(rocksInArea.name, () => {
   it('returns exactly the rocks the chunk worker renders, at the same places and sizes', () => {
     // Bounds inside chunk (2, -1): the query covers its 3x3 neighbourhood
@@ -82,25 +106,7 @@ describe(rocksInArea.name, () => {
       cells.set(key, cell);
     }
     for (const { x, z, scaleX } of rendered) {
-      let best = Infinity;
-      let bestDiameter = 0;
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          for (const rock of cells.get(`${Math.floor(x / 4) + dx},${Math.floor(z / 4) + dz}`) ??
-            []) {
-            const distance = Math.hypot(rock.x - x, rock.z - z);
-            if (distance < best) {
-              best = distance;
-              bestDiameter = rock.diameter;
-            }
-          }
-        }
-      }
-      // The rendered origin is offset only by the rock's burial along its tilted axis
-      expect(best).toBeLessThan(0.5 * bestDiameter);
-      // The rendered footprint is the diameter with ±12 % shape variation
-      expect(scaleX / bestDiameter).toBeGreaterThan(0.87);
-      expect(scaleX / bestDiameter).toBeLessThan(1.13);
+      expectMatchingRock(cells, { x, z, scaleX });
     }
   });
 
