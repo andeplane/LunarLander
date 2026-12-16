@@ -1,27 +1,26 @@
-import type { FlightController } from './camera/FlightController';
 import type { Engine } from './core/Engine';
-import type { InputManager } from './core/InputManager';
 import { PlayerSettings } from './core/PlayerSettings';
 import { LanderAudio } from './lander/LanderAudio';
 import { ModeManager } from './modes/ModeManager';
 import type { TerrainColliderManager } from './physics/TerrainColliderManager';
 import { ROCK_LIBRARY_SIZE, type World } from './setupWorld';
-import type { TouchControls } from './ui/TouchControls';
-
-// Keep the global stylesheet between the menu and mode styles in the cascade.
 import { GameMenu } from './ui/GameMenu';
+
+// Pin stylesheet order across modes even when imports are sorted.
 import './style.css';
-import { MenuMode } from './modes/MenuMode';
+import './modes/MenuMode.css';
 import { ExploreMode } from './modes/ExploreMode';
+import { MenuMode } from './modes/MenuMode';
 import { RoverMode } from './modes/RoverMode';
+import './lander/LanderHUD.css';
 import { LanderMode } from './modes/LanderMode';
 
-interface ModeSetup {
+type ExploreInputs = Pick<
+  ConstructorParameters<typeof ExploreMode>[0],
+  'inputManager' | 'flightController' | 'canvas' | 'touchControls'
+>;
+interface ModeSetup extends ExploreInputs {
   engine: Engine;
-  inputManager: InputManager;
-  flightController: FlightController;
-  canvas: HTMLCanvasElement;
-  touchControls: TouchControls | null;
   world: World;
   setShaderPanelVisible: (visible: boolean) => void;
 }
