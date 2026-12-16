@@ -1,38 +1,63 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { MathUtils, type PerspectiveCamera, Quaternion, type Scene, Vector2, Vector3 } from 'three';
-import type { PlayerSettings } from '../core/PlayerSettings';
-import type { InputManager } from '../core/InputManager';
-import type { RockManager } from '../environment/RockManager';
+import { MathUtils, Quaternion, Vector2, Vector3 } from 'three';
+import { TreasureHunt } from '../hunt/TreasureHunt';
+import { valleyBase } from '../hunt/valleyLayout';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
-import type { SunShadows } from '../rendering/SunShadows';
 import { castEnvironmentRay, RoverBody, WHEELS } from '../rover/RoverBody';
 import { RoverHUD } from '../rover/RoverHUD';
 import { RoverModel } from '../rover/RoverModel';
+import type { RoverOptions } from '../rover/RoverOptions';
 import { RoverRocks } from '../rover/RoverRocks';
 import { RoverTrail } from '../rover/RoverTrail';
-import type { ChunkManager } from '../terrain/ChunkManager';
-import type { LanderAudio } from '../lander/LanderAudio';
-import { valleyBase } from '../hunt/valleyLayout';
-import { TreasureHunt } from '../hunt/TreasureHunt';
 import type { RockGenerationConfig } from '../types';
 import type { GameMode } from './ModeManager';
 
+type GroundPoint = Pick<Vector3, 'x' | 'z'>;
+const PARKING_OFFSETS = [
+  [0, 0],
+  [3, 0],
+  [-3, 0],
+  [0, 3],
+  [0, -3],
+  [4, 4],
+  [-4, -4],
+  [-4, 4],
+  [4, -4],
+  [12, 0],
+  [-12, 0],
+  [0, 12],
+  [0, -12],
+] as const;
+const SUPPORT_POINTS = [{ x: 0, z: 0 }, ...WHEELS];
+const PARKING = { probeHeight: 15, tolerance: 0.5, distancePenalty: 0.025, height: 0.67 };
+const DEFAULT_AZIMUTH = 2.2;
+const DEFAULT_ELEVATION = 0.22;
+const VALLEY_START_HEIGHT = 5;
+const CAMERA = {
+  lookResponse: 10,
+  positionResponse: 7,
+  headX: -0.33,
+  headY: 1.12,
+  headZ: 0.08,
+  azimuth: 0.38,
+  azimuthDrag: 0.008,
+  elevationDrag: 0.005,
+  minElevation: 0.03,
+  maxElevation: 0.98,
+  minFollowSpeed: 0.35,
+  followAzimuth: 0.21,
+  followDamping: 1.25,
+  distance: 4.15,
+  minAspect: 0.95,
+  targetHeight: 0.46,
+  minDistance: 0.35,
+  hitMargin: 0.22,
+  clearance: 0.2,
+};
+const HUD_INTERVAL = 0.1;
+const TERRAIN_HEIGHT_INDEX = 3;
 const CAB_LOOK_LIMIT = MathUtils.degToRad(15);
 const CAB_REST_PITCH = Math.atan2(-1.38, 8.08);
-
-interface RoverOptions {
-  camera: PerspectiveCamera;
-  canvas: HTMLCanvasElement;
-  shadows: SunShadows;
-  scene: Scene;
-  input: InputManager;
-  chunks: ChunkManager;
-  rocks: RockManager;
-  onPause: () => void;
-  settings: PlayerSettings;
-  requestRender: () => void;
-  audio: LanderAudio;
-}
 
 export class RoverMode implements GameMode {
   private physics?: PhysicsWorld;
@@ -48,14 +73,14 @@ export class RoverMode implements GameMode {
   private readonly cameraGoal = new Vector3();
   private readonly cameraTarget = new Vector3();
   private readonly forward = new Vector3();
-  private readonly sample = new Float32Array(4);
+  private readonly sample = new Float32Array(TERRAIN_HEIGHT_INDEX + 1);
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
   private cab = false;
   private readonly lookAngles = new Vector2();
   private readonly lookTarget = new Vector2();
   private cameraSnap = true;
-  private azimuth = 2.2;
-  private elevation = 0.22;
+  private azimuth = DEFAULT_AZIMUTH;
+  private elevation = DEFAULT_ELEVATION;
   private drag?: { id: number; x: number; y: number };
   private touchedOrbit = false;
   private hudTime = 0;
@@ -77,7 +102,7 @@ export class RoverMode implements GameMode {
     const { camera, canvas, input } = this.o;
     this.savedPosition.copy(camera.position);
     this.savedRotation.copy(camera.quaternion);
-    if (this.surveyRocks) camera.position.set(valleyBase.x, 5, valleyBase.z);
+    if (this.surveyRocks) camera.position.set(valleyBase.x, VALLEY_START_HEIGHT, valleyBase.z);
     this.spawn.copy(camera.position);
     this.hud = new RoverHUD(
       this.toggleCamera,
@@ -91,8 +116,8 @@ export class RoverMode implements GameMode {
     this.cab = false;
     this.cameraSnap = true;
     this.touchedOrbit = false;
-    this.azimuth = 2.2;
-    this.elevation = 0.22;
+    this.azimuth = DEFAULT_AZIMUTH;
+    this.elevation = DEFAULT_ELEVATION;
     this.hudTime = 0;
     canvas.style.touchAction = 'none';
     canvas.addEventListener('pointerdown', this.onDown);
@@ -120,11 +145,11 @@ export class RoverMode implements GameMode {
       return;
     }
     if (this.drag?.id !== e.pointerId || !this.drag) return;
-    this.azimuth -= (e.clientX - this.drag.x) * 0.008;
+    this.azimuth -= (e.clientX - this.drag.x) * CAMERA.azimuthDrag;
     this.elevation = MathUtils.clamp(
-      this.elevation + (e.clientY - this.drag.y) * 0.005,
-      0.03,
-      0.98
+      this.elevation + (e.clientY - this.drag.y) * CAMERA.elevationDrag,
+      CAMERA.minElevation,
+      CAMERA.maxElevation
     );
     this.drag.x = e.clientX;
     this.drag.y = e.clientY;
@@ -142,8 +167,8 @@ export class RoverMode implements GameMode {
     this.centerLook();
     this.lookAngles.set(0, 0);
     this.cameraSnap = true;
-    this.azimuth = 0.38;
-    this.elevation = 0.22;
+    this.azimuth = CAMERA.azimuth;
+    this.elevation = DEFAULT_ELEVATION;
     this.touchedOrbit = false;
     this.refreshCameraHint();
     this.model?.setDriverView(this.cab);
@@ -153,64 +178,55 @@ export class RoverMode implements GameMode {
     this.hud?.setCamera(this.cab, this.o.settings.cockpitLook);
   }
 
-  private ground(x: number, z: number) {
-    return this.o.chunks.sampleVisibleGround(x, z, this.sample, 0) ? this.sample[3] : null;
+  private ground({ x, z }: GroundPoint) {
+    return this.o.chunks.sampleVisibleGround(x, z, this.sample, 0)
+      ? this.sample[TERRAIN_HEIGHT_INDEX]
+      : null;
   }
 
   // Check the streamed collision surface before creating or recovering a body.
   // Also reject boulders and prefer a gentle patch directly around the driver.
-  private findParking(x: number, z: number) {
+  private findParking({ x, z }: GroundPoint) {
     if (!this.physics) return null;
     const world = this.physics.getWorld();
     world.updateSceneQueries();
     this.ray.dir = { x: 0, y: -1, z: 0 };
     let best: Vector3 | null = null,
       bestScore = Infinity;
-    for (const [ox, oz] of [
-      [0, 0],
-      [3, 0],
-      [-3, 0],
-      [0, 3],
-      [0, -3],
-      [4, 4],
-      [-4, -4],
-      [-4, 4],
-      [4, -4],
-      [12, 0],
-      [-12, 0],
-      [0, 12],
-      [0, -12],
-    ]) {
-      const px = x + ox,
-        pz = z + oz;
-      let low = Infinity,
-        high = -Infinity,
-        supports = 0;
-      for (const [dx, dz] of [[0, 0], ...WHEELS.map(({ x, z }) => [x, z])]) {
-        const h = this.ground(px + dx, pz + dz);
-        if (h === null) break;
-        this.ray.origin = { x: px + dx, y: h + 15, z: pz + dz };
-        const hit = castEnvironmentRay(world, this.ray, 30, this.body);
-        if (!hit || Math.abs(15 - hit.toi) > 0.5) break;
-        const y = h + 15 - hit.toi;
-        low = Math.min(low, y);
-        high = Math.max(high, y);
-        supports++;
-      }
-      const score = high - low + 0.025 * Math.hypot(ox, oz);
-      if (supports === 5 && score < bestScore) {
-        best = new Vector3(px, high + 0.67, pz);
+    for (const [ox, oz] of PARKING_OFFSETS) {
+      const point = { x: x + ox, z: z + oz };
+      const support = this.parkingSupport(world, point);
+      if (!support) continue;
+      const score = support.high - support.low + PARKING.distancePenalty * Math.hypot(ox, oz);
+      if (score < bestScore) {
+        best = new Vector3(point.x, support.high + PARKING.height, point.z);
         bestScore = score;
       }
     }
     return best;
   }
+  private parkingSupport(world: RAPIER.World, point: GroundPoint) {
+    let low = Infinity;
+    let high = -Infinity;
+    for (const offset of SUPPORT_POINTS) {
+      const x = point.x + offset.x;
+      const z = point.z + offset.z;
+      const h = this.ground({ x, z });
+      if (h === null) return null;
+      this.ray.origin = { x, y: h + PARKING.probeHeight, z };
+      const hit = castEnvironmentRay(world, this.ray, 2 * PARKING.probeHeight, this.body);
+      if (!hit || Math.abs(PARKING.probeHeight - hit.toi) > PARKING.tolerance) return null;
+      const y = h + PARKING.probeHeight - hit.toi;
+      low = Math.min(low, y);
+      high = Math.max(high, y);
+    }
+    return { low, high };
+  }
+
   private recover = () => {
     if (!this.body || (this.hunt && !this.hunt.driving)) return;
     const p = this.body.position;
-    const parking =
-      this.findParking(p.x, p.z) ??
-      (this.hunt ? null : this.findParking(this.spawn.x, this.spawn.z));
+    const parking = this.findParking(p) ?? (this.hunt ? null : this.findParking(this.spawn));
     if (!parking) return;
     this.forward.set(0, 0, -1).applyQuaternion(this.body.rotation);
     this.body.reset(parking, Math.atan2(-this.forward.x, -this.forward.z));
@@ -218,34 +234,33 @@ export class RoverMode implements GameMode {
     this.cameraSnap = true;
   };
 
-  update(dt: number) {
-    const { input, scene, chunks } = this.o;
-    const hud = this.hud;
-    if (!hud || !this.physics) return;
-    if (!this.body) {
-      this.obstacles ??= new RoverRocks(this.physics.getWorld(), chunks, this.o.rocks);
-      this.obstacles.update(this.spawn.x, this.spawn.z, dt);
-      const park = this.findParking(this.spawn.x, this.spawn.z);
-      if (!park) return;
-      this.spawn.copy(park);
-      this.body = new RoverBody(this.physics.getWorld(), park);
-      this.physics.addPhysicsStepListener(this.body);
-      this.model = new RoverModel(this.o.shadows);
-      this.trail = new RoverTrail(chunks.sampleVisibleGround);
-      scene.add(this.model.root, this.trail.root);
-      if (this.surveyRocks) {
-        this.hunt = new TreasureHunt(
-          this.o,
-          this.body,
-          this.model,
-          hud,
-          this.physics.getWorld(),
-          this.surveyRocks
-        );
-      } else this.o.shadows.setMovingCaster(this.model.root);
-      hud.status.textContent = '';
-    }
-    const b = this.body;
+  private spawnRover(physics: PhysicsWorld, hud: RoverHUD, dt: number) {
+    const { scene, chunks } = this.o;
+    this.obstacles ??= new RoverRocks(physics.getWorld(), chunks, this.o.rocks);
+    this.obstacles.update(this.spawn.x, this.spawn.z, dt);
+    const park = this.findParking(this.spawn);
+    if (!park) return;
+    this.spawn.copy(park);
+    this.body = new RoverBody(physics.getWorld(), park);
+    physics.addPhysicsStepListener(this.body);
+    this.model = new RoverModel(this.o.shadows);
+    this.trail = new RoverTrail(chunks.sampleVisibleGround);
+    scene.add(this.model.root, this.trail.root);
+    if (this.surveyRocks) {
+      this.hunt = new TreasureHunt(this.o, {
+        rover: this.body,
+        model: this.model,
+        dashboard: hud,
+        world: physics.getWorld(),
+        config: this.surveyRocks,
+      });
+    } else this.o.shadows.setMovingCaster(this.model.root);
+    hud.status.textContent = '';
+    return this.body;
+  }
+
+  private applyControls(b: RoverBody, hud: RoverHUD, dt: number) {
+    const { input } = this.o;
     const surfacePosition = this.hunt?.surfacePosition ?? b.position;
     this.obstacles?.update(surfacePosition.x, surfacePosition.z, dt);
     if (input.isKeyJustPressed('c')) this.toggleCamera();
@@ -257,34 +272,50 @@ export class RoverMode implements GameMode {
     const steer = Number(held('left', 'a', 'arrowleft')) - Number(held('right', 'd', 'arrowright'));
     this.forward.set(0, 0, -1).applyQuaternion(b.rotation);
     const bearing = Math.atan2(this.forward.x, -this.forward.z);
-    this.hunt?.update(dt, bearing, throttle, steer);
+    this.hunt?.update({ dt, bearing, forward: throttle, turn: steer });
     const driving = !this.hunt || this.hunt.driving;
     b.throttle = driving ? throttle : 0;
     b.steer = driving ? steer : 0;
     b.brake = !driving || held('brake', ' ');
-    const ground = this.ground(b.position.x, b.position.z);
+    return { bearing, driving };
+  }
+
+  update(dt: number) {
+    const { hud, physics } = this;
+    if (!hud || !physics) return;
+    const b = this.body ?? this.spawnRover(physics, hud, dt);
+    if (!b) return;
+    const { bearing, driving } = this.applyControls(b, hud, dt);
+    const ground = this.ground(b.position);
     if (ground !== null && b.position.y < ground - 2) this.recover();
     this.model?.sync(b);
     this.trail?.update(b);
     if (this.hunt && !driving) {
       this.hunt.updateCamera(dt);
       this.cameraSnap = true;
-    } else this.updateCamera(b, bearing, dt, this.physics.getWorld());
+    } else this.updateCamera(b, { bearing, dt }, physics.getWorld());
     this.hudTime -= dt;
     if (this.hudTime <= 0) {
       hud.update(b.speed, b.distance, MathUtils.radToDeg(bearing));
       this.model?.panel.update(b.speed, MathUtils.radToDeg(bearing), b.distance);
-      this.hudTime = 0.1;
+      this.hudTime = HUD_INTERVAL;
     }
     this.o.requestRender();
   }
 
-  private updateCamera(b: RoverBody, bearing: number, dt: number, world: RAPIER.World) {
+  private updateCamera(
+    b: RoverBody,
+    { bearing, dt }: { bearing: number; dt: number },
+    world: RAPIER.World
+  ) {
     const cam = this.o.camera;
     if (this.cab) {
-      this.cameraGoal.set(-0.33, 1.12, 0.08).applyQuaternion(b.rotation).add(b.position);
+      this.cameraGoal
+        .set(CAMERA.headX, CAMERA.headY, CAMERA.headZ)
+        .applyQuaternion(b.rotation)
+        .add(b.position);
       if (!this.o.settings.cockpitLook) this.centerLook();
-      this.lookAngles.lerp(this.lookTarget, 1 - Math.exp(-10 * dt));
+      this.lookAngles.lerp(this.lookTarget, 1 - Math.exp(-CAMERA.lookResponse * dt));
       const yaw = this.lookAngles.x;
       const pitch = CAB_REST_PITCH + this.lookAngles.y;
       this.cameraTarget
@@ -292,12 +323,12 @@ export class RoverMode implements GameMode {
         .applyQuaternion(b.rotation)
         .add(this.cameraGoal);
     } else {
-      if (!this.drag && !this.touchedOrbit && Math.abs(b.speed) > 0.35)
-        this.azimuth = MathUtils.damp(this.azimuth, 0.21, 1.25, dt);
-      const distance = 4.15 * Math.max(1, 0.95 / cam.aspect);
+      if (!this.drag && !this.touchedOrbit && Math.abs(b.speed) > CAMERA.minFollowSpeed)
+        this.azimuth = MathUtils.damp(this.azimuth, CAMERA.followAzimuth, CAMERA.followDamping, dt);
+      const distance = CAMERA.distance * Math.max(1, CAMERA.minAspect / cam.aspect);
       const az = this.azimuth - bearing;
       this.cameraTarget.copy(b.position);
-      this.cameraTarget.y += 0.46;
+      this.cameraTarget.y += CAMERA.targetHeight;
       this.cameraGoal
         .set(
           Math.sin(az) * Math.cos(this.elevation),
@@ -314,11 +345,14 @@ export class RoverMode implements GameMode {
       if (hit)
         this.cameraGoal
           .copy(this.cameraTarget)
-          .addScaledVector(dir, Math.max(0.35, hit.toi - 0.22));
+          .addScaledVector(dir, Math.max(CAMERA.minDistance, hit.toi - CAMERA.hitMargin));
     }
-    cam.position.lerp(this.cameraGoal, this.cab || this.cameraSnap ? 1 : 1 - Math.exp(-7 * dt));
-    const floor = this.ground(cam.position.x, cam.position.z);
-    if (floor !== null) cam.position.y = Math.max(cam.position.y, floor + 0.2);
+    cam.position.lerp(
+      this.cameraGoal,
+      this.cab || this.cameraSnap ? 1 : 1 - Math.exp(-CAMERA.positionResponse * dt)
+    );
+    const floor = this.ground(cam.position);
+    if (floor !== null) cam.position.y = Math.max(cam.position.y, floor + CAMERA.clearance);
     cam.lookAt(this.cameraTarget);
     this.cameraSnap = false;
   }
