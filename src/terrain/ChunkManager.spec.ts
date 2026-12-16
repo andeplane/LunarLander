@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RockManager } from '../environment/RockManager';
 import type { CraterGenerationConfig, RockGenerationConfig } from '../types';
+import type { ChunkLod } from './ChunkLod';
 import { type ChunkConfig, ChunkManager } from './ChunkManager';
 import type { ChunkWorkerResult, RockBandResult, RockPlacement } from './ChunkWorker';
 import { LodDetailLevel } from './LodUtils';
@@ -131,11 +132,7 @@ function rankLoadedChunks(manager: ChunkManager) {
 
 function prefetchStats(manager: ChunkManager, origin: Vector3) {
   const posted = new Set(allPostedKeys());
-  const desiredFor = (
-    manager as unknown as {
-      getLodLevelForChunkOptimized(key: string, cam: Vector3, fov: number, h: number): number;
-    }
-  ).getLodLevelForChunkOptimized.bind(manager);
+  const { lod } = manager as unknown as { lod: Pick<ChunkLod, 'desiredLevel'> };
   const fovRadians = (70 * Math.PI) / 180;
 
   const ranked = rankLoadedChunks(manager);
@@ -145,7 +142,7 @@ function prefetchStats(manager: ChunkManager, origin: Vector3) {
   let nearPrefetched = 0;
   let farPrefetched = 0;
   for (const { key } of ranked) {
-    const desired = desiredFor(key, origin, fovRadians, window.innerHeight);
+    const desired = lod.desiredLevel(key, origin, fovRadians, window.innerHeight);
     if (desired === 0) continue;
     const finer = `${key}:${desired - 1}`;
     if (nearest.has(key)) {
