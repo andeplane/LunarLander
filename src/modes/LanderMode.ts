@@ -5,33 +5,21 @@
  * terrain), the physics lander (angle-mode assisted control), cockpit/belly
  * cameras, in-world markers, HUD + screens, touchdown grading and scoring.
  */
-import { DEFAULT_PLANET_RADIUS } from '../core/EngineSettings';
 import * as THREE from 'three';
-import type { GameMode } from './ModeManager';
-import type { InputManager } from '../core/InputManager';
-import type { ChunkManager } from '../terrain/ChunkManager';
-import type { PhysicsWorld } from '../physics/PhysicsWorld';
-import type { BallManager } from '../physics/BallManager';
-import type { RockGenerationConfig } from '../types';
-import { createHeightSampler, type TerrainHeightSampler } from '../terrain/heightSampler';
-import { LanderBody, type LanderStepSample } from '../lander/LanderBody';
-import { LanderControls } from '../lander/LanderControls';
-import { LanderVisuals } from '../lander/LanderVisuals';
-import type { LanderAudio } from '../lander/LanderAudio';
-import { MissionMarkers } from '../lander/MissionMarkers';
-import { LanderHUD } from '../lander/LanderHUD';
-import { LanderScreens } from '../lander/LanderScreens';
-import { LanderTouchControls } from '../lander/LanderTouchControls';
-import { findLandingPad, siteQualityAt, type PadSearchResult } from '../lander/padSearch';
-import { rocksInArea } from '../lander/rockQuery';
-import { missionParamsForIndex, fuelCapacityForMission } from '../lander/mission';
-import { gradeLanding, scoreLanding } from '../lander/scoring';
-import { getMissionBest, recordMissionResult } from '../lander/highscores';
 import { LANDER_CONFIG } from '../lander/config';
-import { bearingRelativeToHeading } from '../lander/bearing';
-import type { LanderHudData, LanderPhase, MissionParams, TouchdownStats } from '../lander/types';
-import { isTouchDevice } from '../utils/mobile';
-import alea from 'alea';
+import { getMissionBest, recordMissionResult } from '../lander/highscores';
+import type { LanderStepSample } from '../lander/LanderBody';
+import { missionParamsForIndex } from '../lander/mission';
+import { type PadSearchResult, siteQualityAt } from '../lander/padSearch';
+import { gradeLanding, scoreLanding } from '../lander/scoring';
+import type { LanderPhase, MissionParams, TouchdownStats } from '../lander/types';
+import type { BallManager } from '../physics/BallManager';
+import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import { LanderComponents } from './LanderComponents';
+import { LanderInstruments } from './LanderInstruments';
+import type { LanderOptions } from './LanderOptions';
+import type { GameMode } from './ModeManager';
+import { planApproach } from './planApproach';
 
 const TIP_OVER_DEG = 60;
 const AFTERMATH_SECONDS = 3.5;
@@ -52,31 +40,15 @@ const ORBIT_DRAG_SENS = 0.005; // rad per pixel
 const ORBIT_TERRAIN_CLEARANCE = 2.5;
 
 export class LanderMode implements GameMode {
-  private camera: THREE.PerspectiveCamera;
-  private scene: THREE.Scene;
-  private inputManager: InputManager;
-  private chunkManager: ChunkManager;
-  private requestRender: () => void;
-  private onExitToMenu: () => void;
-  private onPause: () => void;
-  private rockConfig: RockGenerationConfig;
-  private rockLibrarySize: number;
-
+  private readonly camera;
+  private readonly audio;
+  private readonly parts: LanderComponents;
+  private readonly instruments = new LanderInstruments();
   private physicsWorld: PhysicsWorld | null = null;
   private ballManager: BallManager | null = null;
 
-  // Lazily created on first enter (physics/terrain config must exist)
-  private controls: LanderControls;
-  private body: LanderBody | null = null;
-  private visuals: LanderVisuals | null = null;
-  private readonly audio: LanderAudio;
   /** Leg contact seen on the previous physics step (touchdown thud edge). */
   private legsWereDown = false;
-  private markers: MissionMarkers | null = null;
-  private hud: LanderHUD | null = null;
-  private screens: LanderScreens | null = null;
-  private touchControls: LanderTouchControls | null = null;
-  private sampler: TerrainHeightSampler | null = null;
 
   private active = false;
   private phase: LanderPhase = 'briefing';
@@ -113,31 +85,9 @@ export class LanderMode implements GameMode {
 
   // Scratch
   private readonly vec = new THREE.Vector3();
-  private readonly vec2 = new THREE.Vector3();
   private readonly quat = new THREE.Quaternion();
   private readonly eyeQuatOffset = new THREE.Quaternion();
   private readonly shakeEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-  private readonly hudData: LanderHudData = {
-    phase: 'briefing',
-    altitudeAGL: null,
-    verticalSpeed: 0,
-    driftSpeed: 0,
-    driftDirection: 0,
-    throttle: 0,
-    hoverThrottle: 0.45,
-    hoverHold: false,
-    hoverHoldUsed: false,
-    fuelFraction: 1,
-    fuelBurnTimeS: null,
-    pitchDeg: 0,
-    rollDeg: 0,
-    padDistance: 0,
-    padScreen: null,
-    padBearing: 0,
-    readiness: null,
-    slopeWarning: false,
-  };
-  private readonly pitchRoll = { pitch: 0, roll: 0 };
 
   /** Space is full thrust while flying — never page scroll / button click. */
   private readonly onFlightKeydown = (e: KeyboardEvent): void => {
@@ -163,9 +113,7 @@ export class LanderMode implements GameMode {
     if (e.button !== 0 || !this.orbitCameraActive()) return;
     // Buttons, overlays and the touch flight controls own their pointers
     if (
-      (e.target as HTMLElement | null)?.closest(
-        'button, .lander-screen, .lander-touch-controls'
-      )
+      (e.target as HTMLElement | null)?.closest('button, .lander-screen, .lander-touch-controls')
     ) {
       return;
     }
@@ -190,7 +138,7 @@ export class LanderMode implements GameMode {
       Math.max(this.orbitPitch + dy * ORBIT_DRAG_SENS, ORBIT_MIN_PITCH),
       ORBIT_MAX_PITCH
     );
-    this.requestRender();
+    this.options.requestRender();
   };
 
   private readonly onPointerUp = (): void => {
@@ -203,34 +151,25 @@ export class LanderMode implements GameMode {
       Math.max(this.orbitDist * Math.exp(e.deltaY * 0.0015), ORBIT_MIN_DIST),
       ORBIT_MAX_DIST
     );
-    this.requestRender();
+    this.options.requestRender();
   };
 
-  constructor(args: {
-    camera: THREE.PerspectiveCamera;
-    scene: THREE.Scene;
-    inputManager: InputManager;
-    chunkManager: ChunkManager;
-    rockConfig: RockGenerationConfig;
-    rockLibrarySize: number;
-    requestRender: () => void;
-    onExitToMenu: () => void;
-    onPause: () => void;
-    audio: LanderAudio;
-  }) {
-    this.camera = args.camera;
-    this.scene = args.scene;
-    this.inputManager = args.inputManager;
-    this.chunkManager = args.chunkManager;
-    this.rockConfig = args.rockConfig;
-    this.rockLibrarySize = args.rockLibrarySize;
-    this.requestRender = args.requestRender;
-    this.onExitToMenu = args.onExitToMenu;
-    this.onPause = args.onPause;
-    this.audio = args.audio;
-    this.controls = new LanderControls(args.inputManager);
+  constructor(private readonly options: LanderOptions) {
+    this.camera = options.camera;
+    this.audio = options.audio;
+    this.parts = new LanderComponents(options, {
+      screens: {
+        onSelectMission: (index) => this.startMission(index),
+        onSelectMenu: () => this.options.onExitToMenu(),
+        onLaunch: () => this.launch(),
+        onRetry: () => this.startMission(this.missionIndex),
+        onNextMission: () => this.startMission(this.missionIndex + 1),
+        onDebriefMenu: () => this.showMissionSelect(),
+      },
+      onStep: (sample) => this.onPhysicsStepSample(sample),
+      onSync: () => this.syncCamera(),
+    });
   }
-
   /** Late injection: physics arrives after async Rapier init. */
   setPhysics(physicsWorld: PhysicsWorld, ballManager: BallManager): void {
     this.physicsWorld = physicsWorld;
@@ -239,9 +178,18 @@ export class LanderMode implements GameMode {
 
   // ---- GameMode ----
 
+  private listenForFlightInput(): void {
+    window.addEventListener('keydown', this.onFlightKeydown);
+    window.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
+    window.addEventListener('wheel', this.onWheel, { passive: true });
+  }
+
   enter(): void {
     this.active = true;
-    this.ensureComponents();
+    this.parts.ensure(this.physicsWorld);
 
     // Stray Explore balls must not collide with the lander
     this.ballManager?.removeAllBalls();
@@ -249,22 +197,15 @@ export class LanderMode implements GameMode {
     this.camera.fov = LANDER_CONFIG.cockpitFov;
     this.camera.updateProjectionMatrix();
 
-    if (this.body && this.physicsWorld) {
-      this.physicsWorld.addPhysicsStepListener(this.body);
+    if (this.parts.body && this.physicsWorld) {
+      this.physicsWorld.addPhysicsStepListener(this.parts.body);
     }
 
-    window.addEventListener('keydown', this.onFlightKeydown);
-    window.addEventListener('pointerdown', this.onPointerDown);
-    window.addEventListener('pointermove', this.onPointerMove);
-    window.addEventListener('pointerup', this.onPointerUp);
-    window.addEventListener('pointercancel', this.onPointerUp);
-    window.addEventListener('wheel', this.onWheel, { passive: true });
-
+    this.listenForFlightInput();
     this.showMissionSelect();
   }
 
-  exit(): void {
-    this.active = false;
+  private stopFlightInput(): void {
     window.removeEventListener('keydown', this.onFlightKeydown);
     window.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
@@ -272,21 +213,25 @@ export class LanderMode implements GameMode {
     window.removeEventListener('pointercancel', this.onPointerUp);
     window.removeEventListener('wheel', this.onWheel);
     this.orbitDragging = false;
+  }
 
-    if (this.body && this.physicsWorld) {
-      this.physicsWorld.removePhysicsStepListener(this.body);
+  exit(): void {
+    this.active = false;
+    this.stopFlightInput();
+    if (this.parts.body && this.physicsWorld) {
+      this.physicsWorld.removePhysicsStepListener(this.parts.body);
     }
-    this.body?.despawn();
-    if (this.body) {
-      this.scene.remove(this.body.rig);
+    this.parts.body?.despawn();
+    if (this.parts.body) {
+      this.options.scene.remove(this.parts.body.rig);
     }
     this.audio.silence();
-    this.markers?.hidePad();
-    this.markers?.hideImpactReticle();
-    this.hud?.hide();
-    this.screens?.hideAll();
-    this.touchControls?.setVisible(false);
-    this.controls.reset();
+    this.parts.markers?.hidePad();
+    this.parts.markers?.hideImpactReticle();
+    this.parts.hud?.hide();
+    this.parts.screens?.hideAll();
+    this.parts.touchControls?.setVisible(false);
+    this.parts.controls.reset();
 
     this.camera.fov = EXPLORE_FOV;
     this.camera.updateProjectionMatrix();
@@ -296,45 +241,34 @@ export class LanderMode implements GameMode {
     if (!this.active) return;
 
     // Render-on-demand: markers pulse and physics interpolates every frame
-    this.requestRender();
+    this.options.requestRender();
     this.elapsed += deltaTime;
 
-    this.controls.captureFrameInput();
+    this.parts.controls.captureFrameInput();
 
     // Touch pause button (no Esc on phones): only meaningful while flying
-    if (this.controls.consumePause() && this.phase === 'flying') {
-      this.onPause();
+    if (this.parts.controls.consumePause() && this.phase === 'flying') {
+      this.options.onPause();
       return;
     }
 
     if (this.phase === 'select') {
       // Nothing to fly yet; the selector owns the screen
-      this.controls.consumeRestart();
-      this.controls.consumeCameraCycle();
+      this.parts.controls.consumeRestart();
+      this.parts.controls.consumeCameraCycle();
       return;
     }
 
-    if (this.controls.consumeRestart()) {
+    if (this.parts.controls.consumeRestart()) {
       this.startMission(this.missionIndex);
       return;
     }
-    if (this.controls.consumeCameraCycle() && this.phase === 'flying') {
+    if (this.parts.controls.consumeCameraCycle() && this.phase === 'flying') {
       const next = CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(this.cameraMode) + 1) % CAMERA_CYCLE.length];
       this.setCameraMode(next);
     }
 
-    // Camera feel clocks: vibration phase advances only while flying; the
-    // touchdown jolt decays over ~0.4 s
-    if (this.phase === 'flying') this.shakeTime += deltaTime;
-    this.jolt = Math.max(0, this.jolt - deltaTime * 2.5);
-
-    // Glance (V): ease extra down-pitch in and out
-    const glanceTarget =
-      this.inputManager.isKeyPressed('v') || this.controls.isGlanceHeld() ? 1 : 0;
-    const glanceRate = 4 * deltaTime;
-    this.glanceBlend += Math.sign(glanceTarget - this.glanceBlend) *
-      Math.min(Math.abs(glanceTarget - this.glanceBlend), glanceRate);
-
+    this.updateCameraFeel(deltaTime);
     if (this.phase === 'briefing') {
       this.updateBriefing();
     } else if (this.phase === 'crashed') {
@@ -345,7 +279,7 @@ export class LanderMode implements GameMode {
     }
 
     // Markers + HUD track the live state every frame
-    this.markers?.updateBeacon(this.elapsed, this.camera.position);
+    this.parts.markers?.updateBeacon(this.elapsed, this.camera.position);
     this.updateMarkersAndHud();
     this.updateAudio();
 
@@ -354,68 +288,44 @@ export class LanderMode implements GameMode {
     this.syncCamera();
   }
 
-  // ---- Mission flow ----
+  private updateCameraFeel(deltaTime: number) {
+    // Camera feel clocks: vibration phase advances only while flying; the
+    // touchdown jolt decays over ~0.4 s
+    if (this.phase === 'flying') this.shakeTime += deltaTime;
+    this.jolt = Math.max(0, this.jolt - deltaTime * 2.5);
 
-  private ensureComponents(): void {
-    if (!this.sampler) {
-      this.sampler = createHeightSampler(this.chunkManager.getBaseTerrainArgs());
-    }
-    if (!this.markers) {
-      this.markers = new MissionMarkers(this.scene);
-    }
-    if (!this.hud) {
-      this.hud = new LanderHUD();
-    }
-    if (!this.screens) {
-      this.screens = new LanderScreens({
-        onSelectMission: (index) => this.startMission(index),
-        onSelectMenu: () => this.onExitToMenu(),
-        onLaunch: () => this.launch(),
-        onRetry: () => this.startMission(this.missionIndex),
-        onNextMission: () => this.startMission(this.missionIndex + 1),
-        onDebriefMenu: () => this.showMissionSelect(),
-      });
-    }
-    if (!this.touchControls && isTouchDevice()) {
-      this.touchControls = new LanderTouchControls(this.controls);
-    }
-    if (!this.body && this.physicsWorld?.isReady()) {
-      this.body = new LanderBody(this.physicsWorld.getWorld(), this.controls);
-      this.visuals = new LanderVisuals();
-      this.body.rig.add(this.visuals.group);
-      this.body.setOnStep((sample) => this.onPhysicsStepSample(sample));
-      this.body.setOnSync(() => this.syncCamera());
-    }
+    // Glance (V): ease extra down-pitch in and out
+    const glanceTarget =
+      this.options.inputManager.isKeyPressed('v') || this.parts.controls.isGlanceHeld() ? 1 : 0;
+    const glanceRate = 4 * deltaTime;
+    this.glanceBlend +=
+      Math.sign(glanceTarget - this.glanceBlend) *
+      Math.min(Math.abs(glanceTarget - this.glanceBlend), glanceRate);
   }
+
+  // ---- Mission flow ----
 
   /** Mission selector: no craft in play, HUD hidden, world stays visible. */
   private showMissionSelect(): void {
-    if (!this.screens) return;
+    if (!this.parts.screens) return;
     this.phase = 'select';
-    this.hudData.phase = 'select';
-    this.controls.reset();
+    this.instruments.selectMission();
+    this.parts.controls.reset();
     this.orbitDragging = false;
     this.cameraMode = 'cockpit';
     // Remove the (possibly wrecked) craft so it doesn't keep simulating
     // behind the selector; startMission() re-spawns it
-    this.body?.despawn();
-    this.visuals?.setExteriorVisible(false);
+    this.parts.body?.despawn();
+    this.parts.visuals?.setExteriorVisible(false);
     this.audio.silence();
-    this.hud?.hide();
-    this.touchControls?.setVisible(false);
-    this.markers?.hidePad();
-    this.markers?.hideImpactReticle();
-    this.screens.showMissionSelect();
+    this.parts.hud?.hide();
+    this.parts.touchControls?.setVisible(false);
+    this.parts.markers?.hidePad();
+    this.parts.markers?.hideImpactReticle();
+    this.parts.screens.showMissionSelect();
   }
 
-  private startMission(index: number): void {
-    if (!this.sampler || !this.markers || !this.screens) return;
-    // Physics not ready yet: stay in a briefing-like limbo; enter() retries
-    // via updateBriefing() polling ensureComponents()
-    this.ensureComponents();
-
-    this.missionIndex = index;
-    this.mission = missionParamsForIndex(index);
+  private resetFlightState(): void {
     this.phase = 'briefing';
     this.terrainReady = false;
     this.cameraMode = 'cockpit';
@@ -433,86 +343,47 @@ export class LanderMode implements GameMode {
     this.restTime = 0;
     this.aftermathTime = 0;
     this.elapsed = 0;
-    this.controls.reset();
-    this.screens.hideAll();
-    this.markers.hideImpactReticle();
-    this.hud?.show();
-    this.touchControls?.setVisible(true);
+    this.parts.controls.reset();
+  }
 
-    // Mission area: deterministic location per index, away from the origin
-    const rng = alea('lander-area', this.mission.seed);
-    const areaAngle = rng() * Math.PI * 2;
-    const areaDist = 3000 + index * 900;
-    const centerX = Math.cos(areaAngle) * areaDist;
-    const centerZ = Math.sin(areaAngle) * areaDist;
+  private startMission(index: number): void {
+    if (!this.parts.sampler || !this.parts.markers || !this.parts.screens) return;
+    // Physics not ready yet: stay in a briefing-like limbo; enter() retries
+    // via updateBriefing() polling for the craft
+    this.parts.ensure(this.physicsWorld);
 
-    // Pad search with rock exclusion (ADR-0004 §1); progressively relax
-    // constraints — infinite terrain always offers something landable
-    const rocks = rocksInArea(
-      this.chunkManager.getBaseTerrainArgs(),
-      this.rockConfig,
-      this.rockLibrarySize,
-      centerX - 400,
-      centerX + 400,
-      centerZ - 400,
-      centerZ + 400
+    this.missionIndex = index;
+    this.mission = missionParamsForIndex(index);
+    this.resetFlightState();
+    this.parts.screens.hideAll();
+    this.parts.markers.hideImpactReticle();
+    this.parts.hud?.show();
+    this.parts.touchControls?.setVisible(true);
+
+    const { pad, spawnX, spawnY, spawnZ, velocity, yawHeading, fuelKg } = planApproach(
+      index,
+      this.mission,
+      this.parts.sampler,
+      this.options
     );
-    let pad: PadSearchResult | null = null;
-    for (const relax of [1, 1.5, 2.5]) {
-      pad = findLandingPad({
-        sampler: this.sampler,
-        centerX,
-        centerZ,
-        searchRadius: 350,
-        padRadius: this.mission.padRadius,
-        maxSlopeDeg: 6 * relax,
-        maxHeightSpread: 2.5 * relax,
-        rocks,
-        rng: alea('lander-pad', this.mission.seed),
-      });
-      if (pad) break;
-    }
-    if (!pad) {
-      // Degenerate terrain config — land-anywhere fallback at the center
-      pad = {
-        x: centerX,
-        z: centerZ,
-        y: this.sampler.heightAt(centerX, centerZ),
-        maxSlopeDeg: 0,
-        heightSpread: 0,
-        quality: 0,
-      };
-    }
     this.pad = pad;
-    this.markers.setPad(pad.x, pad.y, pad.z, this.mission.padRadius, this.mission.padMultiplier);
-
-    // Spawn upwind of the pad with the mission's approach state
-    const approach = rng() * Math.PI * 2;
-    const spawnX = pad.x + Math.cos(approach) * this.mission.spawnDistance;
-    const spawnZ = pad.z + Math.sin(approach) * this.mission.spawnDistance;
-    const spawnY = pad.y + this.mission.spawnAltitudeAGL;
-    // Velocity roughly toward the pad, rotated by the bearing error
-    const toPad = approach + Math.PI + this.mission.spawnBearingError;
-    const velocity = new THREE.Vector3(
-      Math.cos(toPad) * this.mission.spawnHorizontalSpeed,
-      -this.mission.spawnDescentRate,
-      Math.sin(toPad) * this.mission.spawnHorizontalSpeed
+    this.parts.markers.setPad(
+      pad.x,
+      pad.y,
+      pad.z,
+      this.mission.padRadius,
+      this.mission.padMultiplier
     );
-    // Face the direction of travel: local forward after yaw ψ is
-    // (-sin ψ, 0, -cos ψ), so ψ = atan2(-vx, -vz) aligns forward with v
-    const yawHeading = Math.atan2(-velocity.x, -velocity.z);
 
-    const fuelKg = this.mission ? fuelCapacityForMission(this.mission) : LANDER_CONFIG.fuelMass;
-
-    if (this.body) {
-      this.body.spawn({
+    if (this.parts.body) {
+      this.parts.body.spawn({
         position: new THREE.Vector3(spawnX, spawnY, spawnZ),
         yawHeading,
         velocity,
         fuelCapacityKg: fuelKg,
       });
-      if (!this.body.rig.parent) {
-        this.scene.add(this.body.rig);
+      if (!this.parts.body.rig.parent) {
+        this.options.scene.add(this.parts.body.rig);
       }
     }
 
@@ -520,7 +391,7 @@ export class LanderMode implements GameMode {
     // colliders build around the spawn during the briefing screen
     this.syncCamera();
 
-    this.screens.showBriefing(index, {
+    this.parts.screens.showBriefing(index, {
       preparingTerrain: true,
       fuelKg: Math.round(fuelKg),
       padDistanceM: Math.round(this.mission.spawnDistance),
@@ -530,31 +401,31 @@ export class LanderMode implements GameMode {
 
   /** Briefing phase: wait until physics + a collider under the spawn exist. */
   private updateBriefing(): void {
-    if (!this.body) {
+    if (!this.parts.body) {
       // Rapier finished initializing after enter()
-      this.ensureComponents();
-      if (this.body && this.physicsWorld) {
-        this.physicsWorld.addPhysicsStepListener(this.body);
+      this.parts.ensure(this.physicsWorld);
+      if (this.parts.body && this.physicsWorld) {
+        this.physicsWorld.addPhysicsStepListener(this.parts.body);
         this.startMission(this.missionIndex);
       }
       return;
     }
     if (!this.terrainReady) {
-      const agl = this.body.raycastAltitudeAGL();
+      const agl = this.parts.body.raycastAltitudeAGL();
       if (agl !== null && agl > 0) {
         this.terrainReady = true;
-        this.screens?.updateBriefing({ preparingTerrain: false });
+        this.parts.screens?.updateBriefing({ preparingTerrain: false });
       }
     }
   }
 
   private launch(): void {
-    if (!this.terrainReady || !this.body || this.phase !== 'briefing') return;
-    this.screens?.hideAll();
+    if (!this.terrainReady || !this.parts.body || this.phase !== 'briefing') return;
+    this.parts.screens?.hideAll();
     this.phase = 'flying';
     // LAUNCH is a click/Enter: the gesture browsers need to start audio
     this.audio.unlock();
-    this.body.launch();
+    this.parts.body.launch();
   }
 
   // ---- Touchdown grading (runs on the fixed physics step) ----
@@ -581,6 +452,9 @@ export class LanderMode implements GameMode {
     }
     this.legsWereDown = legsDown;
 
+    this.trackTouchdown(sample, legsDown);
+  }
+  private trackTouchdown(sample: LanderStepSample, legsDown: boolean) {
     if (legsDown) {
       this.windowOpen = true;
       this.worstVSpeed = Math.max(this.worstVSpeed, sample.impactVerticalSpeed);
@@ -605,8 +479,8 @@ export class LanderMode implements GameMode {
   }
 
   private buildStats(bodyContact: boolean, tippedOver: boolean): TouchdownStats {
-    const body = this.body;
-    const sampler = this.sampler;
+    const body = this.parts.body;
+    const sampler = this.parts.sampler;
     const pad = this.pad;
     const x = body ? body.rig.position.x : 0;
     const z = body ? body.rig.position.z : 0;
@@ -672,14 +546,13 @@ export class LanderMode implements GameMode {
   }
 
   private showDebrief(stats: TouchdownStats): void {
-    if (!this.mission || !this.screens) return;
+    if (!this.mission || !this.parts.screens) return;
     const score = scoreLanding(stats, this.mission);
     const best = getMissionBest(this.missionIndex);
     const isNewBest =
-      score.grade !== 'crash' &&
-      recordMissionResult(this.missionIndex, score.total, score.stars);
+      score.grade !== 'crash' && recordMissionResult(this.missionIndex, score.total, score.stars);
     this.phase = 'debrief';
-    this.screens.showDebrief({
+    this.parts.screens.showDebrief({
       score,
       stats,
       missionIndex: this.missionIndex,
@@ -694,13 +567,13 @@ export class LanderMode implements GameMode {
 
   /** Engine rumble follows effective throttle; RCS hiss follows attitude input. */
   private updateAudio(): void {
-    if (this.phase !== 'flying' || !this.body) {
+    if (this.phase !== 'flying' || !this.parts.body) {
       this.audio.update(0, 0);
       return;
     }
-    const cmd = this.controls.getAttitudeCommand();
+    const cmd = this.parts.controls.getAttitudeCommand();
     const rcs = Math.min(1, Math.hypot(cmd.tiltX, cmd.tiltY) + Math.abs(cmd.yaw));
-    this.audio.update(this.body.getEffectiveThrottle(), rcs);
+    this.audio.update(this.parts.body.getEffectiveThrottle(), rcs);
   }
 
   // ---- Camera & HUD ----
@@ -714,16 +587,16 @@ export class LanderMode implements GameMode {
 
   /** Default orbit framing: behind the craft, looking along its heading. */
   private seedOrbitBehindCraft(): void {
-    if (!this.body) return;
-    this.orbitYaw = this.body.getHeading() + Math.PI;
+    if (!this.parts.body) return;
+    this.orbitYaw = this.parts.body.getHeading() + Math.PI;
     this.orbitPitch = ORBIT_DEFAULT_PITCH;
     this.orbitDist = ORBIT_DEFAULT_DIST;
   }
 
   /** Lander-centred orbit camera: mouse drag orbits, wheel zooms. */
   private syncOrbitCamera(): void {
-    if (!this.body) return;
-    const target = this.body.rig.position;
+    if (!this.parts.body) return;
+    const target = this.parts.body.rig.position;
     const cosP = Math.cos(this.orbitPitch);
     // Yaw 0 looks along -Z (the heading-0 forward); yaw = heading + π
     // therefore places the camera behind the craft
@@ -733,9 +606,9 @@ export class LanderMode implements GameMode {
       -Math.cos(this.orbitYaw) * cosP
     );
     this.camera.position.copy(target).addScaledVector(this.vec, this.orbitDist);
-    if (this.sampler) {
+    if (this.parts.sampler) {
       const floor =
-        this.sampler.heightAt(this.camera.position.x, this.camera.position.z) +
+        this.parts.sampler.heightAt(this.camera.position.x, this.camera.position.z) +
         ORBIT_TERRAIN_CLEARANCE;
       if (this.camera.position.y < floor) this.camera.position.y = floor;
     }
@@ -744,23 +617,23 @@ export class LanderMode implements GameMode {
 
   /** Copy the interpolated rig transform into the scene-root camera. */
   private syncCamera(): void {
-    if (!this.active || !this.body || this.phase === 'select') return;
+    if (!this.active || !this.parts.body || this.phase === 'select') return;
 
     // Cockpit and belly cameras sit inside the model's hull/descent stage
     // (bloomed white walls otherwise) — only the orbit camera shows it
-    this.visuals?.setExteriorVisible(this.orbitCameraActive());
+    this.parts.visuals?.setExteriorVisible(this.orbitCameraActive());
 
     if (this.orbitCameraActive()) {
       this.syncOrbitCamera();
       return;
     }
 
-    const rig = this.body.rig;
+    const rig = this.parts.body.rig;
     if (this.cameraMode === 'belly') {
       // Under the hull, looking straight down, heading-aligned
       this.vec.set(0, -LANDER_CONFIG.bodyHalfExtents.y - 0.25, 0).applyQuaternion(rig.quaternion);
       this.camera.position.copy(rig.position).add(this.vec);
-      this.quat.setFromEuler(new THREE.Euler(-Math.PI / 2, this.body.getHeading(), 0, 'YXZ'));
+      this.quat.setFromEuler(new THREE.Euler(-Math.PI / 2, this.parts.body.getHeading(), 0, 'YXZ'));
       this.camera.quaternion.copy(this.quat);
     } else {
       const eye = LANDER_CONFIG.eyeOffset;
@@ -780,8 +653,8 @@ export class LanderMode implements GameMode {
    * full throttle. Applied after the rig transform so physics is untouched.
    */
   private applyCockpitFeel(): void {
-    if (!this.body) return;
-    const throttle = this.phase === 'flying' ? this.body.getEffectiveThrottle() : 0;
+    if (!this.parts.body) return;
+    const throttle = this.phase === 'flying' ? this.parts.body.getEffectiveThrottle() : 0;
     const t = this.shakeTime;
 
     // Two incommensurate sines per axis read as noise, without allocations
@@ -795,8 +668,9 @@ export class LanderMode implements GameMode {
     }
     if (this.jolt > 0) {
       // Seat drops then settles: damped half-sine on the up axis
-      this.vec.set(0, -0.06 * this.jolt * Math.sin(this.jolt * Math.PI), 0)
-        .applyQuaternion(this.body.rig.quaternion);
+      this.vec
+        .set(0, -0.06 * this.jolt * Math.sin(this.jolt * Math.PI), 0)
+        .applyQuaternion(this.parts.body.rig.quaternion);
       this.camera.position.add(this.vec);
     }
 
@@ -808,110 +682,14 @@ export class LanderMode implements GameMode {
   }
 
   private updateMarkersAndHud(): void {
-    if (!this.body || !this.hud || !this.mission || !this.pad || this.phase === 'select') return;
-
-    const body = this.body;
-    const engine = body.getEngine();
-    body.getVelocity(this.vec2);
-    const velocity = this.vec2;
-
-    // Impact reticle (flying only, when meaningful descent exists)
-    if (this.phase === 'flying' && this.sampler && velocity.y < -0.5) {
-      const sampler = this.sampler;
-      this.markers?.updateImpactReticle(body.rig.position, velocity, (x, z) =>
-        sampler.heightAt(x, z)
-      );
-    } else {
-      this.markers?.hideImpactReticle();
-    }
-
-    // Touch UI live state
-    this.touchControls?.setHoverThrottle(body.getHoverThrottle());
-    this.touchControls?.setHoverHoldActive(engine.isHoverHold());
-
-    // --- HUD data ---
-    const data = this.hudData;
-    data.phase = this.phase;
-    data.altitudeAGL = body.raycastAltitudeAGL();
-    data.verticalSpeed = velocity.y;
-    data.driftSpeed = Math.hypot(velocity.x, velocity.z);
-
-    const heading = body.getHeading();
-    // Drift direction relative to the nose: 0 = toward lander-forward
-    data.driftDirection = bearingRelativeToHeading(velocity.x, velocity.z, heading);
-
-    // Show what the engine is actually doing (full-thrust punch and
-    // hover-hold included), not just the lever position
-    data.throttle = this.phase === 'flying' ? body.getEffectiveThrottle() : engine.getLever();
-    data.hoverThrottle = body.getHoverThrottle();
-    data.hoverHold = engine.isHoverHold();
-    data.hoverHoldUsed = engine.wasHoverHoldUsed();
-    data.fuelFraction = engine.getFuelFraction();
-    // Burn time from the throttle actually burning fuel (data.throttle is the
-    // effective throttle while flying), not the lever - under hover-hold or a
-    // full-thrust punch the lever can read 0% while the tank is draining.
-    data.fuelBurnTimeS =
-      data.throttle > 0.01
-        ? engine.getFuelKg() / (data.throttle * LANDER_CONFIG.maxBurnRate)
-        : null;
-
-    body.getPitchRollDeg(this.pitchRoll);
-    data.pitchDeg = this.pitchRoll.pitch;
-    data.rollDeg = this.pitchRoll.roll;
-
-    // Pad projection: use the visually-curved position (terrain drops by
-    // d²/2R relative to the camera — ADR-0003 §3)
-    const dx = this.pad.x - this.camera.position.x;
-    const dz = this.pad.z - this.camera.position.z;
-    const distSq = dx * dx + dz * dz;
-    const curvatureDrop = distSq / (2 * DEFAULT_PLANET_RADIUS);
-    this.vec.set(this.pad.x, this.pad.y - curvatureDrop, this.pad.z);
-    data.padDistance = Math.sqrt(distSq);
-    this.vec.project(this.camera);
-    if (this.vec.z < 1) {
-      data.padScreen = {
-        x: this.vec.x,
-        y: this.vec.y,
-        onScreen: Math.abs(this.vec.x) <= 1 && Math.abs(this.vec.y) <= 1,
-      };
-    } else {
-      data.padScreen = null;
-    }
-    data.padBearing = bearingRelativeToHeading(dx, dz, heading);
-
-    // Readiness pips below the reveal altitude
-    const cfg = LANDER_CONFIG.touchdown;
-    if (
-      data.altitudeAGL !== null &&
-      data.altitudeAGL < LANDER_CONFIG.hud.readinessRevealAGL &&
-      this.phase === 'flying'
-    ) {
-      data.readiness = {
-        vspeed: -velocity.y <= cfg.goodVSpeed,
-        drift: data.driftSpeed <= cfg.goodDrift,
-        tilt: body.getTiltDeg() <= cfg.goodTiltDeg,
-      };
-      data.slopeWarning =
-        this.sampler !== null &&
-        this.sampler.slopeAt(body.rig.position.x, body.rig.position.z) > cfg.goodSlopeDeg;
-    } else {
-      data.readiness = null;
-      data.slopeWarning = false;
-    }
-
-    this.hud.update(data);
+    if (!this.mission || !this.pad || this.phase === 'select') return;
+    this.instruments.update(this.parts, this.phase, this.pad, this.camera);
   }
 
   dispose(): void {
     this.audio.dispose();
-    this.body?.dispose();
-    this.visuals?.dispose();
-    this.markers?.dispose();
-    this.hud?.dispose();
-    this.screens?.dispose();
-    this.touchControls?.dispose();
+    this.parts.dispose();
   }
 }
 
 const AXIS_X = new THREE.Vector3(1, 0, 0);
-
