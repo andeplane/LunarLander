@@ -1,23 +1,20 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
+import { killRotation } from './attitude';
 import {
   advanceFlight,
-  altitude,
   deltaV,
+  type FlightState,
   FUEL_CAPACITY,
   fullThrustAcceleration,
   groundClearance,
-  groundFrame,
-  killRotation,
-  LUNAR_MU,
   launch,
-  MOON_RADIUS,
-  predictPath,
   START_ALTITUDE,
   safeWarp,
-  velocities,
 } from './flight';
 import { terrainHeight } from './geology';
+import { altitude, groundFrame, LUNAR_MU, MOON_RADIUS, velocities } from './orbitalFrame';
+import { predictPath } from './predictPath';
 
 const coast = { attitude: 'upright', lever: 0 } as const;
 describe('orbit-to-surface flight', () => {
@@ -75,6 +72,18 @@ describe('orbit-to-surface flight', () => {
     expect(Math.abs(speed.radial)).toBeLessThan(3);
     expect(s.elapsed).toBeGreaterThan(300);
   });
+  it('ends an outbound escape with a stationary chart marker and no engine activity', () => {
+    const s = launch();
+    s.x = MOON_RADIUS * 5;
+    s.vx = 3000;
+    s.vz = 0;
+    advanceFlight(s, { attitude: 'inertial', lever: 1, pitchInput: 1 }, 1);
+    expect(s.status).toBe('escaped');
+    expect(s.throttle).toBe(0);
+    expect(s.rcsFiring.every((duty) => duty === 0)).toBe(true);
+    expect(predictPath(s).points).toEqual([{ x: s.x, y: s.y, z: s.z }]);
+  });
+
   it('blends braking and lift with a manual pitch burn in the local surface frame', () => {
     const s = launch();
     s.x = 0;
@@ -160,22 +169,39 @@ describe('orbit-to-surface flight', () => {
 
 const free = { attitude: 'inertial', lever: 0 } as const;
 
+function checkCircularPath(s: FlightState) {
+  const initialRadius = s.x;
+  const position = new Vector3(s.x, s.y, s.z);
+  const velocity = new Vector3(s.vx, s.vy, s.vz);
+  const normal = position.clone().cross(velocity).normalize();
+  const period = 2 * Math.PI * Math.sqrt(initialRadius ** 3 / LUNAR_MU);
+  const path = predictPath(s);
+  for (const p of path.points) {
+    const chartPoint = new Vector3(p.x, p.y, p.z);
+    expect(chartPoint.length()).toBeCloseTo(initialRadius, 5);
+    expect(chartPoint.dot(normal)).toBeCloseTo(0, 5);
+  }
+  return { initialRadius, velocity, position, normal, period, path };
+}
+
+function checkCoastingAndBraking(s: FlightState) {
+  const released = s.orientation.clone();
+  const rate = s.angularVelocity.length();
+  advanceFlight(s, free, 1);
+  expect(released.angleTo(s.orientation)).toBeCloseTo(rate, 7);
+  killRotation(s);
+  const braking = s.orientation.clone();
+  advanceFlight(s, free, 1);
+  expect(braking.angleTo(s.orientation)).toBeCloseTo(rate / 2, 7);
+  expect(s.angularVelocity.length()).toBeLessThan(1e-7);
+}
+
 describe('inclined trajectories and body-axis attitude control', () => {
   it.each([
     36, -74, 90, 143,
   ])('projects and flies an orbit inclined at %d degrees', (inclination) => {
     const s = launch(inclination);
-    const initialRadius = s.x;
-    const position = new Vector3(s.x, s.y, s.z);
-    const velocity = new Vector3(s.vx, s.vy, s.vz);
-    const normal = position.clone().cross(velocity).normalize();
-    const period = 2 * Math.PI * Math.sqrt(initialRadius ** 3 / LUNAR_MU);
-    const path = predictPath(s);
-    for (const p of path.points) {
-      const chartPoint = new Vector3(p.x, p.y, p.z);
-      expect(chartPoint.length()).toBeCloseTo(initialRadius, 5);
-      expect(chartPoint.dot(normal)).toBeCloseTo(0, 5);
-    }
+    const { initialRadius, velocity, position, normal, period, path } = checkCircularPath(s);
     advanceFlight(s, free, period / 4);
     const predicted = path.points[(path.points.length - 1) / 4];
     expect(
@@ -232,15 +258,7 @@ describe('inclined trajectories and body-axis attitude control', () => {
         .normalize()
         .dot(expectedAxis)
     ).toBeCloseTo(1, 8);
-    const released = s.orientation.clone();
-    const rate = s.angularVelocity.length();
-    advanceFlight(s, free, 1);
-    expect(released.angleTo(s.orientation)).toBeCloseTo(rate, 7);
-    killRotation(s);
-    const braking = s.orientation.clone();
-    advanceFlight(s, free, 1);
-    expect(braking.angleTo(s.orientation)).toBeCloseTo(rate / 2, 7);
-    expect(s.angularVelocity.length()).toBeLessThan(1e-7);
+    checkCoastingAndBraking(s);
     advanceFlight(baseline, free, 3);
     expect(s.y).toBeCloseTo(baseline.y, 8);
     expect(s.vz).toBeCloseTo(baseline.vz, 8);
@@ -248,7 +266,7 @@ describe('inclined trajectories and body-axis attitude control', () => {
     expect(s.orientation.length()).toBeCloseTo(1, 12);
   });
 
-  it('gates descent assistance while slewing from prograde and retains roll when aligned', () => {
+  it('gates descent assistance while slewing from prograde', () => {
     const s = launch();
     const prior = s.orientation.clone();
     advanceFlight(s, { attitude: 'prograde', lever: 0 }, 0.5);
@@ -258,7 +276,9 @@ describe('inclined trajectories and body-axis attitude control', () => {
     advanceFlight(s, { attitude: 'guided', lever: 1 }, 0.1);
     expect(s.throttle).toBe(0);
     expect(s.fuel).toBe(FUEL_CAPACITY);
+  });
 
+  it('retains roll when already aligned', () => {
     const rolled = launch();
     advanceFlight(rolled, { ...free, rollInput: 1 }, 1.3);
     killRotation(rolled);
