@@ -189,6 +189,45 @@ function cue(name: CueName, direction: DisplayPoint, sign = 1): Cue {
     : { name, x: (89 * x) / side, y: (89 * y) / side, aft, arrow: true };
 }
 
+interface Caption {
+  text: string;
+  x: number;
+  y: number;
+  half: number;
+  color: string;
+}
+
+function cueColor(group: Cue[]) {
+  return group.length > 1 ? '#edf4f6' : group[0].name === 'UP' ? BLUE : MINT;
+}
+
+function addCaption(group: Cue[], marks: Cue[], captions: Caption[]) {
+  const first = group[0];
+  const text = group.map((m) => m.name).join('/') + (first.aft ? ' AFT' : '');
+  const half = text.length * 2.85 + 2;
+  const inward = first.y > 10 ? -1 : 1;
+  // Prefer a caption above/below its symbol. Allow more clearance for two
+  // vectors on opposite sides of the same near-horizon bearing.
+  for (let row = 1; row <= 24; row++) {
+    const dy = Math.ceil(row / 2) * 13 * (row % 2 ? inward : -inward);
+    const y = Math.max(-85, Math.min(85, first.y + dy));
+    const limit = Math.sqrt(96 ** 2 - (Math.abs(y) + 4.5) ** 2) - half;
+    const x = Math.max(-limit, Math.min(limit, first.x));
+    if (Math.abs(x) < half + 22 && Math.abs(y - 2) < 7) continue; // Preserve the fixed reticle.
+    if (marks.some((m) => Math.abs(x - m.x) < half + 7 && Math.abs(y - m.y) < 10)) continue;
+    if (captions.some((c) => Math.abs(x - c.x) < half + c.half + 2 && Math.abs(y - c.y) < 11))
+      continue;
+    captions.push({
+      text,
+      x,
+      y,
+      half,
+      color: cueColor(group),
+    });
+    break;
+  }
+}
+
 /** Preserve each projected direction. Co-located targets share a caption instead of
  * placing two labels at the same position, notably RET and UP in a vertical descent. */
 export function navigationCues(frame: Frame) {
@@ -202,75 +241,57 @@ export function navigationCues(frame: Frame) {
     if (same) same.push(mark);
     else groups.push([mark]);
   }
-  const captions: { text: string; x: number; y: number; half: number; color: string }[] = [];
-  for (const group of groups) {
-    const first = group[0];
-    const text = group.map((m) => m.name).join('/') + (first.aft ? ' AFT' : '');
-    const half = text.length * 2.85 + 2;
-    const inward = first.y > 10 ? -1 : 1;
-    // Prefer a caption above/below its symbol. Allow more clearance for two
-    // vectors on opposite sides of the same near-horizon bearing.
-    for (let row = 1; row <= 24; row++) {
-      const dy = Math.ceil(row / 2) * 13 * (row % 2 ? inward : -inward);
-      const y = Math.max(-85, Math.min(85, first.y + dy));
-      const limit = Math.sqrt(96 ** 2 - (Math.abs(y) + 4.5) ** 2) - half;
-      const x = Math.max(-limit, Math.min(limit, first.x));
-      if (Math.abs(x) < half + 22 && Math.abs(y - 2) < 7) continue; // Preserve the fixed reticle.
-      if (marks.some((m) => Math.abs(x - m.x) < half + 7 && Math.abs(y - m.y) < 10)) continue;
-      if (captions.some((c) => Math.abs(x - c.x) < half + c.half + 2 && Math.abs(y - c.y) < 11))
-        continue;
-      captions.push({
-        text,
-        x,
-        y,
-        half,
-        color: group.length > 1 ? '#edf4f6' : first.name === 'UP' ? BLUE : MINT,
-      });
-      break;
-    }
-  }
+
+  const captions: Caption[] = [];
+  for (const group of groups) addCaption(group, marks, captions);
   return { groups, captions };
+}
+
+function drawRimArrow(ctx: CanvasRenderingContext2D, group: Cue[]) {
+  const first = group[0];
+  if (first.aft && group.some((m) => m.arrow)) {
+    const bearing = group.find((m) => m.arrow) ?? first;
+    ctx.save();
+    ctx.rotate(Math.atan2(bearing.y, bearing.x));
+    ctx.strokeStyle = cueColor(group);
+    ctx.lineWidth = 1.7;
+    ctx.setLineDash([2, 1.4]);
+    ctx.beginPath();
+    ctx.moveTo(93, -4);
+    ctx.lineTo(97, 0);
+    ctx.lineTo(93, 4);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawSymbol(ctx: CanvasRenderingContext2D, mark: Cue, group: Cue[]) {
+  ctx.save();
+  ctx.translate(mark.x, mark.y);
+  ctx.strokeStyle = mark.name === 'UP' ? BLUE : MINT;
+  ctx.lineWidth = 1.8;
+  ctx.shadowColor = '#061710';
+  ctx.shadowBlur = 2;
+  const size = mark.aft ? 3.6 : 5.5;
+  if (mark.name === 'UP') {
+    // Enclose a coincident velocity ring so both shapes remain visible.
+    const r = group.length > 1 ? size + 4 : size;
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.lineTo(r, 0);
+    ctx.lineTo(0, r);
+    ctx.lineTo(-r, 0);
+    ctx.closePath();
+    ctx.stroke();
+  } else vectorSymbol(ctx, mark.name === 'PRO', size);
+  ctx.restore();
 }
 
 function drawCues(ctx: CanvasRenderingContext2D, frame: Frame) {
   const { groups, captions } = navigationCues(frame);
   for (const group of groups) {
-    const first = group[0];
-    if (first.aft && group.some((m) => m.arrow)) {
-      const bearing = group.find((m) => m.arrow) ?? first;
-      ctx.save();
-      ctx.rotate(Math.atan2(bearing.y, bearing.x));
-      ctx.strokeStyle = group.length > 1 ? '#edf4f6' : first.name === 'UP' ? BLUE : MINT;
-      ctx.lineWidth = 1.7;
-      ctx.setLineDash([2, 1.4]);
-      ctx.beginPath();
-      ctx.moveTo(93, -4);
-      ctx.lineTo(97, 0);
-      ctx.lineTo(93, 4);
-      ctx.stroke();
-      ctx.restore();
-    }
-    for (const mark of group) {
-      ctx.save();
-      ctx.translate(mark.x, mark.y);
-      ctx.strokeStyle = mark.name === 'UP' ? BLUE : MINT;
-      ctx.lineWidth = 1.8;
-      ctx.shadowColor = '#061710';
-      ctx.shadowBlur = 2;
-      const size = mark.aft ? 3.6 : 5.5;
-      if (mark.name === 'UP') {
-        // Enclose a coincident velocity ring so both shapes remain visible.
-        const r = group.length > 1 ? size + 4 : size;
-        ctx.beginPath();
-        ctx.moveTo(0, -r);
-        ctx.lineTo(r, 0);
-        ctx.lineTo(0, r);
-        ctx.lineTo(-r, 0);
-        ctx.closePath();
-        ctx.stroke();
-      } else vectorSymbol(ctx, mark.name === 'PRO', size);
-      ctx.restore();
-    }
+    drawRimArrow(ctx, group);
+    for (const mark of group) drawSymbol(ctx, mark, group);
   }
   ctx.font = 'bold 9px ui-monospace, monospace';
   for (const caption of captions) label(ctx, caption.text, caption.x, caption.y, caption.color);

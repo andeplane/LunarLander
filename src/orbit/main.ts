@@ -1,20 +1,20 @@
 import {
   advanceFlight,
-  groundClearance,
   deltaV,
   type FlightControls,
   FUEL_CAPACITY,
-  launch,
+  groundClearance,
   killRotation,
+  launch,
   predictPath,
   safeWarp,
-  WARP_LEVELS,
   velocities,
+  WARP_LEVELS,
 } from './flight';
-import { RCS_CAPACITY } from './RCS';
 import { Navball } from './Navball';
-import { RotationControls } from './RotationControls';
 import { OrbitView } from './OrbitView';
+import { RCS_CAPACITY } from './RCS';
+import { RotationControls } from './RotationControls';
 import './orbit.css';
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -203,40 +203,37 @@ byId('show-turns').onclick = () => togglePanel('show-turns', 'turns');
 byId('close-guide').onclick = () => togglePanel('help', 'guide', false);
 warpSelect.onchange = () => setWarp(Number(warpSelect.value));
 
-window.addEventListener('keydown', (event) => {
-  if (event.altKey || event.ctrlKey || event.metaKey) return;
-  const key = event.key.toLowerCase();
-  if (key === 'escape' && !event.repeat) {
-    if (!byId('guide').hidden) togglePanel('help', 'guide', false);
-    else pause();
-    return;
-  }
+function handleWarpKey(event: KeyboardEvent, key: string) {
   const warpKey = /^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1] ?? key;
   if (!event.shiftKey && /^[1-9]$/.test(warpKey)) {
     event.preventDefault();
     if (!event.repeat && !paused && state.status === 'flying') {
       setWarp(WARP_LEVELS[Number(warpKey) - 1].rate);
     }
-    return;
+    return true;
   }
-  if (
-    (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) &&
-    key.startsWith('arrow')
-  )
-    return;
+
+  return false;
+}
+
+function handleViewKey(event: KeyboardEvent, key: string) {
   if (!event.repeat && (key === 'c' || key === 'm')) {
     chooseView(camera === 'map' ? 'flight' : 'map');
-    return;
+    return true;
   }
   if (!event.repeat && key === 'h') {
     toggleHUD();
-    return;
+    return true;
   }
   if (!event.repeat && key === '?') {
     togglePanel('help', 'guide');
-    return;
+    return true;
   }
-  if (paused || state.status !== 'flying') return;
+
+  return false;
+}
+
+function handleFlightKey(event: KeyboardEvent, key: string) {
   if (rotation.keyDown(event)) {
     event.preventDefault();
     return;
@@ -249,6 +246,25 @@ window.addEventListener('keydown', (event) => {
   }
   if (key === 'x') setThrottle(0);
   if (key === 'f') setThrottle(1);
+}
+
+window.addEventListener('keydown', (event) => {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const key = event.key.toLowerCase();
+  if (key === 'escape' && !event.repeat) {
+    if (!byId('guide').hidden) togglePanel('help', 'guide', false);
+    else pause();
+    return;
+  }
+  if (handleWarpKey(event, key)) return;
+  if (
+    (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) &&
+    key.startsWith('arrow')
+  )
+    return;
+  if (handleViewKey(event, key)) return;
+  if (paused || state.status !== 'flying') return;
+  handleFlightKey(event, key);
 });
 window.addEventListener('keyup', (event) => rotation.keyUp(event));
 window.addEventListener('blur', () => rotation.clear());
