@@ -151,13 +151,30 @@ const IDLE_TIME_FLOOR_MS = 1;
 const NEAR_MESH_MIN_CAPACITY = 16;
 /** Rounds the budget search may raise the pixels-per-segment target. */
 const BUDGET_ROUNDS = 6;
+const BUDGET_STEP = 1.35;
+const MIN_CAMERA_DISTANCE = 0.05;
+const INITIAL_CANDIDATES = 256;
+const MATRIX_SIZE = 16;
+const MATRIX_Z_AXIS = 8;
+const TRANSLATION_X = 12;
+const TRANSLATION_Y = 13;
+const TRANSLATION_Z = 14;
+const COLOR_CHANNELS = 3;
+const PROJECTION_TOLERANCE = 1e-6;
+const UPDATE_PARENTS = true;
+const UPDATE_CHILDREN = false;
 
 const LADDER_TRIANGLES: readonly number[] = ROCK_DETAIL_LADDER.map(rockTriangleBudget);
 
+interface PrototypeBuilderClient {
+  build: AsyncPrototypeBuilder;
+  dispose: () => void;
+}
+
 /** Default AsyncPrototypeBuilder: a lazily started Web Worker. */
 function createDefaultAsyncBuilder(
-  buildPrototype: (shapeId: number, detail: number) => BufferGeometry
-): { build: AsyncPrototypeBuilder; dispose: () => void } {
+  buildPrototype: NonNullable<RockManagerDeps['buildPrototype']>
+): PrototypeBuilderClient {
   if (typeof Worker === 'undefined') {
     return {
       build: (shapeId, detail) =>
@@ -167,7 +184,11 @@ function createDefaultAsyncBuilder(
       dispose: () => {},
     };
   }
-  /* v8 ignore start -- needs a browser */
+  return createWorkerBuilder();
+}
+
+/* v8 ignore start -- needs a browser */
+function createWorkerBuilder(): PrototypeBuilderClient {
   let client: RockPrototypeWorkerClient | null = null;
   return {
     build: (shapeId, detail) => {
@@ -181,8 +202,8 @@ function createDefaultAsyncBuilder(
       client = null;
     },
   };
-  /* v8 ignore stop */
 }
+/* v8 ignore stop */
 
 /**
  * RockManager owns the rock prototype meshes and turns worker-computed
@@ -233,7 +254,7 @@ export class RockManager {
   private chunkDepth: number;
   private renderDistance: number;
   private planetRadius: number;
-  private buildPrototype: (shapeId: number, detail: number) => BufferGeometry;
+  private buildPrototype: NonNullable<RockManagerDeps['buildPrototype']>;
   private buildPrototypeAsync: AsyncPrototypeBuilder;
   private disposeAsyncBuilder: () => void;
 
@@ -258,13 +279,15 @@ export class RockManager {
     baseTriangles: 0,
     pixelsPerSegment: ROCK_PIXELS_PER_SEGMENT,
   };
+  // Trial counts stay private until all refined meshes have been written.
+  private readonly budget: NearDetailStats = { ...this.nearStats };
   // Re-bucketing scratch (grown on demand, never shrunk)
   private candidateGroups: RockGroup[] = [];
   // Per candidate: index into candidateGroups, rock index, projected size, level
-  private candidateGroup = new Int32Array(256);
-  private candidateInstance = new Int32Array(256);
-  private candidatePixels = new Float32Array(256);
-  private candidateLevel = new Uint8Array(256);
+  private candidateGroup = new Int32Array(INITIAL_CANDIDATES);
+  private candidateInstance = new Int32Array(INITIAL_CANDIDATES);
+  private candidatePixels = new Float32Array(INITIAL_CANDIDATES);
+  private candidateLevel = new Uint8Array(INITIAL_CANDIDATES);
   private candidateCount = 0;
   private keyStamp = new Uint32Array(0);
   private keyCount = new Int32Array(0);
@@ -293,7 +316,7 @@ export class RockManager {
     librarySize: number = 30,
     chunkWidth: number = 100,
     chunkDepth: number = 100,
-    _lodLevels: number[] = [1024, 512, 256, 128, 64, 32, 16, 8, 4],
+    _lodLevels?: number[],
     renderDistance: number = 20,
     planetRadius: number = DEFAULT_PLANET_RADIUS,
     deps: RockManagerDeps = {}
@@ -434,16 +457,10 @@ export class RockManager {
     }
     if (typeof requestIdleCallback === 'function') {
       this.warmupUsesIdleCallback = true;
-      this.warmupHandle = requestIdleCallback((deadline) => {
-        this.warmupHandle = null;
-        this.runWarmupSlice(deadline);
-      });
+      this.warmupHandle = requestIdleCallback((deadline) => this.runWarmupSlice(deadline));
     } else {
       this.warmupUsesIdleCallback = false;
-      this.warmupHandle = setTimeout(() => {
-        this.warmupHandle = null;
-        this.runWarmupSlice();
-      }, 0);
+      this.warmupHandle = setTimeout(() => this.runWarmupSlice(), 0);
     }
   }
 
@@ -452,6 +469,7 @@ export class RockManager {
    * exhausted, then reschedule if anything remains.
    */
   private runWarmupSlice(deadline?: IdleDeadline): void {
+    this.warmupHandle = null;
     if (this.disposed) {
       return;
     }
@@ -499,72 +517,60 @@ export class RockManager {
    */
   createRockMeshes(placements: readonly RockPlacement[]): InstancedMesh[] {
     const meshes: InstancedMesh[] = [];
-
     for (const placement of placements) {
-      const { prototypeId, tier, matrices, colors } = placement;
-
-      // Each Matrix4 is 16 floats
-      const instanceCount = Math.floor(matrices.length / 16);
-      if (instanceCount === 0) {
-        continue;
+      const count = Math.floor(placement.matrices.length / MATRIX_SIZE);
+      if (count === 0) continue;
+      const geometry = this.getPrototype(placement.prototypeId, placement.tier);
+      if (geometry) {
+        meshes.push(this.createPlacementMesh(geometry, placement, count));
       }
-      const geometry = this.getPrototype(prototypeId, tier);
-      if (!geometry) {
-        continue;
-      }
-
-      const mesh = new InstancedMesh(geometry, this.material, instanceCount);
-      mesh.instanceMatrix.array.set(matrices.subarray(0, instanceCount * 16));
-      mesh.instanceMatrix.needsUpdate = true;
-
-      // Per-rock tint; a group without (complete) colors renders untinted
-      const tint = new Float32Array(instanceCount * 3);
-      if (colors.length >= tint.length) {
-        tint.set(colors.subarray(0, tint.length));
-      } else {
-        tint.fill(1);
-      }
-      mesh.instanceColor = new InstancedBufferAttribute(tint, 3);
-
-      // Rocks cast sun shadows: the shadow camera only renders this layer
-      mesh.layers.enable(SHADOW_CASTER_LAYER);
-
-      // Compute bounding sphere for frustum culling
-      mesh.computeBoundingSphere();
-
-      if (mesh.boundingSphere) {
-        // Remember the base (un-inflated) sphere so updateCullingBounds() can
-        // recompute a tight curvature-aware sphere from the actual camera
-        // distance each frame
-        const base: TrackedBounds = {
-          center: mesh.boundingSphere.center.clone(),
-          radius: mesh.boundingSphere.radius,
-        };
-        mesh.userData.placementBounds = base;
-        this.trackMesh(mesh, base);
-
-        // Until the first updateCullingBounds() call, expand conservatively for
-        // the vertex shader curvature drop using this chunk's own lifetime
-        // distance bound (the chunk is pruned once it leaves render distance),
-        // not the old global grid-diagonal worst case that disabled culling
-        if (this.material.getParam('enableCurvature')) {
-          const maxDistance =
-            maxLoadedChunkDistance(this.renderDistance, this.chunkWidth, this.chunkDepth) +
-            base.radius;
-          applyCurvatureDropToSphere(mesh.boundingSphere, base.center, base.radius, {
-            dropMin: 0,
-            dropMax: curvatureDrop(maxDistance, this.planetRadius),
-          });
-        }
-      }
-
-      mesh.frustumCulled = true;
-
-      this.trackGroup(mesh, prototypeId, tier, matrices, tint);
-      meshes.push(mesh);
     }
-
     return meshes;
+  }
+
+  private createPlacementMesh(
+    geometry: BufferGeometry,
+    placement: RockPlacement,
+    count: number
+  ): InstancedMesh {
+    const mesh = new InstancedMesh(geometry, this.material, count);
+    mesh.instanceMatrix.array.set(placement.matrices.subarray(0, count * MATRIX_SIZE));
+    mesh.instanceMatrix.needsUpdate = true;
+
+    // A group without complete colors renders untinted.
+    const tint = new Float32Array(count * COLOR_CHANNELS);
+    if (placement.colors.length >= tint.length) tint.set(placement.colors.subarray(0, tint.length));
+    else tint.fill(1);
+    mesh.instanceColor = new InstancedBufferAttribute(tint, COLOR_CHANNELS);
+    mesh.layers.enable(SHADOW_CASTER_LAYER);
+    this.initializeBounds(mesh);
+    mesh.frustumCulled = true;
+    this.trackGroup(mesh, placement, tint);
+    return mesh;
+  }
+
+  private initializeBounds(mesh: InstancedMesh): void {
+    mesh.computeBoundingSphere();
+    if (!mesh.boundingSphere) return;
+
+    // Retain the uninflated sphere for per-frame culling.
+    const base: TrackedBounds = {
+      center: mesh.boundingSphere.center.clone(),
+      radius: mesh.boundingSphere.radius,
+    };
+    mesh.userData.placementBounds = base;
+    this.trackMesh(mesh, base);
+
+    // Before the first frame, allow for curvature at the maximum distance
+    // the chunk can reach before it is pruned.
+    if (this.material.getParam('enableCurvature')) {
+      const maxDistance =
+        maxLoadedChunkDistance(this.renderDistance, this.chunkWidth, this.chunkDepth) + base.radius;
+      applyCurvatureDropToSphere(mesh.boundingSphere, base.center, base.radius, {
+        dropMin: 0,
+        dropMax: curvatureDrop(maxDistance, this.planetRadius),
+      });
+    }
   }
 
   /**
@@ -582,35 +588,29 @@ export class RockManager {
   }
 
   /** Register a chunk placement group for near-camera refinement. */
-  private trackGroup(
-    mesh: InstancedMesh,
-    prototypeId: number,
-    tier: number,
-    matrices: Float32Array,
-    tint: Float32Array
-  ): void {
-    const count = mesh.count;
-    let maxDiameter = 0;
-    for (let i = 0; i < count; i++) {
-      maxDiameter = Math.max(maxDiameter, rockDiameter(matrices, i * 16));
-    }
-    mesh.userData.maxRockDiameter = maxDiameter;
-    const group: RockGroup = {
+  private trackGroup(mesh: InstancedMesh, placement: RockPlacement, tint: Float32Array): void {
+    const { prototypeId, tier, matrices } = placement;
+    this.registerGroup({
       mesh,
       shapeId: this.wrapShape(prototypeId),
       baseIndex: ladderIndexOfDetail(ROCK_TIERS[RockManager.clampTier(tier)].detail),
-      count,
+      count: mesh.count,
       // The placement's buffers are ours (transferred from the worker); the
       // tint is copied because the mesh's own buffer gets compacted
       matrices,
       colors: tint.slice(),
-      maxDiameter,
+      maxDiameter: largestDiameter(matrices, mesh.count),
       bounds: this.trackedMeshes.get(mesh) ?? null,
       levels: null,
       drawn: null,
       promoted: 0,
       changed: false,
-    };
+    });
+  }
+
+  private registerGroup(group: RockGroup): void {
+    const { mesh } = group;
+    mesh.userData.maxRockDiameter = group.maxDiameter;
     this.groups.set(mesh, group);
     this.nearDirty = true;
     const onDispose = (): void => {
@@ -667,7 +667,8 @@ export class RockManager {
     if (
       !this.nearDirty &&
       moved < threshold * threshold &&
-      Math.abs(pixelsPerRadian - this.lastPixelsPerRadian) <= 1e-6 * pixelsPerRadian &&
+      Math.abs(pixelsPerRadian - this.lastPixelsPerRadian) <=
+        PROJECTION_TOLERANCE * pixelsPerRadian &&
       !this.promotedGroupHidden()
     ) {
       return false;
@@ -707,7 +708,6 @@ export class RockManager {
 
   /** Re-bucket the rocks near the camera into chunk and near meshes. */
   private rebucket(camera: Vector3, pixelsPerRadian: number): void {
-    const options = this.nearOptions;
     this.nearDirty = false;
     this.lastRebucketCamera.copy(camera);
     this.lastPixelsPerRadian = pixelsPerRadian;
@@ -718,205 +718,180 @@ export class RockManager {
       this.keyCount = new Int32Array(keyTotal);
     }
 
-    // 1. Candidates: rocks of visible groups that deserve a finer mesh
-    // (projected size above the first refinement step, with margin), plus
-    // every rock that is refined now
-    const slack = 1 + options.hysteresis;
-    const minSegment = options.pixelsPerSegment / slack;
+    this.collectCandidates();
+    this.fitDetailBudget();
+    this.resolveAvailableLevels();
+    this.refillMeshes(camera, keyTotal);
+
+    const swap = this.promotedGroups;
+    this.promotedGroups = this.nextPromotedGroups;
+    this.nextPromotedGroups = swap;
+    this.budget.meshes = this.countVisibleNearMeshes();
+    Object.assign(this.nearStats, this.budget);
+    this.evictPrototypes();
+  }
+
+  /** Keep refined rocks in the candidate set until they drop back to the base tier. */
+  private collectCandidates(): void {
+    const slack = 1 + this.nearOptions.hysteresis;
+    const minSegment = this.nearOptions.pixelsPerSegment / slack;
     this.candidateCount = 0;
     this.candidateGroups.length = 0;
     this.nextPromotedGroups.length = 0;
     for (const group of this.groups.values()) {
-      const mesh = group.mesh;
-      const parent = mesh.parent;
-      const bounds = group.bounds;
-      let near = false;
-      if (
-        mesh.visible &&
-        parent !== null &&
-        bounds &&
-        group.baseIndex < ROCK_DETAIL_LADDER.length - 1
-      ) {
-        // Farthest distance at which the group's largest rock is refined;
-        // chunk meshes sit at their chunk object's position, so the group
-        // sphere is found without touching any world matrix
-        const step = ROCK_DETAIL_LADDER[group.baseIndex + 1] + 1;
-        const reach = (group.maxDiameter * pixelsPerRadian) / (step * minSegment) + bounds.radius;
-        const dx = parent.position.x + bounds.center.x - camera.x;
-        const dy = parent.position.y + bounds.center.y - camera.y;
-        const dz = parent.position.z + bounds.center.z - camera.z;
-        near = dx * dx + dy * dy + dz * dz <= reach * reach;
+      const before = this.candidateCount;
+      if (this.withinReach(group, minSegment)) {
+        this.addCandidates(group, slack);
       }
-      if (!near) {
-        if (group.promoted > 0) {
-          this.restoreGroup(group);
-        }
-        continue;
-      }
-      mesh.updateWorldMatrix(true, false);
-      const world = mesh.matrixWorld.elements;
-      // Rocks at their chunk tier only become candidates once big enough to
-      // be refined; refined ones stay candidates until they drop back
-      const firstStep =
-        (ROCK_DETAIL_LADDER[group.baseIndex + 1] + 1) * options.pixelsPerSegment * slack;
-      const matrices = group.matrices;
-      const levels = group.levels;
-      const groupIndex = this.candidateGroups.length;
-      for (let i = 0; i < group.count; i++) {
-        const o = i * 16;
-        const dx = world[12] + matrices[o + 12] - camera.x;
-        const dy = world[13] + matrices[o + 13] - camera.y;
-        const dz = world[14] + matrices[o + 14] - camera.z;
-        const distance = Math.max(0.05, Math.sqrt(dx * dx + dy * dy + dz * dz));
-        const pixels = (rockDiameter(matrices, o) * pixelsPerRadian) / distance;
-        if (pixels < firstStep && (levels === null || levels[i] === group.baseIndex)) {
-          continue;
-        }
-        const c = this.candidateCount++;
-        this.ensureCandidateCapacity(this.candidateCount);
-        this.candidateGroup[c] = groupIndex;
-        this.candidateInstance[c] = i;
-        this.candidatePixels[c] = pixels;
-      }
-      if (this.candidateCount > 0 && this.candidateGroup[this.candidateCount - 1] === groupIndex) {
+      if (this.candidateCount > before) {
         this.candidateGroups.push(group);
       } else if (group.promoted > 0) {
         this.restoreGroup(group);
       }
     }
+  }
 
-    // 2. Levels with hysteresis; raise the pixel target until the extra
-    // triangles and near meshes fit the budget
-    let pixelsPerSegment = options.pixelsPerSegment;
-    let extra = 0;
-    let meshCount = 0;
-    let refined = 0;
-    let triangles = 0;
-    let baseTriangles = 0;
+  /** Test the group's largest rock without touching any world matrix. */
+  private withinReach(group: RockGroup, minSegment: number): boolean {
+    const camera = this.lastRebucketCamera;
+    const pixelsPerRadian = this.lastPixelsPerRadian;
+    const { mesh, bounds, baseIndex } = group;
+    const parent = mesh.parent;
+    if (!mesh.visible || !parent || !bounds || baseIndex >= ROCK_DETAIL_LADDER.length - 1) {
+      return false;
+    }
+    const step = ROCK_DETAIL_LADDER[baseIndex + 1] + 1;
+    const reach = (group.maxDiameter * pixelsPerRadian) / (step * minSegment) + bounds.radius;
+    const dx = parent.position.x + bounds.center.x - camera.x;
+    const dy = parent.position.y + bounds.center.y - camera.y;
+    const dz = parent.position.z + bounds.center.z - camera.z;
+    return dx * dx + dy * dy + dz * dz <= reach * reach;
+  }
+
+  private addCandidates(group: RockGroup, slack: number): void {
+    const camera = this.lastRebucketCamera;
+    const pixelsPerRadian = this.lastPixelsPerRadian;
+    group.mesh.updateWorldMatrix(UPDATE_PARENTS, UPDATE_CHILDREN);
+    const firstStep =
+      (ROCK_DETAIL_LADDER[group.baseIndex + 1] + 1) * this.nearOptions.pixelsPerSegment * slack;
+    const { levels } = group;
+    for (let i = 0; i < group.count; i++) {
+      const pixels = projectedDiameter(group, i, camera, pixelsPerRadian);
+      if (pixels < firstStep && (levels === null || levels[i] === group.baseIndex)) {
+        continue;
+      }
+      const c = this.candidateCount++;
+      this.ensureCandidateCapacity(this.candidateCount);
+      this.candidateGroup[c] = this.candidateGroups.length;
+      this.candidateInstance[c] = i;
+      this.candidatePixels[c] = pixels;
+    }
+  }
+
+  /** Raise the target until refined triangles and draw calls fit the budget. */
+  private fitDetailBudget(): void {
+    const { maxExtraTriangles, maxMeshes, pixelsPerSegment } = this.nearOptions;
+    const stats = this.budget;
+    stats.pixelsPerSegment = pixelsPerSegment;
     for (let round = 0; round < BUDGET_ROUNDS; round++) {
-      this.stamp++;
-      extra = 0;
-      meshCount = 0;
-      refined = 0;
-      triangles = 0;
-      baseTriangles = 0;
-      for (let c = 0; c < this.candidateCount; c++) {
-        const group = this.candidateGroups[this.candidateGroup[c]];
-        const i = this.candidateInstance[c];
-        const pixels = this.candidatePixels[c];
-        const previous = group.levels ? group.levels[i] : group.baseIndex;
-        const up = ladderIndexForPixels(pixels / slack, pixelsPerSegment, group.baseIndex);
-        const down = ladderIndexForPixels(pixels * slack, pixelsPerSegment, group.baseIndex);
-        const level = previous < up ? up : previous > down ? down : previous;
-        this.candidateLevel[c] = level;
-        if (level > group.baseIndex) {
-          refined++;
-          triangles += LADDER_TRIANGLES[level];
-          baseTriangles += LADDER_TRIANGLES[group.baseIndex];
-          const key = this.keyFor(level, group.shapeId);
-          if (this.keyStamp[key] !== this.stamp) {
-            this.keyStamp[key] = this.stamp;
-            meshCount++;
-          }
-        }
+      const meshes = this.selectLevels(stats);
+      if (stats.triangles - stats.baseTriangles <= maxExtraTriangles && meshes <= maxMeshes) {
+        return;
       }
-      extra = triangles - baseTriangles;
-      if (extra <= options.maxExtraTriangles && meshCount <= options.maxMeshes) {
-        break;
+      if (round < BUDGET_ROUNDS - 1) {
+        stats.pixelsPerSegment *= BUDGET_STEP;
       }
-      if (round === BUDGET_ROUNDS - 1) {
-        // Still over budget: keep every rock at its chunk mesh
-        for (let c = 0; c < this.candidateCount; c++) {
-          this.candidateLevel[c] = this.candidateGroups[this.candidateGroup[c]].baseIndex;
-        }
-        refined = 0;
-        triangles = 0;
-        baseTriangles = 0;
-        meshCount = 0;
-        break;
-      }
-      pixelsPerSegment *= 1.35;
     }
 
-    // 3. Resolve what can be drawn now (finest built prototype at or below
-    // the wanted level, requesting the wanted one) and count near rocks
+    // Still over budget: keep every rock at its chunk mesh.
+    for (let c = 0; c < this.candidateCount; c++) {
+      this.candidateLevel[c] = this.candidateGroups[this.candidateGroup[c]].baseIndex;
+    }
+    resetBudget(stats);
+  }
+
+  private selectLevels(stats: NearDetailStats): number {
     this.stamp++;
-    const usedKeys = this.stamp;
+    let meshes = 0;
+    resetBudget(stats);
     for (let c = 0; c < this.candidateCount; c++) {
       const group = this.candidateGroups[this.candidateGroup[c]];
-      const i = this.candidateInstance[c];
-      if (group.levels === null || group.drawn === null) {
-        group.levels = new Uint8Array(group.count).fill(group.baseIndex);
-        group.drawn = new Uint8Array(group.count).fill(group.baseIndex);
-      }
-      const before = group.drawn[i];
-      const level = this.candidateLevel[c];
-      group.levels[i] = level;
-      let drawn = level;
-      while (drawn > group.baseIndex && !this.prototypes.has(this.keyFor(drawn, group.shapeId))) {
-        drawn--;
-      }
-      if (drawn !== level) {
-        this.requestPrototype(group.shapeId, level);
-      }
-      group.drawn[i] = drawn;
-      if (drawn !== before) {
-        group.changed = true;
-      }
-      if (drawn > group.baseIndex) {
-        const key = this.keyFor(drawn, group.shapeId);
-        if (this.keyStamp[key] !== usedKeys) {
-          this.keyStamp[key] = usedKeys;
-          this.keyCount[key] = 0;
-        }
-        this.keyCount[key]++;
-      }
+      const level = this.desiredLevel(group, c);
+      this.candidateLevel[c] = level;
+      if (level <= group.baseIndex) continue;
+      stats.refinedRocks++;
+      stats.triangles += LADDER_TRIANGLES[level];
+      stats.baseTriangles += LADDER_TRIANGLES[group.baseIndex];
+      if (this.markFirstUse(this.keyFor(level, group.shapeId))) meshes++;
     }
+    return meshes;
+  }
 
-    // 4. Size the near meshes, then refill them and compact the chunk meshes
-    const anchorX = Math.round(camera.x);
-    const anchorY = Math.round(camera.y);
-    const anchorZ = Math.round(camera.z);
-    this.nearRoot.position.set(anchorX, anchorY, anchorZ);
+  private markFirstUse(key: number): boolean {
+    if (this.keyStamp[key] === this.stamp) return false;
+    this.keyStamp[key] = this.stamp;
+    return true;
+  }
+
+  private desiredLevel(group: RockGroup, candidate: number): number {
+    const slack = 1 + this.nearOptions.hysteresis;
+    const { pixelsPerSegment } = this.budget;
+    const pixels = this.candidatePixels[candidate];
+    const previous = group.levels?.[this.candidateInstance[candidate]] ?? group.baseIndex;
+    const up = ladderIndexForPixels(pixels / slack, pixelsPerSegment, group.baseIndex);
+    const down = ladderIndexForPixels(pixels * slack, pixelsPerSegment, group.baseIndex);
+    return previous < up ? up : previous > down ? down : previous;
+  }
+
+  /** Count near instances at the finest currently built level. */
+  private resolveAvailableLevels(): void {
+    this.stamp++;
+    for (let c = 0; c < this.candidateCount; c++) {
+      const group = this.candidateGroups[this.candidateGroup[c]];
+      const drawn = this.resolveCandidate(group, c);
+      if (drawn <= group.baseIndex) continue;
+      const key = this.keyFor(drawn, group.shapeId);
+      if (this.markFirstUse(key)) this.keyCount[key] = 0;
+      this.keyCount[key]++;
+    }
+  }
+
+  private resolveCandidate(group: RockGroup, candidate: number): number {
+    if (group.levels === null || group.drawn === null) {
+      group.levels = new Uint8Array(group.count).fill(group.baseIndex);
+      group.drawn = new Uint8Array(group.count).fill(group.baseIndex);
+    }
+    const i = this.candidateInstance[candidate];
+    const level = this.candidateLevel[candidate];
+    group.levels[i] = level;
+    let drawn = level;
+    while (drawn > group.baseIndex && !this.prototypes.has(this.keyFor(drawn, group.shapeId))) {
+      drawn--;
+    }
+    if (drawn !== level) this.requestPrototype(group, level);
+    if (drawn !== group.drawn[i]) group.changed = true;
+    group.drawn[i] = drawn;
+    return drawn;
+  }
+
+  private refillMeshes(camera: Vector3, keyTotal: number): void {
+    const anchor = this.nearRoot.position.copy(camera).round();
     this.nearRoot.updateMatrix();
     for (const near of this.nearMeshes.values()) {
       near.mesh.count = 0;
     }
     for (let key = 0; key < keyTotal; key++) {
-      if (this.keyStamp[key] === usedKeys) {
-        this.prepareNearMesh(key, this.keyCount[key]);
+      if (this.keyStamp[key] === this.stamp) {
+        this.prepareNearMesh(key);
         this.lastUsed.set(key, this.rebucketCount);
       }
     }
     for (const group of this.candidateGroups) {
-      this.writeGroup(group, anchorX, anchorY, anchorZ);
+      this.writeGroup(group, anchor);
     }
     for (const near of this.nearMeshes.values()) {
-      const mesh = near.mesh;
-      mesh.visible = mesh.count > 0;
-      if (mesh.count > 0) {
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) {
-          mesh.instanceColor.needsUpdate = true;
-        }
-        mesh.computeBoundingSphere();
-        if (mesh.boundingSphere) {
-          near.bounds.center.copy(mesh.boundingSphere.center);
-          near.bounds.radius = mesh.boundingSphere.radius;
-        }
-      }
+      refreshNearMesh(near);
     }
-
-    const swap = this.promotedGroups;
-    this.promotedGroups = this.nextPromotedGroups;
-    this.nextPromotedGroups = swap;
-    const stats = this.nearStats;
-    stats.refinedRocks = refined;
-    stats.meshes = this.countVisibleNearMeshes();
-    stats.triangles = triangles;
-    stats.baseTriangles = baseTriangles;
-    stats.pixelsPerSegment = pixelsPerSegment;
-    this.evictPrototypes();
   }
 
   private countVisibleNearMeshes(): number {
@@ -930,15 +905,14 @@ export class RockManager {
   }
 
   /** Make sure the near mesh of a key exists with room for `needed` rocks. */
-  private prepareNearMesh(key: number, needed: number): void {
+  private prepareNearMesh(key: number): void {
+    const needed = this.keyCount[key];
     const existing = this.nearMeshes.get(key);
     if (existing && existing.capacity >= needed) {
       return;
     }
-    let capacity = existing ? existing.capacity : NEAR_MESH_MIN_CAPACITY;
-    while (capacity < needed) {
-      capacity *= 2;
-    }
+    let capacity = existing?.capacity ?? NEAR_MESH_MIN_CAPACITY;
+    while (capacity < needed) capacity *= 2;
     const geometry = this.prototypes.get(key);
     if (!geometry) {
       return;
@@ -947,87 +921,56 @@ export class RockManager {
       this.nearRoot.remove(existing.mesh);
       existing.mesh.dispose();
     }
-    const mesh = new InstancedMesh(geometry, this.material, capacity);
-    mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
-    mesh.layers.enable(SHADOW_CASTER_LAYER);
-    mesh.frustumCulled = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.count = 0;
-    mesh.visible = false;
+    const mesh = this.createNearMesh(geometry, capacity);
     const bounds: TrackedBounds = { center: new Vector3(), radius: 0 };
     this.trackMesh(mesh, bounds);
     this.nearRoot.add(mesh);
     this.nearMeshes.set(key, { mesh, key, capacity, bounds });
   }
 
+  private createNearMesh(geometry: BufferGeometry, capacity: number): InstancedMesh {
+    const mesh = new InstancedMesh(geometry, this.material, capacity);
+    mesh.instanceColor = new InstancedBufferAttribute(
+      new Float32Array(capacity * COLOR_CHANNELS),
+      COLOR_CHANNELS
+    );
+    mesh.layers.enable(SHADOW_CASTER_LAYER);
+    mesh.frustumCulled = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.count = 0;
+    mesh.visible = false;
+    return mesh;
+  }
+
   /**
    * Rewrite a candidate group: rocks at their chunk tier are compacted into
    * the chunk mesh, refined rocks are appended to their near mesh.
    */
-  private writeGroup(group: RockGroup, anchorX: number, anchorY: number, anchorZ: number): void {
-    const drawn = group.drawn;
-    if (drawn === null) {
-      return;
-    }
-    const mesh = group.mesh;
-    const target = mesh.instanceMatrix.array;
-    const tint = mesh.instanceColor?.array;
-    const world = mesh.matrixWorld.elements;
-    const offsetX = world[12] - anchorX;
-    const offsetY = world[13] - anchorY;
-    const offsetZ = world[14] - anchorZ;
-    const compact = group.changed;
+  private writeGroup(group: RockGroup, anchor: Vector3): void {
+    const { drawn, mesh, changed } = group;
+    if (drawn === null) return;
     group.changed = false;
     let kept = 0;
     let promoted = 0;
     for (let i = 0; i < group.count; i++) {
-      const from = i * 16;
       if (drawn[i] === group.baseIndex) {
-        if (!compact) {
-          kept++;
-          continue;
-        }
-        const to = kept * 16;
-        for (let k = 0; k < 16; k++) {
-          target[to + k] = group.matrices[from + k];
-        }
-        if (tint) {
-          tint[kept * 3] = group.colors[i * 3];
-          tint[kept * 3 + 1] = group.colors[i * 3 + 1];
-          tint[kept * 3 + 2] = group.colors[i * 3 + 2];
-        }
+        if (changed) copyInstance(group, i, mesh, kept);
         kept++;
         continue;
       }
       const near = this.nearMeshes.get(this.keyFor(drawn[i], group.shapeId));
-      if (!near) {
-        continue;
-      }
+      if (!near) continue;
+      appendNearInstance(group, i, near.mesh, anchor);
       promoted++;
-      const nearMesh = near.mesh;
-      const slot = nearMesh.count++;
-      const matrix = nearMesh.instanceMatrix.array;
-      const to = slot * 16;
-      for (let k = 0; k < 16; k++) {
-        matrix[to + k] = group.matrices[from + k];
-      }
-      matrix[to + 12] += offsetX;
-      matrix[to + 13] += offsetY;
-      matrix[to + 14] += offsetZ;
-      const colors = nearMesh.instanceColor?.array;
-      if (colors) {
-        colors[slot * 3] = group.colors[i * 3];
-        colors[slot * 3 + 1] = group.colors[i * 3 + 1];
-        colors[slot * 3 + 2] = group.colors[i * 3 + 2];
-      }
     }
-    if (compact) {
+    if (changed) {
       mesh.count = kept;
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) {
-        mesh.instanceColor.needsUpdate = true;
-      }
+      markInstancesChanged(mesh);
     }
+    this.recordPromotions(group, promoted);
+  }
+
+  private recordPromotions(group: RockGroup, promoted: number): void {
     group.promoted = promoted;
     if (promoted > 0) {
       this.nextPromotedGroups.push(group);
@@ -1044,7 +987,7 @@ export class RockManager {
     group.promoted = 0;
     group.changed = false;
     const mesh = group.mesh;
-    mesh.instanceMatrix.array.set(group.matrices.subarray(0, group.count * 16));
+    mesh.instanceMatrix.array.set(group.matrices.subarray(0, group.count * MATRIX_SIZE));
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) {
       mesh.instanceColor.array.set(group.colors);
@@ -1054,7 +997,8 @@ export class RockManager {
   }
 
   /** Start building a fine prototype off the main thread, if not already. */
-  private requestPrototype(shapeId: number, ladderIndex: number): void {
+  private requestPrototype(group: RockGroup, ladderIndex: number): void {
+    const { shapeId } = group;
     const key = this.keyFor(ladderIndex, shapeId);
     if (
       this.prototypes.has(key) ||
@@ -1066,24 +1010,28 @@ export class RockManager {
     }
     this.pendingBuilds.add(key);
     this.buildPrototypeAsync(shapeId, ROCK_DETAIL_LADDER[ladderIndex]).then(
-      (geometry) => {
-        this.pendingBuilds.delete(key);
-        if (this.disposed || this.prototypes.has(key)) {
-          geometry.dispose();
-          return;
-        }
-        this.prototypes.set(key, geometry);
-        this.lastUsed.set(key, this.rebucketCount);
-        this.nearDirty = true;
-      },
-      (error: unknown) => {
-        this.pendingBuilds.delete(key);
-        this.failedBuilds.add(key);
-        // Retrying would fail the same way; the rock keeps a coarser mesh
-        console.warn('Rock prototype build failed', error);
-        this.nearDirty = true;
-      }
+      (geometry) => this.finishPrototype(key, geometry),
+      (error: unknown) => this.failPrototype(key, error)
     );
+  }
+
+  private finishPrototype(key: number, geometry: BufferGeometry): void {
+    this.pendingBuilds.delete(key);
+    if (this.disposed || this.prototypes.has(key)) {
+      geometry.dispose();
+      return;
+    }
+    this.prototypes.set(key, geometry);
+    this.lastUsed.set(key, this.rebucketCount);
+    this.nearDirty = true;
+  }
+
+  private failPrototype(key: number, error: unknown): void {
+    this.pendingBuilds.delete(key);
+    this.failedBuilds.add(key);
+    // Retrying would fail the same way; the rock keeps a coarser mesh
+    console.warn('Rock prototype build failed', error);
+    this.nearDirty = true;
   }
 
   /** Number of fine prototypes being built. Exposed for tests/diagnostics. */
@@ -1110,16 +1058,20 @@ export class RockManager {
     }
     evictable.sort((a, b) => (this.lastUsed.get(a) ?? 0) - (this.lastUsed.get(b) ?? 0));
     for (const key of evictable.slice(0, excess)) {
-      const near = this.nearMeshes.get(key);
-      if (near) {
-        this.nearRoot.remove(near.mesh);
-        near.mesh.dispose();
-        this.nearMeshes.delete(key);
-      }
-      this.prototypes.get(key)?.dispose();
-      this.prototypes.delete(key);
-      this.lastUsed.delete(key);
+      this.evictPrototype(key);
     }
+  }
+
+  private evictPrototype(key: number): void {
+    const near = this.nearMeshes.get(key);
+    if (near) {
+      this.nearRoot.remove(near.mesh);
+      near.mesh.dispose();
+      this.nearMeshes.delete(key);
+    }
+    this.prototypes.get(key)?.dispose();
+    this.prototypes.delete(key);
+    this.lastUsed.delete(key);
   }
 
   /**
@@ -1154,16 +1106,8 @@ export class RockManager {
         continue;
       }
 
-      // World-space sphere center (meshes only ever carry translations from
-      // their parent chunk LOD object or the near-detail root)
-      mesh.updateWorldMatrix(true, false);
-      _worldCenter.copy(base.center).applyMatrix4(mesh.matrixWorld);
-
-      const dx = cameraPosition.x - _worldCenter.x;
-      const dz = cameraPosition.z - _worldCenter.z;
-      const horizontalDistance = Math.sqrt(dx * dx + dz * dz);
-
-      const range = curvatureDropRange(horizontalDistance, base.radius, planetRadius);
+      const distance = horizontalDistance(mesh, base, cameraPosition);
+      const range = curvatureDropRange(distance, base.radius, planetRadius);
       applyCurvatureDropToSphere(mesh.boundingSphere, base.center, base.radius, range);
     }
   }
@@ -1238,6 +1182,95 @@ export class RockManager {
  */
 function rockDiameter(matrices: Float32Array, offset: number): number {
   const x = Math.hypot(matrices[offset], matrices[offset + 1], matrices[offset + 2]);
-  const z = Math.hypot(matrices[offset + 8], matrices[offset + 9], matrices[offset + 10]);
+  const zOffset = offset + MATRIX_Z_AXIS;
+  const z = Math.hypot(matrices[zOffset], matrices[zOffset + 1], matrices[zOffset + 2]);
   return Math.max(x, z);
+}
+
+function projectedDiameter(
+  group: RockGroup,
+  index: number,
+  camera: Vector3,
+  pixelsPerRadian: number
+): number {
+  const world = group.mesh.matrixWorld.elements;
+  const offset = index * MATRIX_SIZE;
+  const { matrices } = group;
+  const dx = world[TRANSLATION_X] + matrices[offset + TRANSLATION_X] - camera.x;
+  const dy = world[TRANSLATION_Y] + matrices[offset + TRANSLATION_Y] - camera.y;
+  const dz = world[TRANSLATION_Z] + matrices[offset + TRANSLATION_Z] - camera.z;
+  const distance = Math.max(MIN_CAMERA_DISTANCE, Math.sqrt(dx * dx + dy * dy + dz * dz));
+  return (rockDiameter(matrices, offset) * pixelsPerRadian) / distance;
+}
+
+/** Copy a placement without creating a subarray view per matrix or color. */
+function copyInstance(group: RockGroup, index: number, mesh: InstancedMesh, slot: number): void {
+  const target = mesh.instanceMatrix.array;
+  const from = index * MATRIX_SIZE;
+  const to = slot * MATRIX_SIZE;
+  for (let k = 0; k < MATRIX_SIZE; k++) {
+    target[to + k] = group.matrices[from + k];
+  }
+  const tint = mesh.instanceColor?.array;
+  if (tint) {
+    for (let channel = 0; channel < COLOR_CHANNELS; channel++) {
+      tint[slot * COLOR_CHANNELS + channel] = group.colors[index * COLOR_CHANNELS + channel];
+    }
+  }
+}
+
+function appendNearInstance(
+  group: RockGroup,
+  index: number,
+  mesh: InstancedMesh,
+  anchor: Vector3
+): void {
+  const slot = mesh.count++;
+  copyInstance(group, index, mesh, slot);
+  const world = group.mesh.matrixWorld.elements;
+  const matrix = mesh.instanceMatrix.array;
+  const to = slot * MATRIX_SIZE;
+  matrix[to + TRANSLATION_X] += world[TRANSLATION_X] - anchor.x;
+  matrix[to + TRANSLATION_Y] += world[TRANSLATION_Y] - anchor.y;
+  matrix[to + TRANSLATION_Z] += world[TRANSLATION_Z] - anchor.z;
+}
+
+function markInstancesChanged(mesh: InstancedMesh): void {
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+}
+
+function refreshNearMesh(near: NearMesh): void {
+  const { mesh, bounds } = near;
+  mesh.visible = mesh.count > 0;
+  if (!mesh.visible) return;
+  markInstancesChanged(mesh);
+  mesh.computeBoundingSphere();
+  if (mesh.boundingSphere) {
+    bounds.center.copy(mesh.boundingSphere.center);
+    bounds.radius = mesh.boundingSphere.radius;
+  }
+}
+
+function horizontalDistance(mesh: InstancedMesh, base: TrackedBounds, camera: Vector3): number {
+  // Meshes carry only translations from their chunk LOD object or the near-detail root.
+  mesh.updateWorldMatrix(UPDATE_PARENTS, UPDATE_CHILDREN);
+  _worldCenter.copy(base.center).applyMatrix4(mesh.matrixWorld);
+  const dx = camera.x - _worldCenter.x;
+  const dz = camera.z - _worldCenter.z;
+  return Math.sqrt(dx * dx + dz * dz);
+}
+
+function resetBudget(stats: NearDetailStats): void {
+  stats.refinedRocks = 0;
+  stats.triangles = 0;
+  stats.baseTriangles = 0;
+}
+
+function largestDiameter(matrices: Float32Array, count: number): number {
+  let largest = 0;
+  for (let i = 0; i < count; i++) {
+    largest = Math.max(largest, rockDiameter(matrices, i * MATRIX_SIZE));
+  }
+  return largest;
 }
