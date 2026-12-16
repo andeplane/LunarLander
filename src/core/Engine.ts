@@ -325,57 +325,57 @@ export class Engine extends RenderSurface {
         });
     }
   }
+
   private updateLighting(deltaTime: number) {
     // Update celestial system (sun, Earth, curvature)
-    if (this.celestialSystem) {
-      this.celestialSystem.update(this.camera.position, deltaTime);
+    if (!this.celestialSystem) return;
+    this.celestialSystem.update(this.camera.position, deltaTime);
 
-      // Update sun direction and horizon fade for terrain and rocks
-      // Use getSunDirectionForTerrain() which gives direction TO the sun
-      if (this.chunkManager) {
-        const sunDirection = this.celestialSystem.getSunDirectionForTerrain();
-        const sunHorizonFade = this.celestialSystem.getSunHorizonFade();
-        this.chunkManager.setSunDirection(sunDirection);
-        this.chunkManager.setSunHorizonFade(sunHorizonFade);
+    // Update sun direction and horizon fade for terrain and rocks
+    // Use getSunDirectionForTerrain() which gives direction TO the sun
+    if (!this.chunkManager) return;
+    const sunDirection = this.celestialSystem.getSunDirectionForTerrain();
+    const sunHorizonFade = this.celestialSystem.getSunHorizonFade();
+    this.chunkManager.setSunDirection(sunDirection);
+    this.chunkManager.setSunHorizonFade(sunHorizonFade);
 
-        this.camera.getWorldDirection(this.cameraForward);
-        const adapted = this.viewAdaptation.update(
-          {
-            forward: this.cameraForward,
-            fovY: THREE.MathUtils.degToRad(this.camera.fov),
-            aspect: this.camera.aspect,
-            sunDirection,
-            sunHorizonFade,
-            earthDirection: this.celestialSystem.getEarthDirectionForObserver(),
-          },
-          deltaTime
-        );
-        this.celestialSystem.setStarVisibility(adapted.starVisibility);
-        const exposure = exposureForSun(sunDirection.y, sunHorizonFade) * adapted.exposureScale;
-        // Small steps keep the render going while the eye is still adapting
-        if (Math.abs(exposure - this.renderer.toneMappingExposure) > 1e-4) {
-          this.renderer.toneMappingExposure = exposure;
-          this.requestRender();
-        }
+    this.camera.getWorldDirection(this.cameraForward);
+    const adapted = this.viewAdaptation.update(
+      {
+        forward: this.cameraForward,
+        fovY: THREE.MathUtils.degToRad(this.camera.fov),
+        aspect: this.camera.aspect,
+        sunDirection,
+        sunHorizonFade,
+        earthDirection: this.celestialSystem.getEarthDirectionForObserver(),
+      },
+      deltaTime
+    );
+    this.celestialSystem.setStarVisibility(adapted.starVisibility);
+    const exposure = exposureForSun(sunDirection.y, sunHorizonFade) * adapted.exposureScale;
+    // Small steps keep the render going while the eye is still adapting
+    if (Math.abs(exposure - this.renderer.toneMappingExposure) > 1e-4) {
+      this.renderer.toneMappingExposure = exposure;
+      this.requestRender();
+    }
 
-        // Decide whether a shadow cascade needs re-rendering this frame
-        const shadowState = this.sunShadowState;
-        const curvatureOn = this.chunkManager.getMaterial().getParam('enableCurvature');
-        shadowState.cameraPosition.copy(this.camera.position);
-        shadowState.groundHeight =
-          this.chunkManager.getHeightAt(this.camera.position.x, this.camera.position.z) ??
-          shadowState.groundHeight;
-        shadowState.sunDirection.copy(sunDirection);
-        shadowState.sunVisible = sunHorizonFade > 0.001;
-        shadowState.terrainRevision = this.chunkManager.getTerrainRevision();
-        shadowState.nearCasterRevision = this.chunkManager.getNearCasterRevision();
-        shadowState.planetRadius = curvatureOn ? this.celestialSystem.getPlanetRadius() : null;
-        if (this.sunShadows.plan(shadowState)) {
-          this.requestRender();
-        }
-      }
+    // Decide whether a shadow cascade needs re-rendering this frame
+    const shadowState = this.sunShadowState;
+    const curvatureOn = this.chunkManager.getMaterial().getParam('enableCurvature');
+    shadowState.cameraPosition.copy(this.camera.position);
+    shadowState.groundHeight =
+      this.chunkManager.getHeightAt(this.camera.position.x, this.camera.position.z) ??
+      shadowState.groundHeight;
+    shadowState.sunDirection.copy(sunDirection);
+    shadowState.sunVisible = sunHorizonFade > 0.001;
+    shadowState.terrainRevision = this.chunkManager.getTerrainRevision();
+    shadowState.nearCasterRevision = this.chunkManager.getNearCasterRevision();
+    shadowState.planetRadius = curvatureOn ? this.celestialSystem.getPlanetRadius() : null;
+    if (this.sunShadows.plan(shadowState)) {
+      this.requestRender();
     }
   }
+
   private update(deltaTime: number) {
     if (this.debugKeysEnabled) this.handleDebugKeys();
     // Pause handling: while paused, freeze mode logic and physics but keep
@@ -389,19 +389,13 @@ export class Engine extends RenderSurface {
 
     // Update active mode (flight control / lander control / menu drift).
     // ModeManager itself skips the mode update while paused.
-    if (this.modeManager) {
-      this.modeManager.update(deltaTime);
-    }
+    this.modeManager?.update(deltaTime);
 
     // Update chunk manager with camera position
-    if (this.chunkManager) {
-      this.chunkManager.update(this.camera.position, this.renderer.domElement.height);
-    }
+    this.chunkManager?.update(this.camera.position, this.renderer.domElement.height);
 
     // Update terrain colliders (must happen before physics step)
-    if (this.terrainColliderManager) {
-      this.terrainColliderManager.update(this.camera.position);
-    }
+    this.terrainColliderManager?.update(this.camera.position);
 
     // Update physics simulation (skipped while paused)
     // If physics objects are moving, request render
@@ -412,10 +406,10 @@ export class Engine extends RenderSurface {
       }
     }
 
-    this.updateLighting(deltaTime); // Update input manager (clear just-pressed keys)
-    if (this.inputManager) {
-      this.inputManager.update();
-    }
+    this.updateLighting(deltaTime);
+
+    // Update input manager (clear just-pressed keys)
+    this.inputManager?.update();
 
     // Update stats display
     this.updateStatsDisplay(deltaTime);

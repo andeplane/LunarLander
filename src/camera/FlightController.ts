@@ -263,37 +263,36 @@ export class FlightController {
   }
 
   private constrainToTerrain(terrainHeight: number | null): void {
-    // Prevent collision with terrain
-    if (this.chunkManager) {
-      // 1. Ensure current altitude is respected (prevents sinking if terrain loads under us)
-      // (the camera has not moved since terrainHeight was sampled)
-      if (terrainHeight !== null) {
-        const minHeight = terrainHeight + this.config.minAltitudeAGL;
-        if (this.camera.position.y < minHeight) {
-          this.camera.position.y = minHeight;
-          // Sync targetPosition if we were forced up
-          this.targetPosition.y = Math.max(this.targetPosition.y, minHeight);
-        }
+    if (!this.chunkManager) return;
+    // 1. Ensure current altitude is respected (prevents sinking if terrain loads under us)
+    // (the camera has not moved since terrainHeight was sampled)
+    if (terrainHeight !== null) {
+      const minHeight = terrainHeight + this.config.minAltitudeAGL;
+      if (this.camera.position.y < minHeight) {
+        this.camera.position.y = minHeight;
+        // Sync targetPosition if we were forced up
+        this.targetPosition.y = Math.max(this.targetPosition.y, minHeight);
       }
+    }
 
-      // 2. Check target position for future collision
-      const targetTerrainHeight = this.chunkManager.getHeightAt(
-        this.targetPosition.x,
-        this.targetPosition.z
-      );
-      if (targetTerrainHeight !== null) {
-        const minHeight = targetTerrainHeight + this.config.minAltitudeAGL;
-        if (this.targetPosition.y < minHeight) {
-          this.targetPosition.y = minHeight;
+    // 2. Check target position for future collision
+    const targetTerrainHeight = this.chunkManager.getHeightAt(
+      this.targetPosition.x,
+      this.targetPosition.z
+    );
+    if (targetTerrainHeight !== null) {
+      const minHeight = targetTerrainHeight + this.config.minAltitudeAGL;
+      if (this.targetPosition.y < minHeight) {
+        this.targetPosition.y = minHeight;
 
-          // Zero out downward velocity component if we hit the floor
-          if (this.velocity.y < 0) {
-            this.velocity.y = 0;
-          }
+        // Zero out downward velocity component if we hit the floor
+        if (this.velocity.y < 0) {
+          this.velocity.y = 0;
         }
       }
     }
   }
+
   /**
    * Handle movement input (keyboard and/or touch)
    */

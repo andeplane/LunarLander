@@ -454,31 +454,34 @@ export class LanderMode implements GameMode {
 
     this.trackTouchdown(sample, legsDown);
   }
+
   private trackTouchdown(sample: LanderStepSample, legsDown: boolean) {
     if (legsDown) {
       this.windowOpen = true;
       this.worstVSpeed = Math.max(this.worstVSpeed, sample.impactVerticalSpeed);
       this.worstDrift = Math.max(this.worstDrift, sample.impactDriftSpeed);
     }
-    if (this.windowOpen) {
-      this.worstTilt = Math.max(this.worstTilt, sample.tiltDeg);
+    if (!this.windowOpen) return;
+    this.worstTilt = Math.max(this.worstTilt, sample.tiltDeg);
 
-      // Rest detection: any leg down + a full second of near-zero speed.
-      // (On rough heightfield terrain the craft legitimately rests on 2–3
-      // feet; requiring more would leave landed craft waiting forever.
-      // A perched/wedged rest still grades — tilt exposes it.)
-      if (sample.legContactCount >= 1 && sample.speed < LANDER_CONFIG.touchdown.restSpeed) {
-        this.restTime += sample.dt;
-        if (this.restTime >= LANDER_CONFIG.touchdown.stabilityTimeS) {
-          this.evaluateLanding();
-        }
-      } else {
-        this.restTime = 0;
+    // Rest detection: any leg down + a full second of near-zero speed.
+    // (On rough heightfield terrain the craft legitimately rests on 2–3
+    // feet; requiring more would leave landed craft waiting forever.
+    // A perched/wedged rest still grades — tilt exposes it.)
+    if (sample.legContactCount >= 1 && sample.speed < LANDER_CONFIG.touchdown.restSpeed) {
+      this.restTime += sample.dt;
+      if (this.restTime >= LANDER_CONFIG.touchdown.stabilityTimeS) {
+        this.evaluateLanding();
       }
+    } else {
+      this.restTime = 0;
     }
   }
 
-  private buildStats(bodyContact: boolean, tippedOver: boolean): TouchdownStats {
+  private buildStats({
+    bodyContact,
+    tippedOver,
+  }: Pick<TouchdownStats, 'bodyContact' | 'tippedOver'>): TouchdownStats {
     const body = this.parts.body;
     const sampler = this.parts.sampler;
     const pad = this.pad;
@@ -504,7 +507,7 @@ export class LanderMode implements GameMode {
 
   private evaluateLanding(): void {
     if (!this.mission) return;
-    const stats = this.buildStats(false, false);
+    const stats = this.buildStats({ bodyContact: false, tippedOver: false });
     const grade = gradeLanding(stats);
     if (grade === 'crash') {
       const limits = LANDER_CONFIG.touchdown;
@@ -540,7 +543,7 @@ export class LanderMode implements GameMode {
 
   private finishCrash(): void {
     if (this.phase !== 'crashed' || !this.mission) return;
-    const stats = this.buildStats(true, this.worstTilt > TIP_OVER_DEG);
+    const stats = this.buildStats({ bodyContact: true, tippedOver: this.worstTilt > TIP_OVER_DEG });
     this.phase = 'debrief';
     this.showDebrief(stats);
   }

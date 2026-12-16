@@ -100,16 +100,17 @@ export class TerrainColliderManager {
   private physicsCap(chunk: Chunk, cameraPosition: Vector3): number {
     // A wheel is only 81 cm across. Keep sub-metre height samples in the
     // occupied chunk and across approaching borders while surface driving.
-    let cap = PHYSICS_RESOLUTION_CAP;
-    if (this.surfaceDriving) {
-      const [gx, gz] = parseGridKey(chunk.gridKey);
-      const nearX = Math.abs(cameraPosition.x - gx * this.chunkWidth) < this.chunkWidth / 2 + 18;
-      const nearZ = Math.abs(cameraPosition.z - gz * this.chunkDepth) < this.chunkDepth / 2 + 18;
-      if (nearX && nearZ) cap = 512;
-    }
-
-    return cap;
+    if (!this.surfaceDriving) return PHYSICS_RESOLUTION_CAP;
+    const borderMargin = 18;
+    const drivingResolution = 512;
+    const [gx, gz] = parseGridKey(chunk.gridKey);
+    const nearX =
+      Math.abs(cameraPosition.x - gx * this.chunkWidth) < this.chunkWidth / 2 + borderMargin;
+    const nearZ =
+      Math.abs(cameraPosition.z - gz * this.chunkDepth) < this.chunkDepth / 2 + borderMargin;
+    return nearX && nearZ ? drivingResolution : PHYSICS_RESOLUTION_CAP;
   }
+
   private updateChunkCollider(chunk: Chunk, cameraPosition: Vector3): void {
     // Sample from the coarsest built mesh at/above the physics cap (all such
     // meshes produce bit-identical heightfields), NOT the displayed LOD:
@@ -134,22 +135,18 @@ export class TerrainColliderManager {
       existing.physicsResolution !== physicsResolution ||
       existing.excavationRevision !== chunk.excavationRevision;
 
-    if (needsRebuild) {
-      // Build-then-swap: only replace the old collider once the new one is
-      // valid, so a failed rebuild never leaves the chunk colliderless
-      const collider = this.createHeightfieldCollider(chunk, mesh, sourceLod, physicsResolution);
-      if (collider) {
-        if (existing) {
-          this.removeChunkCollider(existing);
-        }
-        this.colliders.set(chunk.gridKey, collider);
-      }
-      // On failure the previous collider (if any) is kept so balls don't
-      // fall through; the rebuild retries once the mesh becomes valid.
-    } else if (existing.lodLevel !== sourceLod) {
-      // Same effective heightfield, just track the new source LOD level
-      existing.lodLevel = sourceLod;
+    if (!needsRebuild) {
+      // The heightfield is unchanged, but the source LOD can still change.
+      if (existing.lodLevel !== sourceLod) existing.lodLevel = sourceLod;
+      return;
     }
+
+    // Build before swapping so an invalid mesh keeps its current collider.
+    // The next update retries once the mesh becomes valid.
+    const collider = this.createHeightfieldCollider(chunk, mesh, sourceLod, physicsResolution);
+    if (!collider) return;
+    if (existing) this.removeChunkCollider(existing);
+    this.colliders.set(chunk.gridKey, collider);
   }
 
   /**
