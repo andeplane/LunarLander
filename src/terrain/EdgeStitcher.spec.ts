@@ -400,6 +400,18 @@ describe(computeStitchedIndices.name, () => {
   });
 
   describe('when multiple neighbors have lower LOD', () => {
+    it('emits one consistently wound corner triangle per side on the smallest stitched grid', () => {
+      // On a 3 by 3 vertex grid all four sides share the single interior vertex (4).
+      const neighbors = { north: 1, south: 1, east: 1, west: 1 };
+      const indices = computeStitchedIndices(2, neighbors, 0, [2, 1]);
+      expect(extractTriangles(indices)).toEqual([
+        [0, 4, 2],
+        [4, 6, 8],
+        [0, 6, 4],
+        [2, 4, 8],
+      ]);
+    });
+
     it('generates valid indices with two adjacent lower neighbors', () => {
       expectValidStitch({ north: 1, south: 0, east: 1, west: 0 });
     });

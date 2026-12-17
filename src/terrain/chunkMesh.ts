@@ -7,7 +7,7 @@
  *              * terrainDisplacementStrength(smoothLowerPlanes)
  *          + craters(worldX, worldZ)
  *
- * (the point-sampling halves are sampleHeightFromVertices in ChunkWorker.ts
+ * (the point-sampling halves are sampleChunkHeight in ChunkWorker.ts
  * and heightSampler.ts). It works directly on typed arrays instead of going
  * through a PlaneGeometry: heights are evaluated on the chunk grid extended
  * by a one-vertex skirt, craters are rasterized into that grid, and normals

@@ -3,7 +3,7 @@
  *
  * Reproduces EXACTLY the height pipeline the chunk worker uses to build
  * terrain meshes (see ChunkWorker.ts: setupHeightSampler / setupCraterCache /
- * sampleHeightFromVertices):
+ * sampleChunkHeight):
  *
  *   height = createTerrainEvaluator(args)(localX, localZ)
  *              * terrainDisplacementStrength(smoothLowerPlanes)
@@ -79,7 +79,7 @@ export function createHeightSampler(config: HeightSamplerConfig): TerrainHeightS
   const chunkDepth = config.depth;
 
   // Same strength multiplier as displaceY() applies in generateTerrain
-  // (see sampleHeightFromVertices in ChunkWorker.ts)
+  // (see sampleChunkHeight in ChunkWorker.ts)
   const strength = terrainDisplacementStrength(config.smoothLowerPlanes);
 
   // Identical CraterParams construction to handleChunkMessage in ChunkWorker.ts
@@ -144,7 +144,7 @@ export function createHeightSampler(config: HeightSamplerConfig): TerrainHeightS
     const chunk = chunkAt(worldX, worldZ);
 
     // Terrain evaluator takes chunk-local coordinates (posX/posZ are baked
-    // into its args), exactly like sampleHeightFromVertices in the worker
+    // into its args), exactly like sampleChunkHeight in the worker
     const baseHeight = chunk.evaluator(worldX - chunk.originX, worldZ - chunk.originZ) * strength;
 
     // Craters take world coordinates

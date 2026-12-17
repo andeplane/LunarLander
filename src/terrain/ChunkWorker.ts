@@ -9,6 +9,7 @@ import {
   generateCratersForRegion,
   sampleCraterIndex,
 } from './craters';
+import { writeGridQuads } from './gridIndices';
 import { placeRocks, type RockPlacement } from './rockPlacement';
 import { createTerrainEvaluator, type TerrainArgs, terrainDisplacementStrength } from './terrain';
 
@@ -124,15 +125,7 @@ function setupCraterCache(terrainArgs: TerrainArgs): void {
  *
  * Now includes crater modifications for unified height function.
  */
-function sampleHeightFromVertices(
-  _positions: ArrayLike<number> | null,
-  _resolution: number,
-  _chunkWidth: number,
-  _chunkDepth: number,
-  x: number,
-  z: number,
-  smoothLowerPlanes: number
-): number {
+function sampleChunkHeight(x: number, z: number, smoothLowerPlanes: number): number {
   if (!cachedTerrainEvaluator) {
     return 0; // Fallback if not set up
   }
@@ -178,7 +171,7 @@ export function createWorkerHeightProbe(
 ): (localX: number, localZ: number) => number {
   setupHeightSampler(terrainArgs);
   return (localX: number, localZ: number) =>
-    sampleHeightFromVertices(null, 0, 0, 0, localX, localZ, terrainArgs.smoothLowerPlanes);
+    sampleChunkHeight(localX, localZ, terrainArgs.smoothLowerPlanes);
 }
 
 /**
@@ -189,7 +182,7 @@ export function createWorkerHeightProbe(
  * only drops small rocks and selects cheaper meshes. Rocks rest on the same
  * cratered height function the terrain mesh is built from.
  *
- * @param positions - Chunk mesh positions (unused: heights are analytic)
+ * @param _positions - Chunk mesh positions (unused: heights are analytic)
  * @param terrainArgs - Terrain parameters of the chunk
  * @param lodLevel - Chunk LOD level
  * @param _gridKey - Chunk grid key (the chunk is identified by terrainArgs)
@@ -197,7 +190,7 @@ export function createWorkerHeightProbe(
  * @param rockConfig - Rock generation config
  */
 export function generateRockPlacements(
-  positions: ArrayLike<number>,
+  _positions: ArrayLike<number>,
   terrainArgs: TerrainArgs,
   lodLevel: number,
   _gridKey: string,
@@ -207,14 +200,13 @@ export function generateRockPlacements(
 ): RockPlacement[] {
   // Setup height sampler ONCE for all rocks in this chunk
   setupHeightSampler(terrainArgs);
-  const { resolution, width, depth, smoothLowerPlanes } = terrainArgs;
+  const { smoothLowerPlanes } = terrainArgs;
   return placeRocks(
     terrainArgs,
     lodLevel,
     rockLibrarySize,
     rockConfig,
-    (x, z) =>
-      sampleHeightFromVertices(positions, resolution, width, depth, x, z, smoothLowerPlanes),
+    (x, z) => sampleChunkHeight(x, z, smoothLowerPlanes),
     band
   );
 }
@@ -224,27 +216,9 @@ export function generateRockPlacements(
 // ============================================================================
 
 function buildGridIndices(resolution: number): Uint32Array {
-  // Generate index for interior mesh (standard grid indices)
-  const targetVerticesPerRow = resolution + 1;
   const index = new Uint32Array(resolution * resolution * 2 * 3 + skirtIndexCount(resolution));
-  let idx = 0;
-  for (let z = 0; z < resolution; z++) {
-    for (let x = 0; x < resolution; x++) {
-      const a = z * targetVerticesPerRow + x;
-      const b = z * targetVerticesPerRow + (x + 1);
-      const c = (z + 1) * targetVerticesPerRow + x;
-      const d = (z + 1) * targetVerticesPerRow + (x + 1);
-
-      index[idx++] = a;
-      index[idx++] = c;
-      index[idx++] = b;
-
-      index[idx++] = b;
-      index[idx++] = c;
-      index[idx++] = d;
-    }
-  }
-  writeSkirtIndices(index, idx, resolution);
+  const skirtStart = writeGridQuads(index, resolution);
+  writeSkirtIndices(index, skirtStart, resolution);
   return index;
 }
 
