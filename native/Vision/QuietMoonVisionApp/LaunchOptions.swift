@@ -9,6 +9,8 @@
 //   -autoplay                          autopilot, cruise or slalom instead of the controller
 //   -tips / -no-tips                   always or never show the mode intro panel
 //   -fresh-previews                    render the menu pictures again instead of using the cache
+//   -fake-hands                        scripted hands play the pinch gestures (the simulator has no hand
+//                                      tracking); read by the engine, see QuietMoonVision/VisionHandInput.swift
 //   -no-audio                          keep the app silent (it has no sound yet; reserved for when it does)
 
 import Foundation
