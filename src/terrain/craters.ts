@@ -165,15 +165,6 @@ export function parseGridKey(gridKey: string): [number, number] {
   return [x, z];
 }
 
-/**
- * Radius that splits a cell's craters into a "small" population (influence
- * well under a chunk, only the 3x3 neighbor cells can reach this chunk) and
- * a sparse "large" population that is scanned over a wider cell window.
- */
-function populationSplitRadius(chunkWidth: number, chunkDepth: number, cutoff: number): number {
-  return Math.min(chunkWidth, chunkDepth) / (10 * cutoff);
-}
-
 /** Upper bound of influenceRadius / radius: cutoff times the largest harmonic scale. */
 const MAX_HARMONIC_SUM = 0.08 + 0.025 + 0.02 + 0.012;
 
@@ -304,15 +295,6 @@ export function clearCraterCellCache(): void {
   cellCache.clear();
 }
 
-/** Smallest radius of the sparse "large" band of a cell (see populationSplitRadius). */
-function largeBandMinRadius(chunkWidth: number, chunkDepth: number, params: CraterParams): number {
-  const cutoff = 1 + Math.max(params.rimWidth, MIN_EJECTA_EXTENT);
-  return Math.min(
-    Math.max(populationSplitRadius(chunkWidth, chunkDepth, cutoff), params.minRadius),
-    params.maxRadius
-  );
-}
-
 type SizeBand = [name: string, bandMin: number, bandMax: number];
 
 /**
@@ -321,12 +303,12 @@ type SizeBand = [name: string, bandMin: number, bandMax: number];
  * the very sparse 'XL', which is scanned over as many cell rings as its
  * largest crater can bridge.
  */
-function sizeBands(chunkWidth: number, chunkDepth: number, params: CraterParams): SizeBand[] {
-  const split = largeBandMinRadius(chunkWidth, chunkDepth, params);
-  const giant = Math.min(
-    Math.max(Math.min(chunkWidth, chunkDepth) / maxInfluenceFactor(params), split),
-    params.maxRadius
-  );
+function sizeBands(shortSide: number, params: CraterParams): SizeBand[] {
+  // The shorter side limits both scans. Keep small crater reach well under a
+  // chunk, and account for the largest rim harmonics before starting XL.
+  const cutoff = 1 + Math.max(params.rimWidth, MIN_EJECTA_EXTENT);
+  const split = Math.min(Math.max(shortSide / (10 * cutoff), params.minRadius), params.maxRadius);
+  const giant = Math.min(Math.max(shortSide / maxInfluenceFactor(params), split), params.maxRadius);
   return [
     ['S', params.minRadius, split],
     ['L', split, giant],
@@ -340,6 +322,28 @@ export interface CraterBounds {
   minZ: number;
   maxX: number;
   maxZ: number;
+}
+
+/** Include tangent craters on both sides of a shared chunk boundary. */
+function appendOverlapping(
+  result: Crater[],
+  band: readonly Crater[],
+  bounds: CraterBounds,
+  minRadius: number | null
+) {
+  for (let i = 0; i < band.length; i++) {
+    const crater = band[i];
+    const reach = crater.influenceRadius;
+    if (
+      (minRadius === null || crater.radius >= minRadius) &&
+      crater.centerX + reach >= bounds.minX &&
+      crater.centerX - reach <= bounds.maxX &&
+      crater.centerZ + reach >= bounds.minZ &&
+      crater.centerZ - reach <= bounds.maxZ
+    ) {
+      result.push(crater);
+    }
+  }
 }
 
 /**
@@ -362,7 +366,7 @@ export function generateLargeCratersInBounds(
   const result: Crater[] = [];
   if (!(params.density > 0)) return result;
 
-  const bands = sizeBands(chunkWidth, chunkDepth, params).slice(1);
+  const bands = sizeBands(Math.min(chunkWidth, chunkDepth), params).slice(1);
   for (const [bandName, bandMin, bandMax] of bands) {
     if (!(bandMax > bandMin) || bandMax <= minRadius) continue;
 
@@ -372,31 +376,19 @@ export function generateLargeCratersInBounds(
     const gridZ0 = Math.round((bounds.minZ - reach) / chunkDepth);
     const gridZ1 = Math.round((bounds.maxZ + reach) / chunkDepth);
 
-    for (let gridX = gridX0; gridX <= gridX1; gridX++) {
-      for (let gridZ = gridZ0; gridZ <= gridZ1; gridZ++) {
-        const band = generateBand({
-          gridX,
-          gridZ,
-          chunkWidth,
-          chunkDepth,
-          params,
-          bandName,
-          bandMin,
-          bandMax,
-        });
-        for (let i = 0; i < band.length; i++) {
-          const crater = band[i];
-          const reachRadius = crater.influenceRadius;
-          if (
-            crater.radius >= minRadius &&
-            crater.centerX + reachRadius >= bounds.minX &&
-            crater.centerX - reachRadius <= bounds.maxX &&
-            crater.centerZ + reachRadius >= bounds.minZ &&
-            crater.centerZ - reachRadius <= bounds.maxZ
-          ) {
-            result.push(crater);
-          }
-        }
+    const cell = {
+      gridX: gridX0,
+      gridZ: gridZ0,
+      chunkWidth,
+      chunkDepth,
+      params,
+      bandName,
+      bandMin,
+      bandMax,
+    };
+    for (; cell.gridX <= gridX1; cell.gridX++) {
+      for (cell.gridZ = gridZ0; cell.gridZ <= gridZ1; cell.gridZ++) {
+        appendOverlapping(result, generateBand(cell), bounds, minRadius);
       }
     }
   }
@@ -430,10 +422,12 @@ export function generateCratersForRegion(
   const result: Crater[] = [];
   if (!(params.density > 0)) return result;
 
-  const minX = (gridX - 0.5) * chunkWidth - margin;
-  const maxX = (gridX + 0.5) * chunkWidth + margin;
-  const minZ = (gridZ - 0.5) * chunkDepth - margin;
-  const maxZ = (gridZ + 0.5) * chunkDepth + margin;
+  const bounds: CraterBounds = {
+    minX: (gridX - 0.5) * chunkWidth - margin,
+    maxX: (gridX + 0.5) * chunkWidth + margin,
+    minZ: (gridZ - 0.5) * chunkDepth - margin,
+    maxZ: (gridZ + 0.5) * chunkDepth + margin,
+  };
 
   const influenceFactor = maxInfluenceFactor(params);
   const minRadius = params.minRadius;
@@ -456,7 +450,7 @@ export function generateCratersForRegion(
     chunkDepth,
   ].join(':');
 
-  for (const [bandName, bandMin, bandMax] of sizeBands(chunkWidth, chunkDepth, params)) {
+  for (const [bandName, bandMin, bandMax] of sizeBands(Math.min(chunkWidth, chunkDepth), params)) {
     if (!(bandMax > bandMin)) continue;
     // A crater centered n cells away is at least (n - 1) chunks from this
     // chunk's bounds, so scan every ring its reach can bridge.
@@ -464,33 +458,13 @@ export function generateCratersForRegion(
     const ringsX = Math.max(1, Math.ceil(reach / chunkWidth));
     const ringsZ = Math.max(1, Math.ceil(reach / chunkDepth));
 
+    // The cache retains only generated craters. Reuse this request across the cells in a band.
+    const cell = { gridX, gridZ, chunkWidth, chunkDepth, params, bandName, bandMin, bandMax };
     for (let dx = -ringsX; dx <= ringsX; dx++) {
+      cell.gridX = gridX + dx;
       for (let dz = -ringsZ; dz <= ringsZ; dz++) {
-        const band = cachedBand(
-          {
-            gridX: gridX + dx,
-            gridZ: gridZ + dz,
-            chunkWidth,
-            chunkDepth,
-            params,
-            bandName,
-            bandMin,
-            bandMax,
-          },
-          paramsKey
-        );
-        for (let i = 0; i < band.length; i++) {
-          const crater = band[i];
-          const reachRadius = crater.influenceRadius;
-          if (
-            crater.centerX + reachRadius >= minX &&
-            crater.centerX - reachRadius <= maxX &&
-            crater.centerZ + reachRadius >= minZ &&
-            crater.centerZ - reachRadius <= maxZ
-          ) {
-            result.push(crater);
-          }
-        }
+        cell.gridZ = gridZ + dz;
+        appendOverlapping(result, cachedBand(cell, paramsKey), bounds, null);
       }
     }
   }
