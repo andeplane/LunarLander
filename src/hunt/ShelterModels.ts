@@ -1,13 +1,12 @@
 import {
   BoxGeometry,
-  BufferAttribute,
-  BufferGeometry,
+  type BufferGeometry,
   CatmullRomCurve3,
   CylinderGeometry,
   DoubleSide,
   Group,
   type Material,
-  Mesh,
+  type Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   type PerspectiveCamera,
@@ -18,9 +17,13 @@ import {
   TorusGeometry,
   TubeGeometry,
   Vector3,
+  type Vector3Tuple,
 } from 'three';
 import type { DigSite } from '../terrain/Excavations';
-import { beaconHalo, shelterSketch } from './shelterDecor';
+import type { TerrainHeightSampler } from '../terrain/heightSampler';
+import { attachPart, type BoxPlacement } from './modelParts';
+import { beaconHalo, beaconLightY, shelterSketch } from './shelterDecor';
+import { glassSeam, rockFin } from './shelterRidge';
 import type { Landmarks } from './valleySave';
 
 interface ShelterView {
@@ -37,41 +40,9 @@ interface RockCore {
   radius: number;
   halfHeight: number;
 }
-type Height = (x: number, z: number) => number;
+type Height = TerrainHeightSampler['heightAt'];
 
 const up = new Vector3(0, 1, 0);
-
-// Construct a sloping, jointed basalt fin with a broken crown. Duplicate triangle
-// vertices so each exposed face has a sharp edge under the low lunar sunlight.
-function rockFin(radius: number, height: number, lean: number) {
-  const vertices: number[] = [];
-  const rings = [0, 0.18, 0.59, 0.84, 1].map((t, row) => {
-    const taper = [1, 0.94, 0.77, 0.57, 0.32][row];
-    return Array.from({ length: 7 }, (_, i) => {
-      const a = (i * Math.PI * 2) / 7 + 0.14;
-      const irregular = 0.86 + 0.16 * Math.sin(i * 4.8 + row * 0.48);
-      return new Vector3(
-        Math.cos(a) * radius * taper * irregular + lean * t * t,
-        height * (t + (row ? 0.03 * Math.sin(i * 2.5) : 0)),
-        Math.sin(a) * radius * taper * 0.78 * irregular
-      );
-    });
-  });
-  const triangle = (a: Vector3, b: Vector3, c: Vector3) =>
-    vertices.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-  for (let i = 0; i < 7; i++) {
-    const j = (i + 1) % 7;
-    for (let k = 0; k < rings.length - 1; k++) {
-      triangle(rings[k][i], rings[k + 1][i], rings[k][j]);
-      triangle(rings[k + 1][i], rings[k + 1][j], rings[k][j]);
-    }
-    triangle(rings[4][j], rings[4][i], new Vector3(lean, height * 1.025, 0));
-  }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(new Float32Array(vertices), 3));
-  geometry.computeVertexNormals();
-  return geometry;
-}
 
 /** Surface clues and viewing room for the earlier expedition. The room is a cutaway:
  * only its recessed hatch is drawn outside, while its viewport looks into the real valley. */
@@ -142,55 +113,30 @@ export class ShelterModels {
     return mat;
   }
 
-  private mesh(parent: Group, geo: BufferGeometry, mat: Material, x = 0, y = 0, z = 0) {
+  private mesh(parent: Group, geo: BufferGeometry, mat: Material, at: Vector3Tuple = [0, 0, 0]) {
     this.resources.add(geo);
-    const result = new Mesh(geo, mat);
-    result.position.set(x, y, z);
-    parent.add(result);
-    return result;
+    return attachPart(parent, geo, mat, at);
   }
-  private box(
-    parent: Group,
-    mat: Material,
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    d: number
-  ) {
-    const part = this.mesh(parent, this.unitBox, mat, x, y, z);
-    part.scale.set(w, h, d);
+
+  private box(parent: Group, mat: Material, { at, size }: BoxPlacement) {
+    const part = this.mesh(parent, this.unitBox, mat, at);
+    part.scale.set(...size);
     return part;
   }
+
   private buildCable(cable: DigSite, hatch: DigSite, height: Height) {
     const dx = hatch.x - cable.x,
       dz = hatch.z - cable.z;
     const length = Math.hypot(dx, dz);
     const rightX = -dz / length,
       rightZ = dx / length;
-    const foil = this.foil;
-    this.entrance.add(foil);
-    this.foilHeight = height(cable.x, cable.z) + 0.065;
-    foil.position.set(cable.x, this.foilHeight, cable.z);
-    foil.rotation.y = Math.atan2(-dx, -dz);
-    for (let i = 0; i < 4; i++) {
-      const strip = this.box(
-        foil,
-        i % 2 ? this.silver : this.amber,
-        (i - 1.5) * 0.08,
-        i * 0.032,
-        0,
-        0.095,
-        0.033,
-        0.3
-      );
-      strip.rotation.set(0.24, 0, (i % 2 ? 1 : -1) * 0.49);
-    }
-    for (let stage = 0; stage < 3; stage++) {
-      const points = Array.from({ length: 9 }, (_, i) => {
-        const t = (stage + i / 8) / 3;
-        const bend = Math.sin(t * Math.PI * 3) * 0.24;
+    this.buildFoil(cable, height, Math.atan2(-dx, -dz));
+    const stages = 3,
+      segments = 8;
+    for (let stage = 0; stage < stages; stage++) {
+      const points = Array.from({ length: segments + 1 }, (_, i) => {
+        const t = (stage + i / segments) / stages;
+        const bend = Math.sin(t * Math.PI * stages) * 0.24;
         const x = cable.x + dx * t + rightX * bend,
           z = cable.z + dz * t + rightZ * bend;
         const inset = 0.24 * Math.max(0, 1 - t * length) + 0.36 * Math.max(0, 1 - (1 - t) * length);
@@ -202,42 +148,72 @@ export class ShelterModels {
       );
     }
   }
+
+  private buildFoil(cable: DigSite, height: Height, heading: number) {
+    const foil = this.foil;
+    this.entrance.add(foil);
+    this.foilHeight = height(cable.x, cable.z) + 0.065;
+    foil.position.set(cable.x, this.foilHeight, cable.z);
+    foil.rotation.y = heading;
+    for (let i = 0; i < 4; i++) {
+      const strip = this.box(foil, i % 2 ? this.silver : this.amber, {
+        at: [(i - 1.5) * 0.08, i * 0.032, 0],
+        size: [0.095, 0.033, 0.3],
+      });
+      strip.rotation.set(0.24, 0, (i % 2 ? 1 : -1) * 0.49);
+    }
+  }
+
   private buildHatch(point: DigSite, height: Height) {
     const { x, z } = point;
     const y = height(x, z);
     this.entrance.add(this.hatch, this.beacon);
     this.hatch.position.set(x, y - 0.63, z);
+    const probe = 0.5;
     const normal = new Vector3(
-      height(x - 0.5, z) - height(x + 0.5, z),
+      height(x - probe, z) - height(x + probe, z),
       1,
-      height(x, z - 0.5) - height(x, z + 0.5)
+      height(x, z - probe) - height(x, z + probe)
     ).normalize();
     this.hatch.quaternion.setFromUnitVectors(up, normal);
     this.mesh(this.hatch, new CylinderGeometry(0.74, 0.76, 0.12, 24), this.gasket);
-    this.mesh(this.hatch, new CylinderGeometry(0.64, 0.68, 0.105, 12), this.silver, 0, 0.105);
+    this.mesh(this.hatch, new CylinderGeometry(0.64, 0.68, 0.105, 12), this.silver, [0, 0.105, 0]);
     const wheel = this.mesh(
       this.hatch,
       new TorusGeometry(0.22, 0.023, 6, 18),
       this.amber,
-      0,
-      0.257
+      [0, 0.257, 0]
     );
     wheel.rotation.x = Math.PI / 2;
-    this.mesh(this.hatch, new CylinderGeometry(0.046, 0.05, 0.14, 8), this.steel, 0, 0.204);
-    for (let i = 0; i < 3; i++) {
-      this.box(this.hatch, this.amber, 0, 0.255, 0, 0.43, 0.027, 0.027).rotation.y =
-        (i * Math.PI) / 3;
+    this.mesh(this.hatch, new CylinderGeometry(0.046, 0.05, 0.14, 8), this.steel, [0, 0.204, 0]);
+    const spokes = 3;
+    for (let i = 0; i < spokes; i++) {
+      this.box(this.hatch, this.amber, {
+        at: [0, 0.255, 0],
+        size: [0.43, 0.027, 0.027],
+      }).rotation.y = (i * Math.PI) / spokes;
     }
-    this.beacon.position.set(x + 1.65, height(x + 1.65, z) - 0.02, z);
-    this.box(this.beacon, this.cabinet, 0, 0.11, 0, 0.52, 0.24, 0.48);
-    this.mesh(this.beacon, new CylinderGeometry(0.042, 0.07, 2.5, 10), this.silver, 0, 1.46);
-    this.mesh(this.beacon, new CylinderGeometry(0.14, 0.14, 0.24, 10), this.indicator, 0, 2.73);
-    this.mesh(this.beacon, new CylinderGeometry(0.17, 0.16, 0.07, 10), this.steel, 0, 2.88);
+    this.buildBeacon({ x: x + 1.65, z }, height);
+  }
+
+  private buildBeacon({ x, z }: DigSite, height: Height) {
+    this.beacon.position.set(x, height(x, z) - 0.02, z);
+    this.box(this.beacon, this.cabinet, { at: [0, 0.11, 0], size: [0.52, 0.24, 0.48] });
+    this.mesh(this.beacon, new CylinderGeometry(0.042, 0.07, 2.5, 10), this.silver, [0, 1.46, 0]);
+    this.mesh(this.beacon, new CylinderGeometry(0.14, 0.14, 0.24, 10), this.indicator, [
+      0,
+      beaconLightY,
+      0,
+    ]);
+    this.mesh(this.beacon, new CylinderGeometry(0.17, 0.16, 0.07, 10), this.steel, [0, 2.88, 0]);
     const { halo, haloMap, haloMaterial } = beaconHalo();
     this.beacon.add(halo);
     this.resources.add(haloMap);
     this.resources.add(haloMaterial);
-    const panel = this.box(this.beacon, this.finish(0x394956), -0.23, 1.9, 0, 0.63, 0.05, 0.47);
+    const panel = this.box(this.beacon, this.finish(0x394956), {
+      at: [-0.23, 1.9, 0],
+      size: [0.63, 0.05, 0.47],
+    });
     panel.rotation.z = 0.47;
   }
 
@@ -261,112 +237,103 @@ export class ShelterModels {
       }
       const h = crest - ground,
         r = Math.min(spacing * 0.73, Math.max(1.15, h * 0.35));
-      const mesh = this.mesh(this.root, rockFin(r, h, sign * r * 0.32), rock, x, ground - 0.14, z);
+      const mesh = this.mesh(
+        this.root,
+        rockFin({ radius: r, height: h, lean: sign * r * 0.32 }),
+        rock,
+        [x, ground - 0.14, z]
+      );
       mesh.rotation.y = yaw;
-      this.spires.push({ x, y: ground + h * 0.39, z, radius: r * 0.51, halfHeight: h * 0.39 });
+      const halfHeight = h * 0.39;
+      this.spires.push({ x, y: ground + halfHeight, z, radius: r * 0.51, halfHeight });
     }
     const middleHeight = (this.spires[0].y + this.spires[1].y) * 0.5;
     this.gaze.set(destination.x, middleHeight, destination.z);
-    // Orange volcanic beads lie in a broken seam between the two outcrops.
-    const vertices: number[] = [];
-    for (let i = 0; i < 19; i++) {
-      const along = (i - 9) * 0.19,
-        // Leave the centre free for the scoop; these grains sit on the undug lip.
-        offset = 2.16 + Math.sin(i * 0.72) * 0.05;
-      const x = destination.x + along * Math.cos(yaw) + offset * Math.sin(yaw),
-        z = destination.z - along * Math.sin(yaw) + offset * Math.cos(yaw);
-      const width = 0.08 + 0.065 * (1 + Math.sin(i * 2.3));
-      for (const [dx, dz] of [
-        [-0.14, -width],
-        [0.16, -0.015],
-        [-0.06, width],
-      ]) {
-        const px = x + dx * Math.cos(yaw) + dz * Math.sin(yaw),
-          pz = z - dx * Math.sin(yaw) + dz * Math.cos(yaw);
-        vertices.push(px, height(px, pz) + 0.038, pz);
-      }
-    }
-    const seam = new BufferGeometry();
-    seam.setAttribute('position', new BufferAttribute(new Float32Array(vertices), 3));
-    seam.computeVertexNormals();
+    const seam = glassSeam(destination, yaw, height);
     const glass = this.finish(0xb85c2e, 0.12);
     glass.side = DoubleSide;
     this.mesh(this.root, seam, glass);
+    const trayX = destination.x + 2.25;
     this.root.add(this.coreTray);
-    this.coreTray.position.set(
-      destination.x + 2.25,
-      height(destination.x + 2.25, destination.z) + 0.05,
-      destination.z
-    );
+    this.coreTray.position.set(trayX, height(trayX, destination.z) + 0.05, destination.z);
     this.mesh(
       this.coreTray,
       new CylinderGeometry(0.09, 0.09, 0.28, 10),
       this.silver,
-      0,
-      0.02
+      [0, 0.02, 0]
     ).rotation.z = 1.4;
   }
 
   private buildRoom() {
     const room = this.room;
-    const front = -1.82;
-    this.box(room, this.cabinet, 0, -0.09, 0, 4.7, 0.18, 4.3);
-    this.box(room, this.lining, 0, 2.68, 0, 4.7, 0.16, 4.3);
-    for (const side of [-1, 1]) this.box(room, this.lining, side * 2.31, 1.3, 0, 0.13, 2.76, 4.3);
-    this.box(room, this.lining, 0, 0.5, front, 4.7, 1, 0.15);
-    this.box(room, this.lining, 0, 2.5, front, 4.7, 0.48, 0.15);
+    const front = -1.82,
+      width = 4.7,
+      depth = 4.3;
+    const trimZ = front + 0.09,
+      windowHeight = 1.32,
+      panelDepth = 0.15;
+    this.box(room, this.cabinet, { at: [0, -0.09, 0], size: [width, 0.18, depth] });
+    this.box(room, this.lining, { at: [0, 2.68, 0], size: [width, 0.16, depth] });
+    for (const side of [-1, 1])
+      this.box(room, this.lining, { at: [side * 2.31, 1.3, 0], size: [0.13, 2.76, depth] });
+    this.box(room, this.lining, { at: [0, 0.5, front], size: [width, 1, panelDepth] });
+    this.box(room, this.lining, { at: [0, 2.5, front], size: [width, 0.48, panelDepth] });
     for (const side of [-1, 1]) {
-      this.box(room, this.lining, side * 1.79, 1.63, front, 1.12, 1.32, 0.15);
-      this.box(room, this.cabinet, side * 1.18, 1.62, front + 0.09, 0.11, 1.32, 0.16);
+      this.box(room, this.lining, {
+        at: [side * 1.79, 1.63, front],
+        size: [1.12, windowHeight, panelDepth],
+      });
+      this.box(room, this.cabinet, {
+        at: [side * 1.18, 1.62, trimZ],
+        size: [0.11, windowHeight, 0.16],
+      });
     }
-    for (const y of [1, 2.26]) this.box(room, this.cabinet, 0, y, front + 0.09, 2.47, 0.11, 0.16);
+    for (const y of [1, 2.26])
+      this.box(room, this.cabinet, { at: [0, y, trimZ], size: [2.47, 0.11, 0.16] });
     for (const z of [-1.1, 0.15, 1.4]) {
-      this.box(room, this.cabinTrim, 0, 2.53, z, 4.52, 0.1, 0.1);
+      this.box(room, this.cabinTrim, { at: [0, 2.53, z], size: [4.52, 0.1, 0.1] });
       for (const side of [-1, 1])
-        this.box(room, this.cabinTrim, side * 2.2, 1.25, z, 0.1, 2.6, 0.1);
+        this.box(room, this.cabinTrim, { at: [side * 2.2, 1.25, z], size: [0.1, 2.6, 0.1] });
     }
+    const mountingZ = front + 0.25;
+    this.buildRack(mountingZ);
+    this.box(room, this.cabinTrim, { at: [0, 0.7, front + 0.19], size: [2.42, 0.62, 0.11] });
+    this.mountNotes(mountingZ);
+  }
+
+  private buildRack(mountingZ: number) {
     // Empty brackets on the bulkhead frame the canister that arrives in the rover.
     const rack = new Group();
-    rack.position.set(1.57, 0.45, front + 0.25);
-    room.add(rack);
-    this.box(rack, this.cabinet, 0, 0.75, 0, 0.67, 1.49, 0.1);
-    for (const y of [0.32, 0.89]) this.box(rack, this.silver, 0, y, 0.12, 0.63, 0.06, 0.23);
+    rack.position.set(1.57, 0.45, mountingZ);
+    this.room.add(rack);
+    this.box(rack, this.cabinet, { at: [0, 0.75, 0], size: [0.67, 1.49, 0.1] });
+    for (const y of [0.32, 0.89])
+      this.box(rack, this.silver, { at: [0, y, 0.12], size: [0.63, 0.06, 0.23] });
     rack.add(this.cylinder);
+    const tankZ = 0.2,
+      tankRadius = 0.18;
     this.mesh(
       this.cylinder,
-      new CylinderGeometry(0.18, 0.18, 0.75, 16),
+      new CylinderGeometry(tankRadius, tankRadius, 0.75, 16),
       this.indicator,
-      0,
-      0.71,
-      0.2
+      [0, 0.71, tankZ]
     );
-    this.mesh(
-      this.cylinder,
-      new CylinderGeometry(0.064, 0.18, 0.14, 16),
-      this.silver,
+    this.mesh(this.cylinder, new CylinderGeometry(0.064, tankRadius, 0.14, 16), this.silver, [
       0,
       1.155,
-      0.2
-    );
-    this.mesh(
-      this.cylinder,
-      new CylinderGeometry(0.105, 0.105, 0.055, 12),
-      this.amber,
+      tankZ,
+    ]);
+    this.mesh(this.cylinder, new CylinderGeometry(0.105, 0.105, 0.055, 12), this.amber, [
       0,
       1.25,
-      0.2
-    );
+      tankZ,
+    ]);
     for (const y of [0.46, 0.93])
-      this.mesh(
-        this.cylinder,
-        new CylinderGeometry(0.184, 0.184, 0.056, 16),
-        this.steel,
+      this.mesh(this.cylinder, new CylinderGeometry(0.184, 0.184, 0.056, 16), this.steel, [
         0,
         y,
-        0.2
-      );
-    this.box(room, this.cabinTrim, 0, 0.7, front + 0.19, 2.42, 0.62, 0.11);
-    this.mountNotes(front + 0.25);
+        tankZ,
+      ]);
   }
 
   private mountNotes(z: number) {
@@ -375,7 +342,7 @@ export class ShelterModels {
     const mat = new MeshBasicMaterial({ map: texture });
     this.resources.add(texture);
     this.resources.add(mat);
-    this.mesh(this.room, new PlaneGeometry(2.32, 0.575), mat, 0, 0.7, z + 0.005);
+    this.mesh(this.room, new PlaneGeometry(2.32, 0.575), mat, [0, 0.7, z + 0.005]);
     const loader = new TextureLoader();
     // The print is a portrait rendered with the same pressure suits and LM as the field scene.
     const photo = loader.load(new URL('./textures/survey-crew.webp', import.meta.url).href);
@@ -383,7 +350,7 @@ export class ShelterModels {
     const print = new MeshBasicMaterial({ map: photo, color: 0xe4dac3 });
     this.resources.add(photo);
     this.resources.add(print);
-    this.mesh(this.room, new PlaneGeometry(0.638, 0.414), print, -0.788, 0.737, z + 0.009);
+    this.mesh(this.room, new PlaneGeometry(0.638, 0.414), print, [-0.788, 0.737, z + 0.009]);
     const cloth = loader.load(new URL('../rover/textures/beta-cloth.webp', import.meta.url).href);
     cloth.colorSpace = SRGBColorSpace;
     cloth.wrapS = cloth.wrapT = RepeatWrapping;

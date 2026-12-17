@@ -1,3 +1,4 @@
+import type { TerrainHeightSampler } from '../terrain/heightSampler';
 import {
   cargoCapacity,
   type Expedition,
@@ -35,7 +36,7 @@ export class HuntHUD {
   bottleRequested = false;
   cacheRequested = false;
 
-  constructor(height: (x: number, z: number) => number) {
+  constructor(height: TerrainHeightSampler['heightAt']) {
     this.map = new SurveyMap(height);
     this.root.className = 'hunt-hud';
     this.root.setAttribute('aria-label', 'Lunar treasure hunt');
