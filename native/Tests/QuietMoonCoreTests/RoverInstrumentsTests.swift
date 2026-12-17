@@ -114,4 +114,29 @@ final class RoverInstrumentsTests: XCTestCase {
         XCTAssertEqual(RoverHUDText.heading(359.7), "000°")
         XCTAssertEqual(RoverHUDText.heading(-90), "270°")
     }
+
+    func testBacklightMaskGoesIntoAlphaInverted() throws {
+        // Two BGRX pixels: one unlit, one fully backlit, one half
+        let pixels: [UInt8] = [10, 20, 30, 99, 40, 50, 60, 99, 70, 80, 90, 99]
+        let out = try XCTUnwrap(RoverPanelBacklight.encode(pixels: pixels, mask: [0, 255, 128]))
+        XCTAssertEqual(out, [10, 20, 30, 255, 40, 50, 60, 0, 70, 80, 90, 127])
+        // An ordinary opaque map has no backlight; the mask comes back out of the alpha
+        XCTAssertEqual(RoverPanelBacklight.backlit(alpha: 255), 0)
+        XCTAssertEqual(RoverPanelBacklight.backlit(alpha: 0), 1)
+        XCTAssertEqual(RoverPanelBacklight.backlit(alpha: RoverPanelBacklight.alpha(mask: 128)), 128.0 / 255, accuracy: 1e-12)
+        // Sizes that do not match are refused
+        XCTAssertNil(RoverPanelBacklight.encode(pixels: pixels, mask: [0, 255]))
+        XCTAssertEqual(RoverPanelBacklight.encode(pixels: [], mask: []), [])
+    }
+
+    func testBacklightIsFaintBesideSunlight() {
+        // A backlit white mark adds a small fraction of what the same mark reflects facing the sun
+        let sun = 3.0
+        let sunlitWhite = sun / Double.pi
+        XCTAssertEqual(Double(RoverPanelBacklight.radiance(sunIntensity: sun)), RoverPanelBacklight.level * sunlitWhite, accuracy: 1e-6)
+        XCTAssertEqual(RoverPanelBacklight.level, 0.08, accuracy: 1e-12)
+        XCTAssertLessThanOrEqual(RoverPanelBacklight.level, 0.1)
+        XCTAssertGreaterThan(RoverPanelBacklight.level, 0)
+        XCTAssertEqual(RoverPanelBacklight.radiance(sunIntensity: 0), 0)
+    }
 }

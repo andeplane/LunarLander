@@ -9,9 +9,12 @@ final class LanderAudioHost {
     private let engine = AVAudioEngine()
     private(set) var synth: LanderSynth?
     private(set) var muted: Bool
+    /// UserDefaults, or memory only in headless runs.
+    private let store: PreferenceStore
 
-    init(enabled: Bool) {
-        muted = UserDefaults.standard.bool(forKey: Self.mutedKey)
+    init(enabled: Bool, store: PreferenceStore) {
+        self.store = store
+        muted = store.flag(Self.mutedKey)
         guard enabled else { return }
         let output = engine.outputNode.outputFormat(forBus: 0)
         let rate = output.sampleRate > 0 ? output.sampleRate : 48_000
@@ -38,7 +41,7 @@ final class LanderAudioHost {
 
     func toggleMuted() {
         muted.toggle()
-        UserDefaults.standard.set(muted, forKey: Self.mutedKey)
+        store.setFlag(muted, Self.mutedKey)
         synth?.setMuted(muted)
     }
 }

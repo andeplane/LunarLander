@@ -242,6 +242,15 @@ public final class RoverBody {
         lengths = [Double](repeating: RoverConfig.restLength, count: 4)
     }
 
+    /// A new drive starts where the rover stands: it is at rest and the trip distance is zero
+    /// (the web builds a new body on every entry).
+    public func beginTrip() {
+        distance = 0
+        velocity = .zero
+        angularVelocity = .zero
+        speed = 0
+    }
+
     func setOrientationForTesting(_ q: simd_quatd) {
         orientation = q
         previousOrientation = q

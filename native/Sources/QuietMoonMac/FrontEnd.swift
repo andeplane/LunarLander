@@ -50,7 +50,7 @@ enum PlayMode: String, CaseIterable {
                     ("H", "Hide or show the instruments"), ("R", "Restart from orbit"),
                     ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
         case .rover:
-            return [("W / S", "Drive / reverse"), ("A / D", "Steer"), ("Space", "Brake"),
+            return [("W / S  or  ↑ / ↓", "Drive / reverse"), ("A / D  or  ← / →", "Steer"), ("Space", "Brake"),
                     ("C", "Driver's seat or chase camera"), ("Drag", "Orbit the chase camera"),
                     ("Mouse", "Look around from the driver's seat"), ("R", "Recover onto the wheels"),
                     ("?", "Show or hide controls"), ("Esc", "Pause and menu")]
@@ -114,13 +114,13 @@ struct PlayerSettings: Codable, Equatable {
     var eyeAdaptationOn: Bool { eyeAdaptation ?? true }
 
     private static let key = "quietmoon.settings"
-    static func load() -> PlayerSettings {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    static func load(from store: PreferenceStore) -> PlayerSettings {
+        guard let data = store.data(key),
               let s = try? JSONDecoder().decode(PlayerSettings.self, from: data) else { return PlayerSettings() }
         return s
     }
-    func save() {
-        if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
+    func save(to store: PreferenceStore) {
+        if let data = try? JSONEncoder().encode(self) { store.setData(data, Self.key) }
     }
 }
 
@@ -140,8 +140,8 @@ final class FrontEndModel: ObservableObject {
     /// The lander's mission picker is up: it shows its own key hint where the bottom one sits.
     @Published var missionPickerOpen = false
     @Published var tip: String?
-    @Published var settings = PlayerSettings.load() {
-        didSet { if settings != oldValue { settings.save() } }
+    @Published var settings: PlayerSettings {
+        didSet { if settings != oldValue { settings.save(to: store) } }
     }
     @Published var muted = false
     /// The window's display can show levels above SDR white (set by GameController).
@@ -154,7 +154,22 @@ final class FrontEndModel: ObservableObject {
     /// The campaign is running (the pause menu offers a restart from the checkpoint).
     @Published var campaignActive = false
 
+    /// Keyboard highlight on the menu and pause buttons (MenuKeys.swift).
+    @Published var menu = MenuNavigator<MenuItem>()
+    /// Where the mouse rested when the keyboard took the menu over.
+    var menuMouse: CGPoint?
+
+    /// Saved settings and tips-seen counts: UserDefaults, or memory only in headless runs.
+    let store: PreferenceStore
+
+    init(store: PreferenceStore) {
+        self.store = store
+        settings = PlayerSettings.load(from: store)
+    }
+
     var blocksGame: Bool { screen != .playing || intro || storyCard }
+    /// The mode's HUD is hidden behind every menu and behind a mode's start panel.
+    var hidesGameHUD: Bool { screen != .playing || intro }
 
     // Actions, set by GameController
     var start: (PlayMode) -> Void = { _ in }
@@ -168,43 +183,38 @@ final class FrontEndModel: ObservableObject {
     var toggleMute: () -> Void = {}
     var quit: () -> Void = { NSApp.terminate(nil) }
 
-    // First-run tips
-    private var tipQueue: [String] = []
-    private var tipUntil = 0.0
+    // First-run tips (TipSequence in QuietMoonCore): a tip is marked seen when it is put up,
+    // and its clock only runs while the game does
+    private var tips = TipSequence()
+    private var tipMode: PlayMode?
+    private var tipProgress: TipProgress { TipProgress(store: store) }
 
-    static func tipsSeenKey(_ mode: PlayMode) -> String { "quietmoon.tipsSeen.\(mode.rawValue)" }
-
+    /// Queues the tips of `mode` that have not been shown yet.
     func queueTips(for mode: PlayMode) {
-        guard settings.showTips, !UserDefaults.standard.bool(forKey: Self.tipsSeenKey(mode)) else { return }
-        UserDefaults.standard.set(true, forKey: Self.tipsSeenKey(mode))
-        tipQueue = mode.tips
-        tipUntil = 0
+        guard settings.showTips else { return }
+        let seen = tipProgress.seen(mode: mode.rawValue, total: mode.tips.count)
+        guard seen < mode.tips.count else { return }
+        tips.queue(mode.tips, seen: seen)
+        tipMode = mode
     }
 
     func resetTips() {
-        for m in PlayMode.allCases { UserDefaults.standard.removeObject(forKey: Self.tipsSeenKey(m)) }
+        tipProgress.reset(modes: PlayMode.allCases.map(\.rawValue))
+        // A sequence still running would store its old count over the reset: it starts over
+        if let tipMode { tips.rewind(tipMode.tips) }
     }
 
-    /// Advances the tip line; called every frame with the run time.
-    func updateTips(time: Double) {
-        if blocksGame { return }
-        if time >= tipUntil {
-            if tipQueue.isEmpty {
-                if tip != nil { tip = nil }
-            } else {
-                tip = tipQueue.removeFirst()
-                tipUntil = time + 6
-            }
+    /// Advances the tip line; called every frame with the frame time. Paused, photo-mode and
+    /// intro-panel time does not count against a tip.
+    func updateTips(dt: Double) {
+        if let seen = tips.advance(dt: dt, running: !blocksGame), let mode = tipMode {
+            tipProgress.markSeen(seen, mode: mode.rawValue, total: mode.tips.count)
         }
-    }
-
-    /// Keeps the current tip up for this much longer (time spent in photo mode does not count).
-    func delayTips(by seconds: Double) {
-        if tip != nil { tipUntil += max(seconds, 0) }
+        if tip != tips.current { tip = tips.current }
     }
 
     func clearTips() {
-        tipQueue.removeAll()
+        tips.clear()
         tip = nil
     }
 }
@@ -228,6 +238,10 @@ struct FrontEndView: View {
                 if model.intro { intro(model.mode) }
             }
         }
+        // Moving the mouse hands the menus back to it (the keyboard highlight goes away)
+        .onContinuousHover { phase in
+            if case let .active(point) = phase { model.mouseMoved(to: point) }
+        }
     }
 
     private var mainMenu: some View {
@@ -239,9 +253,9 @@ struct FrontEndView: View {
             Group {
                 if model.menuPage == .main {
                     VStack(spacing: 12) {
-                        MenuButton(title: "Play", primary: true) { model.menuPage = .modes }
-                        MenuButton(title: "Settings") { model.settingsReturn = .menu; model.screen = .settings }
-                        MenuButton(title: "Quit") { model.quit() }
+                        MenuButton(title: "Play", primary: true, lit: model.lit(.play)) { model.activate(.play) }
+                        MenuButton(title: "Settings", lit: model.lit(.settings)) { model.activate(.settings) }
+                        MenuButton(title: "Quit", lit: model.lit(.quit)) { model.activate(.quit) }
                     }
                 } else {
                     VStack(spacing: 10) {
@@ -251,14 +265,14 @@ struct FrontEndView: View {
                         ModeButton(mode: .lander, key: "2", model: model)
                         ModeButton(mode: .orbit, key: "3", model: model)
                         ModeButton(mode: .rover, key: "4", model: model)
-                        MenuButton(title: "Back") { model.hoverMode = nil; model.menuPage = .main }
+                        MenuButton(title: "Back", lit: model.lit(.back)) { model.activate(.back) }
                             .padding(.top, 8)
                     }
                 }
             }
             .padding(.top, 36)
             Spacer()
-            Text(model.menuPage == .main ? "Return to play" : "Choose with the mouse or press 1-5  ·  Esc back")
+            Text(model.menuPage == .main ? "Return to play  ·  ↑ ↓ choose" : "Press 1-5, or ↑ ↓ and Return  ·  Esc back")
                 .font(.system(size: 12)).foregroundColor(.white.opacity(0.45)).padding(.bottom, 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -271,14 +285,17 @@ struct FrontEndView: View {
         dialog {
             Text("Paused").font(.system(size: 30, weight: .semibold))
             VStack(spacing: 10) {
-                wideButton("Continue", primary: true) { model.resume() }
-                if model.campaignActive { wideButton("Restart from checkpoint") { model.restartCheckpoint() } }
-                wideButton("Controls") { model.showControls = true; model.resume() }
-                if model.mode != .orbit { wideButton("Photo mode") { model.enterPhoto() } }
-                wideButton("Settings") { model.settingsReturn = .paused; model.screen = .settings }
-                wideButton("Main menu") { model.mainMenu() }
+                wideButton("Continue", primary: true, lit: model.lit(.resume)) { model.activate(.resume) }
+                if model.campaignActive {
+                    wideButton("Restart from checkpoint", lit: model.lit(.restartCheckpoint)) { model.activate(.restartCheckpoint) }
+                }
+                wideButton("Controls", lit: model.lit(.controls)) { model.activate(.controls) }
+                if model.mode != .orbit { wideButton("Photo mode", lit: model.lit(.photo)) { model.activate(.photo) } }
+                wideButton("Settings", lit: model.lit(.pauseSettings)) { model.activate(.pauseSettings) }
+                wideButton("Main menu", lit: model.lit(.mainMenu)) { model.activate(.mainMenu) }
             }
-            Text(model.mode == .orbit ? "Esc to continue" : "Esc to continue  ·  P photo mode").font(.system(size: 12)).opacity(0.5)
+            Text(model.mode == .orbit ? "Esc to continue  ·  ↑ ↓ and Return choose" : "Esc to continue  ·  ↑ ↓ and Return choose  ·  P photo mode")
+                .font(.system(size: 12)).opacity(0.5)
         }
     }
 
@@ -302,10 +319,12 @@ struct CampaignMenuCard: View {
     @State private var hovered = false
 
     var body: some View {
-        HStack(spacing: 14) {
+        // Keyboard highlight (Return then continues or begins the story), else the mouse
+        let lit = model.lit(.campaign) ?? hovered
+        return HStack(spacing: 14) {
             Text("5").font(.system(size: 13, weight: .semibold, design: .monospaced))
                 .frame(width: 22, height: 22)
-                .background(Color.white.opacity(hovered ? 0.3 : 0.12)).cornerRadius(4)
+                .background(Color.white.opacity(lit ? 0.3 : 0.12)).cornerRadius(4)
             VStack(alignment: .leading, spacing: 3) {
                 Text("STORY").font(.system(size: 10, weight: .bold)).tracking(2).foregroundColor(accent)
                 Text("The Long Quiet").font(.system(size: 21, weight: .semibold))
@@ -324,8 +343,8 @@ struct CampaignMenuCard: View {
         .foregroundColor(.white)
         .padding(.horizontal, 18).padding(.vertical, 14)
         .frame(width: 460)
-        .background(hovered ? accent.opacity(0.22) : Color.black.opacity(0.55))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(hovered ? accent : accent.opacity(0.45), lineWidth: hovered ? 1.5 : 1))
+        .background(lit ? accent.opacity(0.22) : Color.black.opacity(0.55))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(lit ? accent : accent.opacity(0.45), lineWidth: lit ? 1.5 : 1))
         .cornerRadius(8)
         .onHover { hovered = $0 }
         .animation(.easeOut(duration: 0.15), value: hovered)
@@ -348,10 +367,13 @@ struct CampaignMenuCard: View {
 struct MenuButton: View {
     let title: String
     var primary = false
+    /// Keyboard highlight: nil while the mouse is in charge (then hovering lights the button).
+    var lit: Bool? = nil
     let action: () -> Void
-    @State private var hovered = false
+    @State private var mouseOver = false
 
     var body: some View {
+        let hovered = lit ?? mouseOver
         Button(action: action) {
             Text(title.uppercased())
                 .font(.system(size: 17, weight: .semibold)).tracking(4)
@@ -365,7 +387,7 @@ struct MenuButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .onHover { hovered = $0 }
+        .onHover { mouseOver = $0 }
         .animation(.easeOut(duration: 0.15), value: hovered)
     }
 }
@@ -379,8 +401,8 @@ struct ModeButton: View {
 
     var body: some View {
         let enabled = mode != nil
-        let lit = hovered && enabled
-        Button { if let mode { model.start(mode) } } label: {
+        let lit = (mode.flatMap { model.lit(.mode($0)) } ?? hovered) && enabled
+        Button { if let mode { model.activate(.mode(mode)) } } label: {
             HStack(spacing: 14) {
                 Text(key).font(.system(size: 13, weight: .semibold, design: .monospaced))
                     .frame(width: 22, height: 22)
@@ -414,7 +436,12 @@ struct ModeButton: View {
             hovered = inside
             if inside { model.hoverMode = mode } else if model.hoverMode == mode { model.hoverMode = nil }
         }
-        .animation(.easeOut(duration: 0.15), value: hovered)
+        // The mouse took over from the keyboard while the pointer rests on this card: no new
+        // hover event comes, so show this card's mode again
+        .onChange(of: model.menu.highlighted == nil) { _, mouseLeads in
+            if mouseLeads && hovered { model.hoverMode = mode }
+        }
+        .animation(.easeOut(duration: 0.15), value: lit)
     }
 }
 
@@ -454,28 +481,32 @@ private func dialog<Content: View>(@ViewBuilder _ content: () -> Content) -> som
         .background(Color.black.opacity(0.25))
 }
 
-private func wideButton(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
-    WideButton(title: title, primary: primary, action: action)
+private func wideButton(_ title: String, primary: Bool = false, lit: Bool? = nil, action: @escaping () -> Void) -> some View {
+    WideButton(title: title, primary: primary, lit: lit, action: action)
 }
 
 private struct WideButton: View {
     let title: String
     let primary: Bool
+    /// Keyboard highlight: nil while the mouse is in charge.
+    var lit: Bool? = nil
     let action: () -> Void
-    @State private var hovered = false
+    @State private var mouseOver = false
     var body: some View {
+        let hovered = lit ?? mouseOver
         Button(action: action) {
             Text(title).font(.system(size: 15, weight: .semibold)).tracking(primary ? 2 : 0)
                 .frame(width: 260).padding(.vertical, 10)
                 .background(primary ? accent.opacity(hovered ? 1 : 0.8) : Color.white.opacity(hovered ? 0.24 : 0.1))
                 .foregroundColor(primary ? .black : .white)
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(hovered ? 0.5 : 0)))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(lit == true ? 0.95 : (hovered ? 0.5 : 0)),
+                                                                  lineWidth: lit == true ? 2 : 1))
                 .cornerRadius(7)
                 .scaleEffect(hovered ? 1.03 : 1)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .onHover { hovered = $0 }
+        .onHover { mouseOver = $0 }
         .animation(.easeOut(duration: 0.15), value: hovered)
     }
 }
@@ -612,7 +643,9 @@ struct HelpOverlay: View {
                         Text("?  controls    P  photo    Esc  menu").font(.system(size: 11)).foregroundColor(.white.opacity(0.45))
                     }
                 }
-                .padding(.bottom, model.mode == .orbit ? 300 : 44)  // the navball sits at the bottom centre in orbit
+                // The navball sits at the bottom centre in orbit; the rover's key strip reaches the
+                // centre in a narrow window
+                .padding(.bottom, model.mode == .orbit ? 300 : (model.mode == .rover ? 72 : 44))
                 .animation(.easeInOut(duration: 0.3), value: model.tip)
             }
         }

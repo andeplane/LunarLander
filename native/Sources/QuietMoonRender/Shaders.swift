@@ -757,6 +757,7 @@ fragment float4 model_fragment(ModelVSOut in [[stage_in]], bool front [[front_fa
 struct RoverMaterial {
     float4 pbr;       // metalness, roughness, alphaTest, has alpha map
     float4 repeats;   // map repeat xy, alpha map repeat zw
+    float4 glow;      // x = backlight radiance where the map's alpha is below 1 (instrument panel)
 };
 
 fragment float4 rover_fragment(ModelVSOut in [[stage_in]], bool front [[front_facing]],
@@ -770,9 +771,12 @@ fragment float4 rover_fragment(ModelVSOut in [[stage_in]], bool front [[front_fa
         if (alphaMap.sample(linearRepeat, float2(uv.x, 1.0 - uv.y)).g < m.pbr.z) discard_fragment();
     }
     float3 albedo = d.color.rgb;
+    float3 glow = float3(0.0);
     if (d.flags.z > 0.5) {
         float2 uv = in.uv * m.repeats.xy;
-        albedo *= albedoMap.sample(linearRepeat, float2(uv.x, 1.0 - uv.y)).rgb;
+        float4 texel = albedoMap.sample(linearRepeat, float2(uv.x, 1.0 - uv.y));
+        albedo *= texel.rgb;
+        glow = texel.rgb * ((1.0 - texel.a) * m.glow.x);   // instrument backlight (RoverPanel.swift)
     }
     float3 n = normalize(in.normal) * (front ? 1.0 : -1.0);
     float3 v = normalize(-in.viewRel);
@@ -804,7 +808,7 @@ fragment float4 rover_fragment(ModelVSOut in [[stage_in]], bool front [[front_fa
     float3 fr = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
     float below = smoothstep(0.05, -0.25 - rough, r.y);
     lit += fr * groundRadiance * below;
-    return float4(lit, 1.0);
+    return float4(lit + glow, 1.0);
 }
 
 // --- Fullscreen passes ---

@@ -6,6 +6,10 @@
 //
 // The web draws on a 768 × 440 canvas; this draws the same commands with
 // Core Graphics. Canvas "sans-serif" and "monospace" become Helvetica and Menlo.
+//
+// The readouts (needle, dial ticks and numerals, counter digits) are also drawn
+// white on a one-byte mask, which goes into the texture's alpha as a faint
+// instrument backlight (RoverPanelBacklight; the rover shader adds it as emission).
 
 import CoreGraphics
 import CoreText
@@ -16,13 +20,37 @@ import QuietMoonCore
 /// Canvas-style drawing on a top-left origin, y down.
 private struct PanelCanvas {
     let context: CGContext
+    /// A backlight mask: one grey byte per pixel, and everything drawn on it is white.
+    let mask: Bool
 
-    init?(width: Int, height: Int) {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return nil }
-        self.context = context
+    init?(width: Int, height: Int, mask: Bool = false) {
+        let made: CGContext?
+        if mask {
+            made = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                             space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        } else {
+            made = CGColorSpace(name: CGColorSpace.sRGB).flatMap {
+                CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: $0,
+                          bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            }
+        }
+        guard let made else { return nil }
+        context = made
+        self.mask = mask
+    }
+
+    /// The bitmap's bytes, rows top to bottom.
+    var bytes: [UInt8] {
+        guard let data = context.data else { return [] }
+        return Array(UnsafeRawBufferPointer(start: data, count: context.bytesPerRow * context.height))
+    }
+
+    /// Draws an image over the whole bitmap.
+    func cover(with image: CGImage) {
+        context.saveGState()
+        context.concatenate(context.ctm.inverted())
+        context.draw(image, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        context.restoreGState()
     }
 
     /// Flips to canvas coordinates; call once before drawing with the methods below.
@@ -32,28 +60,29 @@ private struct PanelCanvas {
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
     }
 
-    static func color(_ hex: UInt32) -> CGColor {
-        CGColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
+    func color(_ hex: UInt32) -> CGColor {
+        if mask { return CGColor(gray: 1, alpha: 1) }
+        return CGColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
     }
 
     func fillRect(_ hex: UInt32, _ x: Double, _ y: Double, _ w: Double, _ h: Double) {
-        context.setFillColor(Self.color(hex))
+        context.setFillColor(color(hex))
         context.fill(CGRect(x: x, y: y, width: w, height: h))
     }
 
     func strokeRect(_ hex: UInt32, _ x: Double, _ y: Double, _ w: Double, _ h: Double, width: Double) {
-        context.setStrokeColor(Self.color(hex))
+        context.setStrokeColor(color(hex))
         context.setLineWidth(width)
         context.stroke(CGRect(x: x, y: y, width: w, height: h))
     }
 
     func fillCircle(_ hex: UInt32, _ x: Double, _ y: Double, _ r: Double) {
-        context.setFillColor(Self.color(hex))
+        context.setFillColor(color(hex))
         context.fillEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
     }
 
     func line(_ hex: UInt32, from a: SIMD2<Double>, to b: SIMD2<Double>, width: Double) {
-        context.setStrokeColor(Self.color(hex))
+        context.setStrokeColor(color(hex))
         context.setLineWidth(width)
         context.setLineCap(.butt)
         context.move(to: CGPoint(x: a.x, y: a.y))
@@ -64,7 +93,7 @@ private struct PanelCanvas {
     /// Centred text on the alphabetic baseline (canvas textAlign = "center").
     func text(_ string: String, _ hex: UInt32, font name: String, size: Double, x: Double, y: Double) {
         let font = CTFontCreateWithName(name as CFString, size, nil)
-        let attributes: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: Self.color(hex)]
+        let attributes: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: color(hex)]
         guard let attributed = CFAttributedStringCreate(nil, string as CFString, attributes as CFDictionary) else { return }
         let line = CTLineCreateWithAttributedString(attributed)
         let width = CTLineGetTypographicBounds(line, nil, nil, nil)
@@ -91,12 +120,7 @@ public enum RoverPanelArt {
         }
         let c = RoverPanelLayout.dialCenter
         p.fillCircle(0x0f1212, c.x, c.y, RoverPanelLayout.dialRadius)
-        for i in 0...20 {
-            let d = RoverPanelLayout.tickDirection(i)
-            let major = i % 5 == 0
-            p.line(0xebe7d8, from: c + d * (major ? 52 : 60), to: c + d * 66, width: major ? 3 : 1.4)
-            if major { p.text(String(i), 0xf1ecdf, font: sans, size: 12, x: c.x + 40 * d.x, y: c.y + 40 * d.y + 4) }
-        }
+        dialMarks(on: p)
         p.text("KM/H", 0xebe7dd, font: sans, size: 11, x: c.x, y: 214)
         p.text("DEGREES", 0xebe7dd, font: sans, size: 14, x: 389, y: 228)
         p.text("METRES", 0xebe7dd, font: sans, size: 14, x: 614, y: 228)
@@ -117,13 +141,30 @@ public enum RoverPanelArt {
         return canvas.context.makeImage()
     }
 
-    /// Paints the faceplate with the needle and counters for `reading` into `canvas`.
+    /// The dial's ticks and numerals: printed on the faceplate, and backlit.
+    fileprivate static func dialMarks(on p: PanelCanvas) {
+        let c = RoverPanelLayout.dialCenter
+        for i in 0...20 {
+            let d = RoverPanelLayout.tickDirection(i)
+            let major = i % 5 == 0
+            p.line(0xebe7d8, from: c + d * (major ? 52 : 60), to: c + d * 66, width: major ? 3 : 1.4)
+            if major { p.text(String(i), 0xf1ecdf, font: sans, size: 12, x: c.x + 40 * d.x, y: c.y + 40 * d.y + 4) }
+        }
+    }
+
+    /// The backlit part of the faceplate, white on black.
+    static func faceplateMask() -> CGImage? {
+        guard let canvas = PanelCanvas(width: RoverPanelLayout.width, height: RoverPanelLayout.height, mask: true) else { return nil }
+        canvas.useCanvasCoordinates()
+        canvas.context.setFillColor(CGColor(gray: 0, alpha: 1))
+        canvas.context.fill(CGRect(x: 0, y: 0, width: RoverPanelLayout.width, height: RoverPanelLayout.height))
+        dialMarks(on: canvas)
+        return canvas.context.makeImage()
+    }
+
+    /// Paints the faceplate (or its mask) with the needle and counters for `reading` into `canvas`.
     fileprivate static func paint(_ reading: RoverPanelReading, face: CGImage, on canvas: PanelCanvas) {
-        let context = canvas.context
-        context.saveGState()
-        context.concatenate(context.ctm.inverted())
-        context.draw(face, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
-        context.restoreGState()
+        canvas.cover(with: face)
         canvas.line(0xf4a369, from: RoverPanelLayout.dialCenter, to: reading.needleTip, width: 4)
         canvas.text(reading.headingText, 0xe2dfc9, font: mono, size: 42, x: 389, y: 188)
         canvas.text(reading.distanceText, 0xe2dfc9, font: mono, size: 42, x: 614, y: 188)
@@ -132,6 +173,15 @@ public enum RoverPanelArt {
     /// The whole panel for a reading (for checks outside the renderer).
     public static func image(_ reading: RoverPanelReading) -> CGImage? {
         guard let face = faceplate(), let canvas = PanelCanvas(width: RoverPanelLayout.width, height: RoverPanelLayout.height) else { return nil }
+        canvas.useCanvasCoordinates()
+        paint(reading, face: face, on: canvas)
+        return canvas.context.makeImage()
+    }
+
+    /// What is backlit for a reading, white on black (for checks outside the renderer).
+    public static func backlightMask(_ reading: RoverPanelReading) -> CGImage? {
+        guard let face = faceplateMask(),
+              let canvas = PanelCanvas(width: RoverPanelLayout.width, height: RoverPanelLayout.height, mask: true) else { return nil }
         canvas.useCanvasCoordinates()
         paint(reading, face: face, on: canvas)
         return canvas.context.makeImage()
@@ -146,23 +196,30 @@ final class RoverPanelTexture {
     private var current = 0
     var texture: MTLTexture { textures[current] }
     private let face: CGImage
+    private let faceMask: CGImage
     private let canvas: PanelCanvas
+    private let maskCanvas: PanelCanvas
     private var shown: RoverPanelReading?
     /// How many times the panel has been repainted (it should follow the reading, not the frame rate).
     private(set) var repaints = 0
 
     init?(device: MTLDevice) {
         let width = RoverPanelLayout.width, height = RoverPanelLayout.height
-        guard let face = RoverPanelArt.faceplate(), let canvas = PanelCanvas(width: width, height: height) else { return nil }
+        guard let face = RoverPanelArt.faceplate(), let faceMask = RoverPanelArt.faceplateMask(),
+              let canvas = PanelCanvas(width: width, height: height),
+              let maskCanvas = PanelCanvas(width: width, height: height, mask: true) else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: true)
         d.usage = [.shaderRead]
         let textures = (0..<3).compactMap { _ in device.makeTexture(descriptor: d) }
         guard textures.count == 3 else { return nil }
         for (i, t) in textures.enumerated() { t.label = "rover panel \(i)" }
         canvas.useCanvasCoordinates()
+        maskCanvas.useCanvasCoordinates()
         self.textures = textures
         self.face = face
+        self.faceMask = faceMask
         self.canvas = canvas
+        self.maskCanvas = maskCanvas
         show(.zero)
     }
 
@@ -172,22 +229,26 @@ final class RoverPanelTexture {
         repaints += 1
         current = (current + 1) % textures.count
         RoverPanelArt.paint(reading, face: face, on: canvas)
-        upload(canvas.context, level: 0)
+        RoverPanelArt.paint(reading, face: faceMask, on: maskCanvas)
+        upload(canvas, maskCanvas, level: 0)
         // Mip chain on the CPU (ten small levels, at most ten times a second)
-        guard texture.mipmapLevelCount > 1, let image = canvas.context.makeImage() else { return }
+        guard texture.mipmapLevelCount > 1, let image = canvas.context.makeImage(), let maskImage = maskCanvas.context.makeImage() else { return }
         for level in 1..<texture.mipmapLevelCount {
             let w = max(1, texture.width >> level), h = max(1, texture.height >> level)
-            guard let small = PanelCanvas(width: w, height: h) else { return }
+            guard let small = PanelCanvas(width: w, height: h), let smallMask = PanelCanvas(width: w, height: h, mask: true) else { return }
             small.context.interpolationQuality = .high
-            small.context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            upload(small.context, level: level)
+            smallMask.context.interpolationQuality = .high
+            small.cover(with: image)
+            smallMask.cover(with: maskImage)
+            upload(small, smallMask, level: level)
         }
     }
 
-    /// Bitmap rows run top to bottom, which is how the rover shader reads its maps.
-    private func upload(_ context: CGContext, level: Int) {
-        guard let data = context.data else { return }
-        texture.replace(region: MTLRegionMake2D(0, 0, context.width, context.height), mipmapLevel: level,
-                        withBytes: data, bytesPerRow: context.bytesPerRow)
+    /// Colour with the backlight mask in its alpha. Bitmap rows run top to bottom, which is how
+    /// the rover shader reads its maps.
+    private func upload(_ color: PanelCanvas, _ mask: PanelCanvas, level: Int) {
+        guard let pixels = RoverPanelBacklight.encode(pixels: color.bytes, mask: mask.bytes) else { return }
+        texture.replace(region: MTLRegionMake2D(0, 0, color.context.width, color.context.height), mipmapLevel: level,
+                        withBytes: pixels, bytesPerRow: color.context.bytesPerRow)
     }
 }

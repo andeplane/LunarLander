@@ -131,12 +131,14 @@ final class OrbitMode {
 
     private var logIn = 0.0
 
-    init?(assets url: (String) -> URL?, hud: OrbitHUDModel) {
+    /// `readSavedHold` is false in headless runs, which start from the default (hold on) and
+    /// leave the player's saved choice unread.
+    init?(assets url: (String) -> URL?, hud: OrbitHUDModel, readSavedHold: Bool = true) {
         guard let atlasURL = url("geology-atlas.bin"), let data = try? Data(contentsOf: atlasURL),
               let geology = OrbitGeology(atlas: data) else { return nil }
         let flight = OrbitFlight(geology: geology)
         let start = OrbitFlight.launch()
-        let hold = UserDefaults.standard.string(forKey: Self.holdKey) != "off"
+        let hold = !readSavedHold || UserDefaults.standard.string(forKey: Self.holdKey) != "off"
         self.geology = geology
         self.hud = hud
         self.flight = flight
@@ -516,7 +518,7 @@ final class OrbitMode {
 extension GameController {
     /// Loads the orbital geology and its renderer on first use.
     func makeOrbit() -> OrbitMode? {
-        guard let mode = OrbitMode(assets: QuietMoonAssets.url, hud: orbitHUD) else {
+        guard let mode = OrbitMode(assets: QuietMoonAssets.url, hud: orbitHUD, readSavedHold: !options.offscreen) else {
             print("orbit: geology-atlas.bin is missing from the game data")
             return nil
         }
