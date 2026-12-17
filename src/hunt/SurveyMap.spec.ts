@@ -89,3 +89,26 @@ it('fits the distant shelter at its true position on the enlarged rover chart an
   expect(ctx.fillText).toHaveBeenCalledWith('5 m', 10, 300);
   expect(ctx.putImageData).toHaveBeenCalledTimes(2);
 });
+
+it('clips the rich marker and its ring together and reuses the relief during a small move', () => {
+  const { ctx, map } = chart();
+  const home = { x: 0, z: 0 };
+  const site: Deposit = {
+    x: 100,
+    z: -50,
+    strokes: 0,
+    location: 'ground',
+    mineral: 'gold',
+    rich: true,
+  };
+  const mission = new Expedition(home, [site]);
+  mission.story.assayed = true;
+  mission.launch();
+  map.draw(mission, home, home, 0);
+  expect(ctx.arc).toHaveBeenCalledWith(305, 87.5, 8, 0, 2 * Math.PI);
+  expect(ctx.arc).toHaveBeenCalledWith(305, 87.5, 12, 0, 2 * Math.PI);
+  map.draw(mission, { x: 30, z: -10 }, home, 0);
+  expect(ctx.arc).toHaveBeenCalledWith(300, 80, 10, 0, 2 * Math.PI);
+  expect(ctx.arc).toHaveBeenCalledWith(300, 80, 14, 0, 2 * Math.PI);
+  expect(ctx.putImageData).toHaveBeenCalledTimes(1);
+});

@@ -7,16 +7,21 @@ import {
   SpriteMaterial,
   SRGBColorSpace,
 } from 'three';
+
+export const beaconLightY = 2.73;
+
 // A small lens flare keeps the porch light legible when the lens itself
 // projects to less than a pixel. Terrain still occludes it around ridges.
 
 export function beaconHalo() {
-  const glow = new Uint8Array(32 * 32 * 4);
-  for (let i = 0; i < 32 * 32; i++) {
-    const radius = Math.hypot((i % 32) - 15.5, Math.floor(i / 32) - 15.5) / 15.5;
+  const size = 32,
+    centre = (size - 1) / 2;
+  const glow = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    const radius = Math.hypot((i % size) - centre, Math.floor(i / size) - centre) / centre;
     glow.set([174, 255, 218, Math.round(170 * Math.max(0, 1 - radius) ** 3)], i * 4);
   }
-  const haloMap = new DataTexture(glow, 32, 32);
+  const haloMap = new DataTexture(glow, size, size);
   haloMap.magFilter = haloMap.minFilter = LinearFilter;
   haloMap.needsUpdate = true;
   const haloMaterial = new SpriteMaterial({
@@ -25,7 +30,7 @@ export function beaconHalo() {
     depthWrite: false,
   });
   const halo = new Sprite(haloMaterial);
-  halo.position.set(0, 2.73, 0);
+  halo.position.set(0, beaconLightY, 0);
   halo.scale.setScalar(2.8);
 
   return { halo, haloMap, haloMaterial };
@@ -38,7 +43,7 @@ export function shelterSketch() {
   if (!g) return;
   // Cloth-backed print mounts beside a pencil skyline sketch.
   g.fillStyle = '#35413c';
-  g.fillRect(0, 0, 768, 190);
+  g.fillRect(0, 0, canvas.width, canvas.height);
   g.fillStyle = '#cabda2';
   g.fillRect(10, 8, 228, 174);
   g.fillStyle = '#443e35';
